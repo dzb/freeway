@@ -303,7 +303,7 @@ public final class RowMapperResolver {
                 this.names[i] = prop.name();
                 Column col = prop.annotation(Column.class).orElse(null);
                 this.columnOverrides[i] =
-                    (col != null && !col.value().isBlank()) ? col.value().trim() : null;
+                    (col != null && !col.value().isBlank()) ? SqlTypeMapping.columnName(prop, col) : null;
             }
         }
 
