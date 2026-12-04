@@ -439,6 +439,9 @@ public interface Dialect {
 
     /** Default SQL type for a Java type that has no length/precision override. */
     default String baseSqlType(Class<?> javaType) {
+        if (javaType == Character.class || javaType == char.class) {
+            return "CHAR(1)";
+        }
         if (javaType == Integer.class || javaType == int.class) {
             return "INTEGER";
         }

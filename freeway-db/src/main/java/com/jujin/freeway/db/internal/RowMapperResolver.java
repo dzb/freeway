@@ -254,13 +254,20 @@ public final class RowMapperResolver {
         int columnCount = meta.getColumnCount();
         // 1. @Column annotation override — exact match, highest priority
         if (columnOverride != null && !columnOverride.isEmpty()) {
+            int caseInsensitiveMatch = -1;
             for (int i = 1; i <= columnCount; i++) {
                 String label = meta.getColumnLabel(i);
                 if (label == null) label = meta.getColumnName(i);
                 if (label == null) continue;
-                if (columnOverride.equalsIgnoreCase(label)) {
+                if (columnOverride.equals(label)) {
                     return i;
                 }
+                if (caseInsensitiveMatch < 0 && columnOverride.equalsIgnoreCase(label)) {
+                    caseInsensitiveMatch = i;
+                }
+            }
+            if (caseInsensitiveMatch >= 0) {
+                return caseInsensitiveMatch;
             }
         }
         // 2. Property name → camelCase / snake_case matching
@@ -296,7 +303,7 @@ public final class RowMapperResolver {
                 this.names[i] = prop.name();
                 Column col = prop.annotation(Column.class).orElse(null);
                 this.columnOverrides[i] =
-                    (col != null && !col.value().isEmpty()) ? col.value() : null;
+                    (col != null && !col.value().isBlank()) ? col.value().trim() : null;
             }
         }
 
