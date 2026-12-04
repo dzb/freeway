@@ -13,6 +13,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -25,6 +26,7 @@ final class BatchQueryImpl implements BatchQuery {
     private final DatabaseImpl.TxBinding boundBinding;
     private final String sql;
     private final SqlTextParser.Result parsed;
+    private final Set<String> parameterNames;
     private final boolean mayHaveGeneratedKeys;
     private final int positionalParameterCount;
     private List<Object[]> positionalRows = List.of();
@@ -39,6 +41,7 @@ final class BatchQueryImpl implements BatchQuery {
         this.boundBinding = boundBinding;
         this.sql = sql;
         this.parsed = SqlTextParser.parseNamed(sql, db.dialect());
+        this.parameterNames = Set.copyOf(parsed.names());
         this.mayHaveGeneratedKeys = SqlTextParser.hasTopLevelInsert(sql, db.dialect());
         this.positionalParameterCount =
             SqlTextParser.paramIndexes(parsed.sql(), db.dialect()).size();
@@ -106,10 +109,8 @@ final class BatchQueryImpl implements BatchQuery {
             ) {
                 stmt.setQueryTimeout(db.queryTimeoutSeconds());
                 if (!namedRows.isEmpty()) {
-                    for (int i = 0; i < namedRows.size(); i++) {
-                        // Structure (key presence) is identical across rows —
-                        // validate it once, then bind values per row.
-                        bindRow(stmt, namedRows.get(i), i == 0);
+                    for (var row : namedRows) {
+                        bindRow(stmt, row);
                         stmt.addBatch();
                     }
                 } else {
@@ -132,11 +133,11 @@ final class BatchQueryImpl implements BatchQuery {
                     }
                 }
                 int[] counts = stmt.executeBatch();
-                List<Long> ids = collectGeneratedKeys(stmt);
+                List<Object> ids = collectGeneratedKeys(stmt);
 
                 List<ExecuteResult> results = new ArrayList<>(counts.length);
                 for (int i = 0; i < counts.length; i++) {
-                    Long id = i < ids.size() ? ids.get(i) : null;
+                    Object id = i < ids.size() ? ids.get(i) : null;
                     results.add(new ExecuteResult(counts[i], id));
                 }
                 return results;
@@ -150,53 +151,29 @@ final class BatchQueryImpl implements BatchQuery {
         }
     }
 
-    private List<Long> collectGeneratedKeys(PreparedStatement stmt)
+    private List<Object> collectGeneratedKeys(PreparedStatement stmt)
         throws SQLException {
         if (!mayHaveGeneratedKeys) {
             return List.of();
         }
-        List<Long> ids = new ArrayList<>();
+        List<Object> ids = new ArrayList<>();
         try (ResultSet rs = stmt.getGeneratedKeys()) {
             while (rs.next()) {
-                Object key = rs.getObject(1);
-                if (key instanceof Number n) {
-                    ids.add(n.longValue());
-                }
+                ids.add(rs.getObject(1));
             }
         }
         return ids;
     }
 
-
-
-    /**
-     * Binds one named-parameter row. {@code validateKeys} runs the full
-     * missing/unknown key validation — pass true for the first row only;
-     * every row shares the same parameter structure, so re-validating each
-     * row is O(rows × params) busywork.
-     */
-    private void bindRow(PreparedStatement stmt, Map<String, Object> row, boolean validateKeys)
-        throws SQLException {
-        if (validateKeys) {
-            for (String name : parsed.names()) {
-                if (!row.containsKey(name)) {
-                    throw new SqlException(
-                        "Missing value for named parameter '" +
-                            name +
-                            "' in batch SQL: " +
-                            sql
-                    );
-                }
+    private void bindRow(PreparedStatement stmt, Map<String, Object> row) throws SQLException {
+        for (String name : parameterNames) {
+            if (!row.containsKey(name)) {
+                throw new SqlException("Missing value for named parameter '" + name + "' in batch SQL: " + sql);
             }
-            for (String paramName : row.keySet()) {
-                if (!parsed.names().contains(paramName)) {
-                    throw new SqlException(
-                        "Unknown named parameter '" +
-                            paramName +
-                            "' in batch SQL: " +
-                            sql
-                    );
-                }
+        }
+        for (String name : row.keySet()) {
+            if (!parameterNames.contains(name)) {
+                throw new SqlException("Unknown named parameter '" + name + "' in batch SQL: " + sql);
             }
         }
         for (int i = 0; i < parsed.names().size(); i++) {
