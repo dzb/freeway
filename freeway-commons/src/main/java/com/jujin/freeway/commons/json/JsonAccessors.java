@@ -53,22 +53,7 @@ final class JsonAccessors {
     }
 
     static BigDecimal bigDecimal(Object value) {
-        if (value == null) {
-            return null;
-        }
-        if (value instanceof BigDecimal bigDecimal) {
-            return bigDecimal;
-        }
-        if (value instanceof Number) {
-            return new BigDecimal(value.toString());
-        }
-        try {
-            return new BigDecimal(String.valueOf(value));
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(
-                "Cannot parse '" + value + "' as BigDecimal"
-            );
-        }
+        return value == null ? null : SCALARS.coerce(value, BigDecimal.class);
     }
 
     /** The value as an array; see {@link #object(Object)} for the null/throw rule. */

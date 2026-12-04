@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
@@ -113,7 +114,7 @@ final class JsonParser {
                 MAX_INPUT_BYTES,
                 "JSON input"
             );
-            return new String(data, StandardCharsets.UTF_8);
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();
         } catch (IOException ex) {
             throw new IllegalArgumentException("Unable to read JSON input", ex);
         }

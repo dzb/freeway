@@ -698,4 +698,17 @@ class CoercerDefaultTest {
         assertThrows(IllegalArgumentException.class,
             () -> coercer.coerce(Double.NaN, Character.class));
     }
+
+    @Test
+    void keepsExactFloatingPointLongBoundary() {
+        assertEquals(Long.MIN_VALUE, coercer.coerce((double) Long.MIN_VALUE, Long.class));
+        assertThrows(IllegalArgumentException.class,
+            () -> coercer.coerce(Math.nextDown((double) Long.MIN_VALUE), Long.class));
+    }
+
+    @Test
+    void exactVoidRuleDoesNotInterceptNull() {
+        coercer.register(new CoerceRule<>(Void.class, String.class, ignored -> "not null"));
+        assertNull(coercer.coerce(null, String.class));
+    }
 }

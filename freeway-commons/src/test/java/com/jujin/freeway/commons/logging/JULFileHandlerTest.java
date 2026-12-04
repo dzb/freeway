@@ -536,12 +536,12 @@ class JULFileHandlerTest {
     void monthlyRotationArchivesUnderTheFirstOfTheMonth(@TempDir Path tempDir) throws IOException {
         Path logFile = tempDir.resolve("monthly.log");
         Files.writeString(logFile, "previous month");
-        LocalDate previousMonth = LocalDate.now().minusDays(40);
+        LocalDate previousMonth = LocalDate.now().minusMonths(1);
         Files.setLastModifiedTime(logFile, FileTime.from(
             previousMonth.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant()));
 
         JULFileHandler handler = new JULFileHandler(
-            logFile.toString(), 10 * 1024 * 1024, 30, false,
+            logFile.toString(), 10 * 1024 * 1024, 90, false,
             JULFileHandler.DEFAULT_FLUSH_INTERVAL_MS, JULFileHandler.RotatePeriod.MONTHLY);
 
         LocalDate monthStart = previousMonth.with(TemporalAdjusters.firstDayOfMonth());

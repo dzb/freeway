@@ -1,5 +1,6 @@
 package com.jujin.freeway.commons.coercion;
 
+import java.io.File;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.URI;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Date;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
@@ -217,6 +219,7 @@ public final class CoercerDefault implements Coercer {
                 ZonedDateTime.parse(String.valueOf(v))
             ),
             entry(Instant.class, v -> Instant.parse(String.valueOf(v))),
+            entry(Date.class, v -> Date.from(Instant.parse(String.valueOf(v)))),
 
             // -- uuid --
             entry(UUID.class, v -> UUID.fromString(String.valueOf(v))),
@@ -225,6 +228,7 @@ public final class CoercerDefault implements Coercer {
             entry(URI.class, v -> URI.create(String.valueOf(v))),
             entry(URL.class, CoercerDefault::coerceToURL),
             entry(Path.class, v -> Paths.get(String.valueOf(v))),
+            entry(File.class, v -> new File(String.valueOf(v))),
             entry(Locale.class, v -> Locale.forLanguageTag(String.valueOf(v))),
 
             // -- optional primitives --
@@ -441,8 +445,7 @@ public final class CoercerDefault implements Coercer {
         // not just BigInteger/BigDecimal. Long/Double/Float sources silently
         // wrap via intValue()/shortValue()/byteValue(), corrupting data
         // (e.g. 3_000_000_000L → int must fail loudly, not become -1294967296).
-        // Non-exact sources route through their decimal representation so
-        // fractional values truncate exactly like the string path does.
+        // Compare the truncated integer before narrowing to the target.
         if (targetType != Double.class && targetType != Float.class) {
             checkRange(exactIntegerValue(n), targetType);
         }
@@ -456,13 +459,15 @@ public final class CoercerDefault implements Coercer {
         return narrower.apply(n);
     }
 
-    /** The exact integer magnitude of any Number — BigInteger/BigDecimal
-     *  pass through their own exact form; everything else routes through the
-     *  decimal representation so fractional values truncate and out-of-range
-     *  magnitudes stay out of range (longValue() would saturate 1e30). */
+    /** Truncated integer magnitude, before narrowing can wrap or saturate it. */
     private static BigInteger exactIntegerValue(Number n) {
         if (n instanceof BigInteger i) return i;
         if (n instanceof BigDecimal d) return d.toBigInteger();
+        // A floating-point value can be exactly representable even when its
+        // shortest decimal spelling rounds beyond an integral boundary.
+        if (n instanceof Float || n instanceof Double) {
+            return new BigDecimal(n.doubleValue()).toBigInteger();
+        }
         return new BigDecimal(String.valueOf(n)).toBigInteger();
     }
 
@@ -638,7 +643,8 @@ public final class CoercerDefault implements Coercer {
             throw new IllegalArgumentException("targetType must not be null");
         }
 
-        Class<?> sourceType = input == null ? Void.class : input.getClass();
+        if (input == null) return coerceInternal(null, targetType);
+        Class<?> sourceType = input.getClass();
         CoercionKey key = new CoercionKey(sourceType, targetType);
 
         CoerceRule<?, ?> rule = rules.get(key);
@@ -646,7 +652,7 @@ public final class CoercerDefault implements Coercer {
         // (e.g. a Number → String rule applies to Integer inputs), matching
         // what supports() already advertises. Null inputs keep their built-in
         // semantics and never trigger custom rules.
-        if (rule == null && input != null) {
+        if (rule == null) {
             rule = findAssignableRule(sourceType, targetType);
         }
         if (rule != null) {
