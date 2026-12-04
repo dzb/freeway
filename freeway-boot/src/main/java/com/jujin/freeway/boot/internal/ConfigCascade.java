@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
@@ -319,14 +320,8 @@ public final class ConfigCascade {
      */
     static Map<String, String> loadEnvironment(Map<String, String> environment) {
         String prefix = EnvKeys.prefix();
-        Map<String, String> values = new LinkedHashMap<>();
-        for (Map.Entry<String, String> entry : environment.entrySet()) {
-            String key = EnvKeys.fromPrefixedName(prefix, entry.getKey());
-            if (key != null) {
-                values.put(key, entry.getValue());
-            }
-        }
-        return canonicalize("environment variables", values);
+        return canonicalize("environment variables", environment,
+            name -> EnvKeys.fromPrefixedName(prefix, name));
     }
 
     /** Loads a classpath config resource; a missing resource is "no config".
@@ -450,11 +445,18 @@ public final class ConfigCascade {
      * ordinary precedence overrides and are not rejected here.
      */
     static Map<String, String> canonicalize(String source, Map<String, String> values) {
+        return canonicalize(source, values, Function.identity());
+    }
+
+    private static Map<String, String> canonicalize(String source, Map<String, String> values,
+            Function<String, String> keyOf) {
         Map<String, String> normalized = new LinkedHashMap<>();
         Map<String, String> originals = new LinkedHashMap<>();
         for (Map.Entry<String, String> entry : values.entrySet()) {
             String original = entry.getKey();
-            String canonical = KnownKeys.canonicalize(original);
+            String key = keyOf.apply(original);
+            if (key == null) continue;
+            String canonical = KnownKeys.canonicalize(key);
             String earlier = originals.putIfAbsent(canonical, original);
             if (earlier != null) {
                 throw new IllegalArgumentException(

@@ -33,6 +33,27 @@ class GraphSpecTest {
     }
 
     @Test
+    void alternateInlineConditionsMayLeadToTheSameNode() {
+        Graph graph = Graph.create("choices", s -> {
+            s.addStart("s").linkTo("route");
+            s.addExclusive("route")
+                .linkTo("e", link -> link.when(context -> false))
+                .linkTo("e", link -> link.when(context -> true));
+            s.addEnd("e");
+        });
+        assertEquals(2, graph.node("route").nextLinks().size());
+    }
+
+    @Test
+    void nullLinksIsNotAnEmptyEdgeList() {
+        String document = """
+            {"version":3,"id":"single","nodes":[{"id":"s","type":"START"}],"links":null}
+            """;
+        assertThrows(IllegalArgumentException.class, () -> GraphSpec.fromText(document));
+        assertEquals("s", GraphSpec.fromText(document.replace("null", "[]")).create().start().id());
+    }
+
+    @Test
     void aSettledSpecSerializesTheSameUntilItChanges() {
         GraphSpec spec = GraphSpec.create("cached", s -> {
             s.entry("start");
