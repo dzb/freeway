@@ -176,7 +176,7 @@ final class EventSubscriptionIndex {
                 queue.add(type);
                 while (!queue.isEmpty()) {
                     Class<?> c = queue.poll();
-                    Class<?> sup = c.getSuperclass();
+                    Class<?> sup = c.isInterface() ? Object.class : c.getSuperclass();
                     if (sup != null && seen.add(sup)) {
                         result.add(sup);
                         queue.add(sup);
@@ -186,6 +186,13 @@ final class EventSubscriptionIndex {
                             result.add(iface);
                             queue.add(iface);
                         }
+                    }
+                }
+                // Reflection lists Object, Cloneable and Serializable for an array,
+                // but Java also matches an array of each component supertype.
+                if (type.isArray() && !type.componentType().isPrimitive()) {
+                    for (Class<?> component : get(type.componentType())) {
+                        result.add(component.arrayType());
                     }
                 }
                 return List.copyOf(result);

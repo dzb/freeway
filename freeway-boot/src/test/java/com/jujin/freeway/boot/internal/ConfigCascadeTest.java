@@ -35,6 +35,14 @@ class ConfigCascadeTest {
     Path dir;
 
     @Test
+    void environmentDiagnosticsRetainBothOriginalAliasSpellings() {
+        var failure = assertThrows(IllegalArgumentException.class, () ->
+            ConfigCascade.loadEnvironment(Map.of("F2_HTTP_PORT", "80", "f2_HTTP_PORT", "81")));
+        assertTrue(failure.getMessage().contains("F2_HTTP_PORT"));
+        assertTrue(failure.getMessage().contains("f2_HTTP_PORT"));
+    }
+
+    @Test
     void loadsEverySourceSeparatelyAndFoldsTheFilesBaseline() {
         ConfigCascade.Sources sources = ConfigCascade.loadLayers(
             Thread.currentThread().getContextClassLoader(),

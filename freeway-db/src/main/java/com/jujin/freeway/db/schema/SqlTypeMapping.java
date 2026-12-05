@@ -21,7 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.Locale;
 
 /**
  * Java-to-SQL type mapping.
@@ -155,16 +154,14 @@ public final class SqlTypeMapping {
     ) {
         String baseType;
         if (col != null && !col.type().isBlank()) {
-            // Explicit override — not passed through the string/decimal
-            // resolution below.
-            baseType = col.type().trim().toUpperCase(Locale.ROOT);
+            // Type declarations can contain case-sensitive quoted names or literals.
+            baseType = col.type().trim();
+        } else if (javaType == String.class || javaType.isEnum()) {
+            baseType = resolveStringType(javaType, property, col, dialect);
+        } else if (javaType == BigInteger.class || javaType == BigDecimal.class) {
+            baseType = resolveDecimalType(javaType, col, dialect);
         } else {
-            baseType = defaultSqlType(javaType, dialect);
-            if (baseType.startsWith("VARCHAR") || baseType.startsWith("CHAR")) {
-                baseType = resolveStringType(javaType, property, col, dialect);
-            } else if (baseType.startsWith("DECIMAL") || baseType.startsWith("NUMERIC")) {
-                baseType = resolveDecimalType(col, dialect);
-            }
+            baseType = dialect.baseSqlType(javaType);
         }
         return normalizeGeneratedSqlType(baseType, javaType, dialect, generated);
     }
@@ -209,38 +206,20 @@ public final class SqlTypeMapping {
         return javaType.isEnum() ? dialect.enumType(len) : dialect.stringType(len);
     }
 
-    /**
-     * DECIMAL precision: @Column.precision > @Column.length (fallback) > default 30.
-     * Scale: @Column.scale (only when precision &gt; 0), default 2.
-     */
-    private static String resolveDecimalType(Column col, Dialect dialect) {
-        if (col == null) {
-            return dialect.decimalType(30, 2);
+    private static String resolveDecimalType(Class<?> javaType, Column col, Dialect dialect) {
+        int precision = javaType == BigInteger.class ? 38 : 30;
+        int scale = javaType == BigInteger.class ? 0 : 2;
+        if (col != null) {
+            if (col.precision() > 0) {
+                precision = col.precision();
+            } else if (col.length() > 0) {
+                precision = col.length();
+            }
+            if (col.scale() != 0) {
+                scale = col.scale();
+            }
         }
-        int precision = col.precision() > 0 ? col.precision() : col.length();
-        if (precision <= 0) {
-            precision = 30;
-        }
-        // The annotation cannot distinguish "unset" from 0, and the documented
-        // default is 2 — so 0 means "use the default".
-        int scale = col.scale() == 0 ? 2 : col.scale();
         return dialect.decimalType(precision, scale);
-    }
-
-    private static String defaultSqlType(Class<?> javaType, Dialect dialect) {
-        if (javaType == String.class) {
-            return dialect.stringType(255);
-        }
-        if (javaType == BigDecimal.class) {
-            return dialect.decimalType(30, 2);
-        }
-        if (javaType == BigInteger.class) {
-            return dialect.decimalType(38, 0);
-        }
-        if (javaType.isEnum()) {
-            return dialect.enumType(32);
-        }
-        return dialect.baseSqlType(javaType);
     }
 
     private static boolean nullable(BeanProperty property, Column col) {

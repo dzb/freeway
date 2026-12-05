@@ -10,12 +10,13 @@ import com.jujin.freeway.flow.FlowEventBus;
 import com.jujin.freeway.flow.FlowException;
 
 import java.util.AbstractMap;
+import java.util.AbstractSet;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -73,8 +74,14 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
     /** One branch's position: its own layer plus the enclosing frame (null = root). */
     private record BranchFrame(Layer layer, BranchFrame parent) {}
 
-    /** The current branch frame; unbound means the root scope. */
-    private static final ScopedValue<BranchFrame> FRAME = ScopedValue.newInstance();
+    /** Active contexts on this execution path, including an enclosing run on another context. */
+    private record Binding(FlowContextImpl owner, BranchFrame frame, Binding outer) {}
+
+    private static final ScopedValue<Binding> FRAME = ScopedValue.newInstance();
+
+    private static Binding binding() {
+        return FRAME.isBound() ? FRAME.get() : null;
+    }
 
     private final Map<String, Object> root = new ConcurrentHashMap<>();
     private final Object mergeLock = new Object();
@@ -131,7 +138,7 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
 
     @Override
     public FlowBranching.Branch beginBranch() {
-        BranchFrame parent = FRAME.isBound() ? FRAME.get() : null;
+        BranchFrame parent = currentFrame();
         if (parent != null) {
             parent.layer().openChildren.incrementAndGet();
         }
@@ -169,7 +176,7 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
                     "Branch scope already closed — running after the scope "
                         + "ended would write into a folded layer");
             }
-            ScopedValue.where(FRAME, frame).run(body);
+            ScopedValue.where(FRAME, new Binding(FlowContextImpl.this, frame, binding())).run(body);
         }
 
         @Override
@@ -216,14 +223,7 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
 
     /** Effective value: innermost layer that touched the key wins, then the root. */
     private Object readThrough(String key) {
-        for (BranchFrame frame = currentFrame(); frame != null; frame = frame.parent()) {
-            Layer layer = frame.layer();
-            if (layer.writes.containsKey(key)) {
-                Object v = layer.writes.get(key);
-                return v == REMOVED ? null : v;
-            }
-        }
-        return root.get(key);
+        return valueAt(currentFrame(), key);
     }
 
     private void writeThrough(String key, Object value) {
@@ -254,19 +254,21 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
         if (!top.bases.containsKey(key)) {
             // A recorded null baseline is a baseline: containsKey keeps a later
             // sibling write from refreshing it and hiding a conflict.
-            top.bases.put(key, maskBase(visibleUnder(frame, key)));
+            top.bases.put(key, maskBase(valueAt(frame.parent(), key)));
         }
         top.writes.put(key, stored);
     }
 
-    private static BranchFrame currentFrame() {
-        return FRAME.isBound() ? FRAME.get() : null;
+    private BranchFrame currentFrame() {
+        for (Binding binding = binding(); binding != null; binding = binding.outer()) {
+            if (binding.owner() == this) return binding.frame();
+        }
+        return null;
     }
 
-    /** The value a first write in {@code frame} starts from: outer frames, then root. */
-    private Object visibleUnder(BranchFrame frame, String key) {
-        for (BranchFrame outer = frame.parent(); outer != null; outer = outer.parent()) {
-            Layer layer = outer.layer();
+    private Object valueAt(BranchFrame frame, String key) {
+        for (; frame != null; frame = frame.parent()) {
+            Layer layer = frame.layer();
             if (layer.writes.containsKey(key)) {
                 Object v = layer.writes.get(key);
                 return v == REMOVED ? null : v;
@@ -290,7 +292,7 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
             for (Map.Entry<String, Object> change : layer.writes.entrySet()) {
                 String key = change.getKey();
                 Object base = unmaskBase(layer.bases.get(key));
-                Object current = parentValue(target, key);
+                Object current = valueAt(parent, key);
                 if (!Objects.equals(current, base)) {
                     throw new FlowException(
                         "PARALLEL branches wrote conflicting values for key '"
@@ -313,14 +315,6 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
             }
             layer.settled = true;
         }
-    }
-
-    private Object parentValue(Layer target, String key) {
-        if (target != null && target.writes.containsKey(key)) {
-            Object v = target.writes.get(key);
-            return v == REMOVED ? null : v;
-        }
-        return root.get(key);
     }
 
     // --- serialization (diagnostic) ---
@@ -380,14 +374,50 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
 
         @Override
         public boolean containsKey(Object key) {
-            return key instanceof String k && effectiveSnapshot().containsKey(k);
+            return key instanceof String k && readThrough(k) != null;
         }
 
         @Override
         public Set<Entry<String, Object>> entrySet() {
-            Set<Entry<String, Object>> out = new HashSet<>();
-            effectiveSnapshot().forEach((k, v) -> out.add(new SimpleEntry<>(k, v)));
-            return out;
+            return new AbstractSet<>() {
+                @Override
+                public int size() {
+                    return effectiveSnapshot().size();
+                }
+
+                @Override
+                public Iterator<Entry<String, Object>> iterator() {
+                    Iterator<String> keys = effectiveSnapshot().keySet().iterator();
+                    return new Iterator<>() {
+                        private String current;
+
+                        @Override
+                        public boolean hasNext() {
+                            return keys.hasNext();
+                        }
+
+                        @Override
+                        public Entry<String, Object> next() {
+                            current = keys.next();
+                            return new SimpleEntry<>(current, readThrough(current)) {
+                                @Override
+                                public Object setValue(Object value) {
+                                    Object previous = DataView.this.put(getKey(), value);
+                                    super.setValue(value);
+                                    return previous;
+                                }
+                            };
+                        }
+
+                        @Override
+                        public void remove() {
+                            if (current == null) throw new IllegalStateException();
+                            DataView.this.remove(current);
+                            current = null;
+                        }
+                    };
+                }
+            };
         }
 
         @Override

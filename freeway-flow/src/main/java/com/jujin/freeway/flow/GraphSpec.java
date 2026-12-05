@@ -332,20 +332,21 @@ public final class GraphSpec {
         }
 
         JsonArray linksDom = dom.getArray("links");
-        if (linksDom != null) {
-            for (int i = 0; i < linksDom.size(); i++) {
-                JsonObject linkDom = requireObject(linksDom, i, "Link");
+        if (linksDom == null) {
+            throw new IllegalArgumentException("Expected a 'links' array in graph definition");
+        }
+        for (int i = 0; i < linksDom.size(); i++) {
+            JsonObject linkDom = requireObject(linksDom, i, "Link");
 
-                String from = requireString(linkDom, "from", "Link at index " + i);
-                String to = requireString(linkDom, "to", "Link at index " + i);
-                LinkSpec link = blueprint.link(from, to);
-                link.title(linkDom.getString("title"));
-                link.metadata(toMap(linkDom.getObject("meta")));
-                link.when(linkDom.getString("when"));
-                Integer priority = linkDom.containsKey("priority") ? linkDom.getInt("priority") : null;
-                if (priority != null) {
-                    link.priority(priority);
-                }
+            String from = requireString(linkDom, "from", "Link at index " + i);
+            String to = requireString(linkDom, "to", "Link at index " + i);
+            LinkSpec link = blueprint.link(from, to);
+            link.title(linkDom.getString("title"));
+            link.metadata(toMap(linkDom.getObject("meta")));
+            link.when(linkDom.getString("when"));
+            Integer priority = linkDom.containsKey("priority") ? linkDom.getInt("priority") : null;
+            if (priority != null) {
+                link.priority(priority);
             }
         }
 
@@ -493,7 +494,7 @@ public final class GraphSpec {
         Set<String> anyPairs = new HashSet<>();
         for (LinkSpec link : links) {
             String pair = link.from + '\u0000' + link.to;
-            boolean unconditional = link.when == null || link.when.isEmpty();
+            boolean unconditional = link.whenHandler == null && (link.when == null || link.when.isBlank());
             if (unconditional) {
                 if (!unconditionalPairs.add(pair)) {
                     throw duplicateUnconditional(link);
@@ -536,7 +537,7 @@ public final class GraphSpec {
             // condition belongs on a downstream EXCLUSIVE gateway (or must be
             // dropped); refuse it here, where the author can still see why.
             if (nodes.get(link.from).type == NodeType.PARALLEL
-                    && ((link.when != null && !link.when.isEmpty())
+                    && ((link.when != null && !link.when.isBlank())
                         || link.whenHandler != null)) {
                 throw new IllegalStateException(
                     "PARALLEL node '" + link.from + "' in graph '" + id
