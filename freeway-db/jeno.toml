@@ -1,6 +1,6 @@
 [project]
 name = "freeway-db"
-version = "2.0.2"
+version = "2.0.3"
 
 [java]
 version = 25
@@ -13,5 +13,5 @@ url = "../vendor"
 "org.slf4j:slf4j-api" = "2.0.18"
 "com.h2database:h2" = "2.5.250"
 
-"freeway-commons" = "cascade:2.0.2"
-"freeway-ioc" = "cascade:2.0.2"
+"freeway-commons" = "cascade:2.0.3"
+"freeway-ioc" = "cascade:2.0.3"

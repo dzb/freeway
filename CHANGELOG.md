@@ -5,33 +5,61 @@ All notable changes to Freeway will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.3] - unreleased
 
 ### Changed
 
-- **jeno 0.3.3 release repository contract**: module manifests use the current
-  named-repository dependency form (`[deps]` entries such as
-  `"freeway-commons" = "cascade:2.0.2"`) instead of the retired
-  `[deps.cascade]` table. The release publisher keeps immutable
-  module/version directories, maintains per-module `index.jeno.toml` files
-  for `jeno outdated`, and publishes the jeno repository to GitHub Pages.
+- **jeno toolchain and release repository**: jeno moves from 0.3.2 to 0.3.7
+  (`3b62df43`, `71e63c6c`, `145226e4`, `73a5cff7`). Module manifests use the
+  current named-repository dependency form (`"freeway-commons" =
+  "cascade:2.0.3"`); the release publisher keeps immutable module/version
+  directories, maintains `index.jeno.toml` for `jeno outdated`, and publishes
+  the repository to GitHub Pages. Maven Central publication stays manual.
 
 ### Fixed
 
-- Static assets now honor all `If-None-Match` field lines and resume a download
-  only when its `If-Range` date matches the file's last modification time.
-  Mixed-case byte range units work, and a suffix request for an empty file
-  returns the empty representation. HTTP dates use a two-digit day and keep
-  the requested timestamp when other responses format dates concurrently.
-- Cloud discovery preserves escaped characters in configured endpoint paths,
-  and weighted rotation advances separately for each service.
-- Typed RPC proxies preserve generic result types and send Java varargs using
-  the positional wire format. RPC exports also retain the declared element
-  type when decoding generic varargs.
-- Local object listings preserve literal backslashes in Unix keys.
-- SQL batches now validate the parameters of every row and retain generated keys
-  in their JDBC types. SQL builders accept nullable JOIN parameters, return
-  independent bind arrays, and reject incomplete JOINs when rendering for a driver.
+- **Commons type, coercion and validation semantics** (PR #7, `3944c489`;
+  merge `d7ad4c6d`): parameterized `Optional` elements are coerced to their
+  declared type, missing optional record fields become empty, custom container
+  interfaces are rejected when no assignable implementation exists, converted
+  map keys cannot silently collide, `getBigDecimal` accepts the same padded
+  input as typed conversion, malformed UTF-8 is rejected instead of replaced,
+  `File`/`Date` round-trip, floating-point `Long` boundaries use the exact
+  value, null stays outside custom coercion rules, `BeanValidator` skips
+  unconstrained getters and recognizes Unicode blanks, `Maps.flatten` keeps an
+  empty root segment, and the monthly rotation test no longer depends on the
+  calendar date.
+- **Database, flow, IoC and configuration correctness** (PR #8; commits
+  `ac1b17c3`, `1408511f`, `437f6a4c`; merge `6a42ca0e`): 38-digit BigInteger
+  keys map to `DECIMAL(38,0)`, `char`/`Character` to `CHAR(1)`, explicit enum
+  literals keep their case, SQLite rejects generated columns that are not the
+  single primary key, `@Column` names are trimmed consistently on read and
+  write, exact-case columns preserve SQL NULL, nested flow runs keep separate
+  contexts, branch edits through `data()` write back, merge conflict checks see
+  grandparent values, inline conditions disambiguate parallel graph edges,
+  `links: null` is rejected, environment aliases that collapse to one key are
+  reported, and array events reach assignable array subscribers.
+- **SQL, HTTP, cloud and RPC correctness** (PR #9, `b51768c6`; merge
+  `c80b060a`): every named batch row is validated and generated keys retain
+  their JDBC type (including UUID), JOIN values accept SQL NULL, returned
+  argument arrays are independent, unfinished JOINs fail for driver rendering,
+  HTTP dates use a two-digit day and update atomically, every
+  `If-None-Match` field line is checked, `If-Range` requires an exact date,
+  byte-range units are case-insensitive, load balancing rotates per service,
+  configured URI escapes survive, Unix object keys keep backslashes, and typed
+  RPC proxies preserve generic results and varargs.
+- **Empty-file suffix ranges** (`9f3e29b0`): a non-zero suffix on an empty
+  representation is unsatisfiable per RFC 7233 and now returns 416 with
+  `Content-Range: bytes */0`.
+
+### Verification
+
+- Maven full reactor (`mvn -o verify -Dgpg.skip=true`): **2,731 tests,
+  0 failures**.
+- jeno cascade (`./build.sh`, 7 modules): **2,730 tests, 0 failures**
+  (commons 526, ioc 345, boot 150, http 556, db 562, flow 152, cloud 439).
+- Per-PR verification before merge: #7 2,699, #8 2,700, #9 2,703 tests,
+  0 failures each (#8/#9 include #7's calendar-test fix).
 
 ## [2.0.2] - 2026-11-24
 

@@ -2,35 +2,35 @@
 # jeno-lockfile-version: 3
 [[artifacts]]
 id = "freeway-boot"
-version = "2.0.2"
+version = "2.0.3"
 source = "local:../vendor"
-url = "file:../vendor/freeway-boot/2.0.2/freeway-boot-2.0.2.jar"
-sha256 = "14fb4cce63b238f8343fc5069f10db4b1ca9f43c2cb7f37ee2bd98fe386b8d8b"
-meta-sha256 = "3c7de0d9c23f63268b446d0521730242352f03d5cb561428b1e48837e3844770"
+url = "file:../vendor/freeway-boot/2.0.3/freeway-boot-2.0.3.jar"
+sha256 = "30685427e8ab63caadfd2005e2c51704a0989a199150afbec5440de99b48150c"
+meta-sha256 = "95f6196c1b08395b23e8dec570675419ddaad3e4caae2a4bf875d1ae5ae122f1"
 depth = 1
 [[artifacts]]
 id = "freeway-commons"
-version = "2.0.2"
+version = "2.0.3"
 source = "local:../vendor"
-url = "file:../vendor/freeway-commons/2.0.2/freeway-commons-2.0.2.jar"
-sha256 = "6f06f2e0d23bbbc3f221736e3cdedcb68387a6768ce6de8d370b9d7e6cb76cf7"
-meta-sha256 = "27110e10be7bbc943e20816ced97fb240e5004cc7817ace6faa874106723b07d"
+url = "file:../vendor/freeway-commons/2.0.3/freeway-commons-2.0.3.jar"
+sha256 = "9ad66817fe69f33be422a4db46f30a2bcc926a0283473be987d457a8afcd5a66"
+meta-sha256 = "5a90a3631e9ce10bc481bdebcd4ce632af6de254d9c51fc138df0cfa5da1a917"
 depth = 1
 [[artifacts]]
 id = "freeway-http"
-version = "2.0.2"
+version = "2.0.3"
 source = "local:../vendor"
-url = "file:../vendor/freeway-http/2.0.2/freeway-http-2.0.2.jar"
-sha256 = "42774042789ba01c22b0a6386cdb90d5ebb57537534615efe0b8039117ebb26a"
-meta-sha256 = "2bd3243d54e13b4e0e62ac8cb3ff61a51e3705c1d49ddb0f9bca173e74930c1d"
+url = "file:../vendor/freeway-http/2.0.3/freeway-http-2.0.3.jar"
+sha256 = "63ac7f6283a96f3c842fc0f984a08c4af7f995eb4bd4955771745347f01e462f"
+meta-sha256 = "02fc1c4f2d20cfe0867f0ea03be94612a6e3095061fb0c369c240c3f0a002390"
 depth = 1
 [[artifacts]]
 id = "freeway-ioc"
-version = "2.0.2"
+version = "2.0.3"
 source = "local:../vendor"
-url = "file:../vendor/freeway-ioc/2.0.2/freeway-ioc-2.0.2.jar"
-sha256 = "c029958c5592f252aad31e01bd90b826ab776c6579e9154b7491b1991fd0d30c"
-meta-sha256 = "e91e743d5d14f1a810ddb7a2d7cef5e9bbd169ebe10de33c1ed771473070a167"
+url = "file:../vendor/freeway-ioc/2.0.3/freeway-ioc-2.0.3.jar"
+sha256 = "8ccc5f86795a666f7115a7998a1f9374bebec5fd3298b7552ffa6611e929e371"
+meta-sha256 = "eb52063bd1cf94610cec0ce0f50c9ab540398b8b83a17a9d4e8c31b6857be047"
 depth = 1
 [[artifacts]]
 id = "org.slf4j:slf4j-api"
