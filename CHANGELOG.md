@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Jeno toolchain and release repository**: Jeno moves from 0.3.2 to 0.3.7
-  (`3b62df43`, `71e63c6c`, `145226e4`, `73a5cff7`). Module manifests use the
+- **Jeno toolchain and release repository**: Jeno moves from 0.3.2 to 0.3.12
+  (`3b62df43`, `71e63c6c`, `145226e4`, `73a5cff7`; lockfiles v4). Module manifests use the
   current named-repository dependency form (`"freeway-commons" =
   "cascade:2.0.3"`); the release publisher keeps immutable module/version
   directories, maintains `index.jeno.toml` for `jeno outdated`, and publishes

@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-Freeway is a JDK 25+ multi-module project. **Jeno 0.3.7 is the primary build
+Freeway is a JDK 25+ multi-module project. **Jeno 0.3.12 is the primary build
 and release toolchain**; the Maven reactor remains the compatibility build for
 Maven consumers and the demos. Keep changes scoped, explicit, and convention
 over configuration. This file is the single home for repo-wide conventions;
@@ -10,7 +10,7 @@ rules lives in [TASTE.md](TASTE.md).
 
 ## Build
 
-Requires JDK 25+ (JUnit 6.1.3, SLF4J 2.0.18) and Jeno 0.3.7.
+Requires JDK 25+ (JUnit 6.1.3, SLF4J 2.0.18) and Jeno 0.3.12.
 
 ```bash
 jeno init --ws                     # once: local workspace file, never committed
