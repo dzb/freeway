@@ -138,6 +138,10 @@ final class JsonCoercions {
     ) {
         Class<?> rawType = Types.rawClass(type.getRawType());
         Type[] args = type.getActualTypeArguments();
+        if (rawType == Optional.class) {
+            return value == null ? Optional.empty()
+                : Optional.ofNullable(coerce(value, args[0], coercer, context));
+        }
         return coerceStructured(
             value,
             rawType,
@@ -164,7 +168,7 @@ final class JsonCoercions {
     ) {
         Object plain = normalize(value);
         if (plain == null) {
-            return CoercerDefault.defaultValue(rawType);
+            return DEFAULT_COERCER.coerce(null, rawType);
         }
         if (rawType.isInstance(plain)) {
             return rawType.cast(plain);
@@ -298,11 +302,13 @@ final class JsonCoercions {
         TypeContext context
     ) {
         Map<Object, Object> mutable = newMapInstance(targetType, keyType);
+        requireCompatibleContainer(targetType, mutable);
         for (Map.Entry<String, Object> entry : object.entries()) {
-            mutable.put(
-                coerce(entry.getKey(), keyType, coercer, context),
-                coerce(entry.getValue(), valueType, coercer, context)
-            );
+            Object key = coerce(entry.getKey(), keyType, coercer, context);
+            if (mutable.containsKey(key)) {
+                throw new IllegalArgumentException("Duplicate converted map key: " + key);
+            }
+            mutable.put(key, coerce(entry.getValue(), valueType, coercer, context));
         }
         return mutable;
     }
@@ -318,10 +324,17 @@ final class JsonCoercions {
             targetType,
             elementType
         );
+        requireCompatibleContainer(targetType, mutable);
         for (int i = 0; i < array.size(); i++) {
             mutable.add(coerce(array.get(i), elementType, coercer, context));
         }
         return mutable;
+    }
+
+    private static void requireCompatibleContainer(Class<?> targetType, Object container) {
+        if (!targetType.isInstance(container)) {
+            throw new IllegalArgumentException("Cannot instantiate container type: " + targetType.getName());
+        }
     }
 
     private static Object coerceGenericArray(

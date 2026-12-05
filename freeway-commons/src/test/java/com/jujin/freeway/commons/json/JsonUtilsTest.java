@@ -1042,6 +1042,59 @@ class JsonUtilsTest {
         assertThrows(IllegalArgumentException.class, () -> obj.getLong("x"));
     }
 
+    @Test
+    void convertsTheDeclaredOptionalElement() {
+        Type type = new TypeRef<Optional<List<Integer>>>() {}.type();
+        assertEquals(Optional.of(List.of(12)), JsonUtils.coerce(JsonUtils.parse("[\"12\"]"), type));
+    }
+
+    @Test
+    void missingOptionalRecordFieldsAreEmpty() {
+        record Defaults(OptionalInt count, Optional<String> note) {}
+        assertEquals(new Defaults(OptionalInt.empty(), Optional.empty()),
+            JsonUtils.coerce(JsonUtils.object(), Defaults.class));
+    }
+
+    private interface CustomList extends List<String> {}
+
+    @Test
+    void rejectsContainerTargetsWithoutAnAssignableImplementation() {
+        assertThrows(IllegalArgumentException.class,
+            () -> JsonUtils.coerce(JsonUtils.array(), CustomList.class));
+    }
+
+    @Test
+    void preservesAllObjectMembersWhenConvertingKeysOrRejectsCollisions() {
+        Type type = new TypeRef<Map<Integer, String>>() {}.type();
+        assertThrows(IllegalArgumentException.class, () -> JsonUtils.coerce(
+            JsonUtils.parseObject("{\"01\":null,\"1\":\"other\"}"), type));
+    }
+
+    @Test
+    void decimalGetterUsesTheSameWhitespaceRulesAsTypedConversion() {
+        JsonObject object = JsonUtils.parseObject("{\"price\":\" 12.50 \"}");
+        assertEquals(new BigDecimal("12.50"), object.getBigDecimal("price"));
+    }
+
+    @Test
+    void rejectsMalformedUtf8InStreamInput() {
+        byte[] invalid = {'"', (byte) 0xC3, '"'};
+        assertThrows(IllegalArgumentException.class,
+            () -> JsonUtils.parse(new ByteArrayInputStream(invalid)));
+    }
+
+    @Test
+    void fileLeafRoundTrips() {
+        File file = new File("relative name");
+        assertEquals(file, JsonUtils.coerce(JsonUtils.parse(JsonUtils.toJson(file)), File.class));
+    }
+
+    @Test
+    void dateLeafRoundTrips() {
+        Date date = Date.from(Instant.parse("2024-02-29T12:34:56.789Z"));
+        assertEquals(date, JsonUtils.coerce(JsonUtils.parse(JsonUtils.toJson(date)), Date.class));
+    }
+
     private abstract static class TypeRef<T> {
         private final Type type;
 
@@ -1079,5 +1132,6 @@ class JsonUtilsTest {
 
 class BeanTarget {
     public String title;
+
 
 }
