@@ -15,7 +15,7 @@ repo=${repo:-freeway}
 base=${PAGES_BASE_URL:-https://${owner}.github.io/${repo}}
 base=${base%/}
 descriptor="$base/freeway-ioc/$version/freeway-ioc-$version.jeno.toml"
-index="$base/freeway-ioc/$version/index.jeno.toml"
+index="$base/freeway-ioc/index.jeno.toml"
 jeno=${JENO:-$HOME/.jeno/bin/jeno}
 
 echo "waiting for $descriptor"
