@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **jeno toolchain and release repository**: jeno moves from 0.3.2 to 0.3.7
+- **Jeno toolchain and release repository**: Jeno moves from 0.3.2 to 0.3.7
   (`3b62df43`, `71e63c6c`, `145226e4`, `73a5cff7`). Module manifests use the
   current named-repository dependency form (`"freeway-commons" =
   "cascade:2.0.3"`); the release publisher keeps immutable module/version
@@ -56,7 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Maven full reactor (`mvn -o verify -Dgpg.skip=true`): **2,731 tests,
   0 failures**.
-- jeno cascade (`./build.sh`, 7 modules): **2,730 tests, 0 failures**
+- Jeno cascade (`./build.sh`, 7 modules): **2,730 tests, 0 failures**
   (commons 526, ioc 345, boot 150, http 556, db 562, flow 152, cloud 439).
 - Per-PR verification before merge: #7 2,699, #8 2,700, #9 2,703 tests,
   0 failures each (#8/#9 include #7's calendar-test fix).

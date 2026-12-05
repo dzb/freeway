@@ -193,7 +193,7 @@ Route named files and per-logger levels with `freeway.log.files` and any
 
 Requires JDK 25+.
 
-With **jeno 0.3.7** (the primary build and release toolchain):
+With **Jeno 0.3.7** (the primary build and release toolchain):
 
 ```bash
 jeno init --ws        # once: writes jeno.ws.toml / [ws] (a local file, not committed)
@@ -226,7 +226,7 @@ mvn -Pdemos -DskipTests compile    # compile the in-repo consumers
 
 ### Consume a release
 
-Each tagged release publishes the same jeno repository to GitHub Pages at
+Each tagged release publishes the same Jeno repository to GitHub Pages at
 `https://dzb.github.io/freeway/`. Releases are immutable per module/version;
 each module also has an `index.jeno.toml` for `jeno outdated`:
 
@@ -253,7 +253,7 @@ type = "jeno"
 url = "/path/to/freeway-repo"
 ```
 
-The jeno repository is the primary release channel. Maven Central publishing
+The Jeno repository is the primary release channel. Maven Central publishing
 is manual and is not part of CI; its bytes may differ from the Pages repository.
 
 ### Documentation
@@ -288,7 +288,7 @@ a quieter footing: provider selection only speaks when it must, `freeway.log.ban
 turns the startup line off, weekly and monthly rotation join daily, and the
 default size-rotation threshold moves to 256 MB. A path ending in `.toml` is
 parsed as TOML now; the [release notes](docs/releases/release-notes-2.0.2.md)
-list the migration points. Releases also publish a jeno repository to
+list the migration points. Releases also publish a Jeno repository to
 `https://dzb.github.io/freeway/` — see [Consume a release](#consume-a-release).
 
 ### 2.0.1

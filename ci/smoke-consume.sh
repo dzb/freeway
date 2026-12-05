@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Consume the published jeno repository as a real user would: lock, build and
+# Consume the published Jeno repository as a real user would: lock, build and
 # run a tiny project against the Pages URL. A failed smoke test blocks release.
 set -euo pipefail
 

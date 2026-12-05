@@ -2,7 +2,7 @@
 # build.sh — the cold-start build for the 7 freeway modules.
 #
 # Why a script at all: the modules depend on each other through Maven
-# coordinates, and jeno resolves those coordinates before it ever looks at a
+# coordinates, and Jeno resolves those coordinates before it ever looks at a
 # workspace. So a fresh clone needs each module's jar to exist in vendor/
 # before the next module can lock. That is what this script builds up,
 # one module at a time, in dependency order.
@@ -25,9 +25,9 @@ RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'; NC='\033[0m'
 
 mkdir -p "$VENDOR" "$LOGS"
 
-# Publishing into a local jeno repository is what "vendoring" means here: the
+# Publishing into a local Jeno repository is what "vendoring" means here: the
 # triple (jar, descriptor, sha256) is exactly what a consumer needs to resolve
-# the coordinate, and jeno writes it — no hand-rolled jar, no hand-written pom.
+# the coordinate, and Jeno writes it — no hand-rolled jar, no hand-written pom.
 vendor_module() {
     local module=$1
     (cd "$FREEWAY/$module" && "$JENO" package)
@@ -50,7 +50,7 @@ build_module() {
 }
 
 echo "========================================="
-echo " jeno building freeway — 7 modules"
+echo " Jeno building freeway — 7 modules"
 echo "========================================="
 
 build_module freeway-commons
@@ -63,5 +63,5 @@ build_module freeway-cloud
 
 echo ""
 echo "========================================="
-echo -e " jeno build complete: ${GREEN}7/7 modules green${NC}"
+echo -e " Jeno build complete: ${GREEN}7/7 modules green${NC}"
 echo "========================================="

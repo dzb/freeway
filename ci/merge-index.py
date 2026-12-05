@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merge a freshly published jeno index into the existing repository index."""
+"""Merge a freshly published Jeno index into the existing repository index."""
 from __future__ import annotations
 
 import sys

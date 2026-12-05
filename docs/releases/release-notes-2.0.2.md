@@ -83,7 +83,7 @@ in-process rotations and stale active-file rotation on restart.
   cases need a broker).
 - The tag pipeline runs the same core gate, then the in-repo demos, the
   freeway-ext adapters and the documentation checks before it publishes.
-- The release publishes the jeno repository to GitHub Pages
+- The release publishes the Jeno repository to GitHub Pages
   (`https://dzb.github.io/freeway/`) and attaches the offline repository
   tarball to the GitHub release. Central remains the Maven channel, and its
   bytes may differ from the Pages repository.
