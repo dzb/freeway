@@ -94,7 +94,7 @@ public final class RpcEndpoint {
         try {
             byte[] rawBody = ctx.body();
             args = decodeArgs(new String(rawBody, StandardCharsets.UTF_8),
-                entry.parameterTypes(), entry.method().isVarArgs(), codec);
+                entry.method(), codec);
         } catch (RuntimeException e) {
             reject(ctx, 400, "malformed argument array: " + e.getMessage());
             return;
@@ -121,8 +121,9 @@ public final class RpcEndpoint {
      * method handle would receive a raw {@code Map}/{@code List} and fail as
      * a {@link ClassCastException} indistinguishable from the handler's own.
      */
-    static Object[] decodeArgs(String json, Type[] parameterTypes, boolean isVarArgs,
-            JsonCodec codec) {
+    static Object[] decodeArgs(String json, java.lang.reflect.Method method, JsonCodec codec) {
+        Type[] parameterTypes = method.getGenericParameterTypes();
+        boolean isVarArgs = method.isVarArgs();
         var elements = JsonUtils.parseArray(json);
         // A varargs tail arrives as separate wire elements and is assembled
         // into the array the fixed-arity handle wants — Method.isVarArgs is
@@ -141,35 +142,16 @@ public final class RpcEndpoint {
             args[i] = rebind(elements.get(i), parameterTypes[i], codec);
         }
         if (isVarArgs) {
-            Class<?> component = varargsComponent(
-                parameterTypes[parameterTypes.length - 1]);
+            Class<?> component = method.getParameterTypes()[fixed].getComponentType();
+            Type elementType = parameterTypes[fixed] instanceof java.lang.reflect.GenericArrayType array
+                ? array.getGenericComponentType() : component;
             Object tail = Array.newInstance(component, elements.size() - fixed);
             for (int i = fixed; i < elements.size(); i++) {
-                Array.set(tail, i - fixed, rebind(elements.get(i), component, codec));
+                Array.set(tail, i - fixed, rebind(elements.get(i), elementType, codec));
             }
             args[fixed] = tail;
         }
         return args;
-    }
-
-    /** The array component of a varargs tail; a generic {@code T...} erases to Object. */
-    private static Class<?> varargsComponent(java.lang.reflect.Type tail) {
-        if (tail instanceof Class<?> c && c.isArray()) {
-            return c.getComponentType();
-        }
-        if (tail instanceof java.lang.reflect.GenericArrayType generic) {
-            java.lang.reflect.Type element = generic.getGenericComponentType();
-            if (element instanceof Class<?> c) {
-                return c;
-            }
-            if (element instanceof java.lang.reflect.ParameterizedType p
-                    && p.getRawType() instanceof Class<?> c) {
-                return c;
-            }
-            return Object.class; // a type variable erases to its bound's JSON shape
-        }
-        throw new IllegalArgumentException(
-            "cannot resolve the varargs tail type " + tail + " — declare a concrete array type");
     }
 
     private static Object rebind(Object element, Type declared, JsonCodec codec) {

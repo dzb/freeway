@@ -74,6 +74,16 @@ class StaticModuleTest {
         }
     }
 
+    @Test
+    void configuredBasePathKeepsEncodedSegmentBoundariesAndSpaces() {
+        String url = "http://localhost:8080/a%2Fb/team%20one";
+        System.setProperty(StaticModule.ConfigKeys.SERVICES, "agent=" + url);
+        try (var container = Freeway.create(new StaticModule())) {
+            assertEquals(url, container.get(ServiceDiscovery.class)
+                .instance("agent").orElseThrow().endpoint().uri().toString());
+        }
+    }
+
     @AfterEach
     void clearServices() {
         System.clearProperty(StaticModule.ConfigKeys.SERVICES);

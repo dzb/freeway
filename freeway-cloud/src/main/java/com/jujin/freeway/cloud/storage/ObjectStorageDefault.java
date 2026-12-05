@@ -162,7 +162,7 @@ public final class ObjectStorageDefault implements ObjectStorage {
                     // A symlinked file pointing outside the root is skipped:
                     // get() would refuse it, so listing it would leak names.
                     .filter(path -> insideRoot(path, rootReal))
-                    .map(path -> dir.relativize(path).toString().replace('\\', '/'))
+                    .map(path -> dir.relativize(path).toString().replace(dir.getFileSystem().getSeparator(), "/"))
                     .filter(relative -> relative.startsWith(safePrefix))
                     .map(relative -> entry(dir, relative))
                     .sorted(Comparator.comparing(ObjectEntry::key))

@@ -5,6 +5,7 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -18,10 +19,10 @@ import java.util.Map;
  */
 public final class HttpHeaders {
 
-    private static final DateTimeFormatter HTTP_DATE =
-        DateTimeFormatter.RFC_1123_DATE_TIME;
-    private static volatile long lastHttpDateSecond = Long.MIN_VALUE;
-    private static volatile String cachedHttpDate = "";
+    private static final DateTimeFormatter HTTP_DATE = DateTimeFormatter
+        .ofPattern("EEE, dd MMM uuuu HH:mm:ss 'GMT'", Locale.US).withZone(ZoneOffset.UTC);
+    private record CachedDate(long second, String text) {}
+    private static volatile CachedDate lastDate = new CachedDate(Long.MIN_VALUE, "");
 
     private HttpHeaders() {}
 
@@ -128,22 +129,22 @@ public final class HttpHeaders {
      */
     public static String httpDate(long epochMillis) {
         long second = Math.floorDiv(epochMillis, 1000L);
-        if (second != lastHttpDateSecond) {
+        CachedDate date = lastDate;
+        if (date.second() != second) {
             synchronized (HttpHeaders.class) {
-                if (second != lastHttpDateSecond) {
-                    cachedHttpDate = HTTP_DATE.format(
-                        ZonedDateTime.ofInstant(
-                            Instant.ofEpochMilli(epochMillis), ZoneOffset.UTC));
-                    lastHttpDateSecond = second;
+                date = lastDate;
+                if (date.second() != second) {
+                    date = new CachedDate(second, HTTP_DATE.format(Instant.ofEpochSecond(second)));
+                    lastDate = date;
                 }
             }
         }
-        return cachedHttpDate;
+        return date.text();
     }
 
     /** Parses an RFC 7231 HTTP-date; one parser for Date/If-Modified-Since/If-Range. */
     public static Instant parseHttpDate(String value) {
-        return ZonedDateTime.parse(value, HTTP_DATE).toInstant();
+        return ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
     }
 
     /**

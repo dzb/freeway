@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -14,6 +15,7 @@ import com.jujin.freeway.http.staticfile.StaticResourceMount;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -164,5 +166,61 @@ class StaticResourceConditionalTest {
         assertTrue(mount.serve(etag, etag));
         assertEquals(206, etag.status());
         assertEquals("45", etag.responseBody());
+    }
+
+    @Test
+    void restoredFileMustNotResumeFromANewerDate(@TempDir Path dir) throws IOException {
+        Path file = Files.writeString(dir.resolve("data.txt"), "restored");
+        Files.setLastModifiedTime(file, FileTime.from(Instant.parse("2024-06-10T12:00:00Z")));
+        var mount = StaticResourceMount.directory("/", dir);
+        var request = new TestExchange("GET", "/data.txt")
+            .requestHeader("Range", "bytes=4-")
+            .requestHeader("If-Range", "Tue, 11 Jun 2024 12:00:00 GMT");
+
+        mount.serve(request, request);
+
+        assertEquals(200, request.status());
+        assertEquals("restored", request.responseBody());
+    }
+
+    @Test
+    void checksEachIfNoneMatchFieldLine(@TempDir Path dir) throws IOException {
+        Files.writeString(dir.resolve("data.txt"), "cached");
+        var mount = StaticResourceMount.directory("/", dir);
+        var first = new TestExchange("GET", "/data.txt");
+        mount.serve(first, first);
+        var request = new TestExchange("GET", "/data.txt")
+            .requestHeader("If-None-Match", "\"other\"")
+            .requestHeader("If-None-Match", first.responseHeader("ETag"));
+
+        mount.serve(request, request);
+
+        assertEquals(304, request.status());
+    }
+
+    @Test
+    void acceptsCaseInsensitiveByteRangeUnit(@TempDir Path dir) throws IOException {
+        Files.writeString(dir.resolve("data.txt"), "sample");
+        var mount = StaticResourceMount.directory("/", dir);
+        var request = new TestExchange("GET", "/data.txt").requestHeader("Range", "Bytes=1-3");
+
+        mount.serve(request, request);
+
+        assertEquals(206, request.status());
+        assertEquals("amp", request.responseBody());
+        assertEquals("bytes 1-3/6", request.responseHeader("Content-Range"));
+    }
+
+    @Test
+    void emptyFileNeverEmitsAnInvertedSuffixRange(@TempDir Path dir) throws IOException {
+        Files.createFile(dir.resolve("empty.txt"));
+        var mount = StaticResourceMount.directory("/", dir);
+        var request = new TestExchange("GET", "/empty.txt").requestHeader("Range", "bytes=-8");
+
+        mount.serve(request, request);
+
+        assertEquals(200, request.status());
+        assertEquals("", request.responseBody());
+        assertNull(request.responseHeader("Content-Range"));
     }
 }

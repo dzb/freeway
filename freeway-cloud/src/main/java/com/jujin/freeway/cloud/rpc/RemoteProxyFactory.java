@@ -2,9 +2,11 @@ package com.jujin.freeway.cloud.rpc;
 
 import com.jujin.freeway.commons.util.Proxies;
 
+import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -145,11 +147,24 @@ public final class RemoteProxyFactory {
         }
         // Failures keep their type: transport failures arrive as RpcException,
         // business failures as RemoteInvocationException.
-        return remote.invoke(serviceId, mapping, method.getName(), asList(args),
-            method.getReturnType(), callTimeout, idempotent, maxAttempts);
+        return remote.invokeTyped(serviceId, mapping, method.getName(), positionalArgs(method, args),
+            method.getGenericReturnType(), callTimeout, idempotent, maxAttempts);
     }
 
-    private static List<Object> asList(Object[] args) {
-        return args == null ? List.of() : Arrays.asList(args);
+    private static List<Object> positionalArgs(Method method, Object[] args) {
+        if (args == null) {
+            return List.of();
+        }
+        List<Object> positional = Arrays.asList(args);
+        if (!method.isVarArgs() || args[args.length - 1] == null) {
+            return positional;
+        }
+        // The Java proxy receives one trailing array; the RPC server reads one slot per element.
+        Object tail = args[args.length - 1];
+        List<Object> flattened = new ArrayList<>(positional.subList(0, args.length - 1));
+        for (int i = 0; i < Array.getLength(tail); i++) {
+            flattened.add(Array.get(tail, i));
+        }
+        return flattened;
     }
 }

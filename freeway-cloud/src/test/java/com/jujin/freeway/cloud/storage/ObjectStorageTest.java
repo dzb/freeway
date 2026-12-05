@@ -26,6 +26,18 @@ class ObjectStorageTest {
     Path dir;
 
     @Test
+    void listPreservesBackslashInAnObjectNameOnUnix() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(dir.getFileSystem().getSeparator().equals("/"));
+        var storage = new ObjectStorageDefault(dir);
+        String key = "reports/Q1\\final.txt";
+        byte[] data = {1, 2, 3};
+        storage.put("assets", key, data, null);
+        var listed = storage.list("assets", "reports/").getFirst();
+        assertEquals(key, listed.key());
+        assertArrayEquals(data, storage.find("assets", listed.key()).orElseThrow());
+    }
+
+    @Test
     void putGetDeleteRoundTrip() {
         ObjectStorageDefault storage = new ObjectStorageDefault(dir);
         byte[] data = "hello object".getBytes(StandardCharsets.UTF_8);

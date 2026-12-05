@@ -3,11 +3,12 @@ package com.jujin.freeway.cloud.discovery;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Weighted round-robin {@link LoadBalancer}: the default strategy. Thread-safe
- * across virtual threads via a monotonically increasing counter.
+ * across virtual threads with a separate rotation per logical service.
  *
  * <p>An instance's {@link ServiceInstance#weight()} is its share of the
  * cycle: weight 3 among a total of 4 gets three of every four picks. Weights
@@ -30,7 +31,8 @@ public final class LoadBalancerDefault implements LoadBalancer {
 
     /** Empty means "no local zone": pure weighted round-robin. */
     private final String localZone;
-    private final AtomicLong counter = new AtomicLong();
+    private static final int MAX_SERVICES = 1 << 10;
+    private final ConcurrentHashMap<String, AtomicLong> counters = new ConcurrentHashMap<>();
 
     public LoadBalancerDefault() {
         this("");
@@ -53,11 +55,14 @@ public final class LoadBalancerDefault implements LoadBalancer {
             return Optional.empty();
         }
         List<ServiceInstance> candidates = preferLocalZone(instances);
+        if (candidates.size() == 1) {
+            return Optional.of(candidates.getFirst());
+        }
         long totalWeight = 0;
         for (ServiceInstance instance : candidates) {
             totalWeight += effectiveWeight(instance);
         }
-        long slot = Math.floorMod(counter.getAndIncrement(), totalWeight);
+        long slot = Math.floorMod(nextSlot(candidates.getFirst().serviceId()), totalWeight);
         for (ServiceInstance instance : candidates) {
             slot -= effectiveWeight(instance);
             if (slot < 0) {
@@ -94,6 +99,24 @@ public final class LoadBalancerDefault implements LoadBalancer {
             return instances;
         }
         return local;
+    }
+
+    private long nextSlot(String serviceId) {
+        AtomicLong counter = counters.get(serviceId);
+        if (counter == null) {
+            // Only a new service pays for bounded bookkeeping; concurrent picks use its counter.
+            synchronized (counters) {
+                counter = counters.get(serviceId);
+                if (counter == null) {
+                    if (counters.size() >= MAX_SERVICES) {
+                        counters.remove(counters.keys().nextElement());
+                    }
+                    counter = new AtomicLong();
+                    counters.put(serviceId, counter);
+                }
+            }
+        }
+        return counter.getAndIncrement();
     }
 
     private static int effectiveWeight(ServiceInstance instance) {

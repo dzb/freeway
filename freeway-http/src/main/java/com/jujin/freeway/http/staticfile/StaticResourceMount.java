@@ -15,7 +15,6 @@ import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZonedDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -474,10 +473,14 @@ public final class StaticResourceMount {
     }
 
     private boolean isNotModified(HttpRequest request, AssetMeta meta) {
-        String ifNoneMatch = Strings.blankToNull(request.header("If-None-Match").orElse(null));
-        if (ifNoneMatch != null) {
-            return etagMatches(ifNoneMatch, meta.etag());
+        boolean hasIfNoneMatch = false;
+        for (String field : request.headers("If-None-Match")) {
+            if (!field.isBlank()) {
+                hasIfNoneMatch = true;
+                if (etagMatches(field, meta.etag())) return true;
+            }
         }
+        if (hasIfNoneMatch) return false;
         String ifModifiedSince = Strings.blankToNull(request.header("If-Modified-Since").orElse(null));
         if (ifModifiedSince == null || meta.lastModifiedMillis() <= 0) {
             return false;
@@ -526,7 +529,7 @@ public final class StaticResourceMount {
             return null;
         }
         String spec = header.trim();
-        if (!spec.startsWith("bytes=")) {
+        if (!spec.regionMatches(true, 0, "bytes=", 0, 6)) {
             return null;
         }
         String part = spec.substring(6).trim();
@@ -545,6 +548,8 @@ public final class StaticResourceMount {
             if (startStr.isEmpty()) {
                 long suffix = Long.parseLong(endStr);
                 if (suffix <= 0) return ByteRange.unsatisfiable();
+                // An empty representation has no final byte to put in Content-Range.
+                if (size == 0) return null;
                 start = Math.max(0, size - suffix);
                 end = size - 1;
             } else {
@@ -581,7 +586,7 @@ public final class StaticResourceMount {
             // satisfy an If-Range echoing its own Last-Modified value.
             Instant lastModified =
                 Instant.ofEpochMilli(meta.lastModifiedMillis() / 1000 * 1000);
-            return !lastModified.isAfter(requested);
+            return meta.lastModifiedMillis() > 0 && lastModified.equals(requested);
         } catch (DateTimeParseException e) {
             return false;
         }

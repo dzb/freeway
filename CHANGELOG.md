@@ -16,6 +16,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   module/version directories, maintains per-module `index.jeno.toml` files
   for `jeno outdated`, and publishes the jeno repository to GitHub Pages.
 
+### Fixed
+
+- Static assets now honor all `If-None-Match` field lines and resume a download
+  only when its `If-Range` date matches the file's last modification time.
+  Mixed-case byte range units work, and a suffix request for an empty file
+  returns the empty representation. HTTP dates use a two-digit day and keep
+  the requested timestamp when other responses format dates concurrently.
+- Cloud discovery preserves escaped characters in configured endpoint paths,
+  and weighted rotation advances separately for each service.
+- Typed RPC proxies preserve generic result types and send Java varargs using
+  the positional wire format. RPC exports also retain the declared element
+  type when decoding generic varargs.
+- Local object listings preserve literal backslashes in Unix keys.
+- SQL batches now validate the parameters of every row and retain generated keys
+  in their JDBC types. SQL builders accept nullable JOIN parameters, return
+  independent bind arrays, and reject incomplete JOINs when rendering for a driver.
+
 ## [2.0.2] - 2026-11-24
 
 ### Added
