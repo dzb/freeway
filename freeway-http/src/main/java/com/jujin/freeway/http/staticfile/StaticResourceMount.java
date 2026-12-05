@@ -548,8 +548,9 @@ public final class StaticResourceMount {
             if (startStr.isEmpty()) {
                 long suffix = Long.parseLong(endStr);
                 if (suffix <= 0) return ByteRange.unsatisfiable();
-                // An empty representation has no final byte to put in Content-Range.
-                if (size == 0) return null;
+                // RFC 7233 §2.1: a non-zero suffix on an empty representation
+                // is unsatisfiable; the 416 response carries "bytes */0".
+                if (size == 0) return ByteRange.unsatisfiable();
                 start = Math.max(0, size - suffix);
                 end = size - 1;
             } else {

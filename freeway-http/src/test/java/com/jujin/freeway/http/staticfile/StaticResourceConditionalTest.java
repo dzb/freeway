@@ -15,7 +15,6 @@ import com.jujin.freeway.http.staticfile.StaticResourceMount;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -212,15 +211,15 @@ class StaticResourceConditionalTest {
     }
 
     @Test
-    void emptyFileNeverEmitsAnInvertedSuffixRange(@TempDir Path dir) throws IOException {
+    void emptyFileSuffixRangeIsUnsatisfiable(@TempDir Path dir) throws IOException {
         Files.createFile(dir.resolve("empty.txt"));
         var mount = StaticResourceMount.directory("/", dir);
         var request = new TestExchange("GET", "/empty.txt").requestHeader("Range", "bytes=-8");
 
         mount.serve(request, request);
 
-        assertEquals(200, request.status());
+        assertEquals(416, request.status());
+        assertEquals("bytes */0", request.responseHeader("Content-Range"));
         assertEquals("", request.responseBody());
-        assertNull(request.responseHeader("Content-Range"));
     }
 }
