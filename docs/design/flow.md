@@ -290,7 +290,11 @@ JSON → GraphSpec.normalize() → new Graph
 
 **Decision:** `FlowDriver` is a contributed extension point (`binder.contribute(FlowDriver.class)`). `FlowModule` creates `FlowDriverDefault` against the container itself (the `FlowContainer` adapter seam was deleted with v3); custom drivers are contributed by id. Graphs select their driver via the `"driver"` field (null/"" → `"default"`). The engine receives a plain `Map<String, FlowDriver>`, assembled by `FlowModule` via `Extension.asMap()`.
 
-**Why:** This keeps `FlowEngineDefault` IoC-free while giving users the standard Freeway extension mechanism. The `Extension.asMap()` bridge converts named contributions into a plain map at the module boundary. Custom drivers can be registered via `add("custom", driver)` or `add(MyDriver.class)` (auto-instantiated via `container.create()`).
+**Why:** `FlowEngineDefault` receives a plain map and does not perform container
+lookup itself, while users keep the standard Freeway extension mechanism. The
+`Extension.asMap()` bridge converts named contributions into a plain map at the
+module boundary. Custom drivers can be registered via `add("custom", driver)`
+or `add(MyDriver.class)` (auto-instantiated via `container.create()`).
 
 **See also:** `FlowModule.java`, `FlowEngineDefault.java`, `Extension.asMap()` (`freeway-flow`, `freeway-ioc`)
 

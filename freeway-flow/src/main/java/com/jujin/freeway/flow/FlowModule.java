@@ -16,7 +16,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Freeway IoC adapter for the Flow engine: assembles the engine from
- * container contributions, then the engine itself runs IoC-free.
+ * container contributions.
  *
  * <ul>
  *   <li>{@link FlowEngine} is a singleton; its driver map is built from the

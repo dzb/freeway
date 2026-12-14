@@ -17,10 +17,10 @@ import java.util.Map;
  * engine.run("graphId", FlowContext.of());
  * }</pre>
  *
- * <p>The engine is IoC-free: {@code FlowModule} assembles the driver map and
- * the interceptor list from container contributions and hands them to
- * {@link #create(Map, List)}. Nothing here can be mutated after
- * construction — what an execution runs is decided once, at startup.</p>
+ * <p>{@code FlowModule} assembles the driver map and the interceptor list
+ * from container contributions and hands them to {@link #create(Map, List)}.
+ * Nothing here can be mutated after construction — what an execution runs is
+ * decided once, at startup.</p>
  */
 public interface FlowEngine {
 
