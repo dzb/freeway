@@ -60,7 +60,7 @@ class EngineSurfaceBudgetTest {
             for (Path file : walk.filter(Files::isRegularFile)
                     .filter(p -> p.toString().endsWith(".java"))
                     .toList()) {
-                String relative = REPO.relativize(file).toString();
+                String relative = REPO.relativize(file).toString().replace('\\', '/');
                 Matcher matcher = PUBLIC_TYPE.matcher(Files.readString(file));
                 while (matcher.find()) {
                     actual.add(relative + "#" + matcher.group(1));

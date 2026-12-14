@@ -19,7 +19,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.lang.annotation.Annotation;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
@@ -87,7 +89,15 @@ final class InjectionResolver {
     void injectFields(Object instance, BindingImpl<?> owner) {
         Class<?> ownerType = instance.getClass();
         rejectMethodParameterInjections(ownerType);
+        rejectUnsupportedFieldInjections(ownerType);
         BeanPlan plan = BeanIntrospector.plan(ownerType);
+        // A record's components are constructor parameters. Their annotations
+        // also propagate to the final backing fields, which are read-only;
+        // constructor injection has already resolved them, so field injection
+        // must not mistake them for unsupported final fields.
+        if (plan.record()) {
+            return;
+        }
         for (BeanProperty property : plan.properties()) {
             if (!property.isWritable()) {
                 // A non-writable property (final field without setter, or a
@@ -219,6 +229,68 @@ final class InjectionResolver {
                 collectInterfaces(itf, types);
             }
         }
+    }
+
+    /**
+     * Static and transient fields are not bean properties, so the field plan
+     * never visits them and the non-writable guard below cannot see an
+     * injection annotation placed on one. Reject those declarations explicitly
+     * instead of silently leaving the field unset.
+     */
+    private static final ClassValue<List<String>> UNSUPPORTED_FIELD_INJECTIONS =
+        new ClassValue<>() {
+            @Override
+            protected List<String> computeValue(Class<?> type) {
+                List<String> stray = new ArrayList<>();
+                for (Class<?> c : scannedTypes(type)) {
+                    for (Field field : c.getDeclaredFields()) {
+                        if (field.isSynthetic()) {
+                            continue;
+                        }
+                        boolean isStatic = Modifier.isStatic(field.getModifiers());
+                        boolean isTransient = Modifier.isTransient(field.getModifiers());
+                        if (!isStatic && !isTransient) {
+                            continue;
+                        }
+                        String annotation = injectionAnnotationName(field);
+                        if (annotation != null) {
+                            stray.add(c.getName() + "." + field.getName()
+                                + " is " + (isStatic ? "static" : "transient")
+                                + " and carries @" + annotation);
+                        }
+                    }
+                }
+                return List.copyOf(stray);
+            }
+        };
+
+    private static String injectionAnnotationName(Field field) {
+        if (field.isAnnotationPresent(Inject.class)) {
+            return "Inject";
+        }
+        if (field.isAnnotationPresent(Symbol.class)) {
+            return "Symbol";
+        }
+        return null;
+    }
+
+    /**
+     * Fails when {@code ownerType} carries an injection annotation on a static
+     * or transient field — a field that neither the bean plan nor field
+     * injection can write.
+     */
+    void rejectUnsupportedFieldInjections(Class<?> ownerType) {
+        List<String> stray = UNSUPPORTED_FIELD_INJECTIONS.get(ownerType);
+        if (stray.isEmpty()) {
+            return;
+        }
+        throw new IllegalStateException(
+            "Injection annotation on a static or transient field cannot be honored: "
+                + String.join("; ", stray)
+                + ". The container injects instance fields, not static or "
+                + "transient fields; use a non-static, non-transient field or "
+                + "constructor injection instead."
+        );
     }
 
     /**
@@ -537,7 +609,12 @@ final class InjectionResolver {
         Class<?> targetType,
         boolean parameterMode
     ) {
+        // A Logger is the implicit default only when the injection point does
+        // not ask for configuration. @Symbol on a Logger must take the normal
+        // symbol path, and @Inject + @Symbol must still hit the conflict check
+        // in resolveInjected.
         if (targetType == Logger.class
+                && !hasSymbolAnnotation(lookup)
                 && (parameterMode || hasInjectionAnnotation(lookup))) {
             return resolveLogger(ownerType, lookup);
         }
@@ -671,7 +748,8 @@ final class InjectionResolver {
         BindingImpl<?> exact = uniqueOrNull(ownerType);
         if (exact != null) return exact;
         // Check full interface hierarchy (direct + super-interfaces)
-        BindingImpl<?> b = findSingletonInterface(ownerType, new HashSet<>());
+        Set<Class<?>> visited = new HashSet<>();
+        BindingImpl<?> b = findSingletonInterface(ownerType, visited);
         if (b != null) return b;
         // Check superclass chain (stop before Object)
         for (Class<?> sup = ownerType.getSuperclass();
@@ -679,6 +757,8 @@ final class InjectionResolver {
              sup = sup.getSuperclass()) {
             b = uniqueOrNull(sup);
             if (b != null && b.scope() == Scope.SINGLETON) return b;
+            b = findSingletonInterface(sup, visited);
+            if (b != null) return b;
         }
         return null;
     }

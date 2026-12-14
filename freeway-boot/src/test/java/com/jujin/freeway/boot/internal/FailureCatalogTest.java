@@ -57,9 +57,10 @@ class FailureCatalogTest {
         Set<String> actual = new LinkedHashSet<>();
         try (Stream<Path> walk = Files.walk(REPO)) {
             for (Path file : walk.filter(Files::isRegularFile)
-                    .filter(p -> p.toString().contains("/src/main/java/"))
+                    .filter(p -> p.toString().replace('\\', '/').contains("/src/main/java/"))
                     .filter(p -> p.toString().endsWith(".java"))
-                    .filter(p -> !p.toString().contains("/target/"))
+                    .filter(p -> !p.toString().replace('\\', '/').contains("/target/"))
+                    .filter(p -> !p.toString().replace('\\', '/').contains("/."))
                     .toList()) {
                 Matcher matcher = DECLARATION.matcher(Files.readString(file));
                 while (matcher.find()) {

@@ -318,7 +318,7 @@ public final class JULFileHandler extends StreamHandler {
 
     @Override
     public synchronized void publish(LogRecord record) {
-        if (!isLoggable(record)) return;
+        if (closed || !isLoggable(record)) return;
 
         try {
             if (openFailed) {
@@ -676,6 +676,7 @@ public final class JULFileHandler extends StreamHandler {
                         name.startsWith(stem + ".") &&
                         !name.equals(basePath.getFileName().toString()) &&
                         !name.endsWith(".tmp") &&
+                        isArchiveTail(name, dateStart) &&
                         !COMPRESSING.contains(p)
                     );
                 })
@@ -700,6 +701,17 @@ public final class JULFileHandler extends StreamHandler {
         } catch (IOException ignored) {
             // directory may not exist yet
         }
+    }
+
+    /** True when the name after the date is an archive suffix: .log, .N.log, .log.gz or .N.log.gz. */
+    private static boolean isArchiveTail(String name, int dateStart) {
+        if (name.length() < dateStart + 10) {
+            return false;
+        }
+        String rest = name.substring(dateStart + 10);
+        return rest.equals(".log")
+            || rest.equals(".log.gz")
+            || rest.matches("\\.\\d+\\.log(?:\\.gz)?");
     }
 
     // ── helpers ─────────────────────────────────────────────────────

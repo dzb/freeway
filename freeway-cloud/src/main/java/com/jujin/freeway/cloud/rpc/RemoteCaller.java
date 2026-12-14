@@ -130,6 +130,12 @@ public final class RemoteCaller {
         boolean idempotent,
         int maxAttempts
     ) throws RpcException {
+        return invokeTyped(serviceId, mapping, method, args, returnType, timeout, idempotent, maxAttempts);
+    }
+
+    <T> T invokeTyped(String serviceId, String mapping, String method, List<?> args,
+            java.lang.reflect.Type returnType, java.time.Duration timeout,
+            boolean idempotent, int maxAttempts) {
         if (maxAttempts < 0) {
             throw new IllegalArgumentException("maxAttempts must be >= 0: " + maxAttempts);
         }
@@ -179,11 +185,17 @@ public final class RemoteCaller {
             return null;
         }
         try {
-            return codec.fromJson(new String(reply, StandardCharsets.UTF_8), returnType);
+            String json = new String(reply, StandardCharsets.UTF_8);
+            if (returnType instanceof Class<?> raw) {
+                @SuppressWarnings("unchecked")
+                T result = (T) codec.fromJson(json, raw);
+                return result;
+            }
+            return codec.fromJson(json, returnType);
         } catch (RuntimeException e) {
             throw RpcException.unreadableReply(
                 "Service '" + serviceId + "' returned an unreadable "
-                    + returnType.getName() + ": " + e.getMessage(), e);
+                    + returnType.getTypeName() + ": " + e.getMessage(), e);
         }
     }
 

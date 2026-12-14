@@ -302,6 +302,34 @@ class JULFileHandlerTest {
     }
 
     @Test
+    void publishAfterCloseDoesNotRotateOrWrite(@TempDir Path tempDir) throws IOException {
+        Path logFile = tempDir.resolve("closed.log");
+        JULFileHandler handler = new JULFileHandler(
+                logFile.toString(), 1024, 30, false, 0);
+
+        LogRecord beforeClose = new LogRecord(
+                Level.INFO, "before-close " + "x".repeat(2000));
+        beforeClose.setMillis(System.currentTimeMillis());
+        beforeClose.setLoggerName("test");
+        handler.publish(beforeClose);
+        handler.close();
+
+        String contentAfterClose = Files.readString(logFile);
+        assertTrue(contentAfterClose.contains("before-close"));
+        long bytesAfterClose = handler.bytesWritten();
+
+        LogRecord afterClose = new LogRecord(Level.INFO, "after-close");
+        afterClose.setMillis(System.currentTimeMillis());
+        afterClose.setLoggerName("test");
+        handler.publish(afterClose);
+
+        assertEquals(contentAfterClose, Files.readString(logFile),
+                "a closed handler must not rotate/reopen and write after close");
+        assertEquals(bytesAfterClose, handler.bytesWritten(),
+                "a closed handler must not advance its write accounting");
+    }
+
+    @Test
     void rotationTriggersReasonablyForExceptionLogs(@TempDir Path tempDir) throws IOException {
         Path logFile = tempDir.resolve("exception-rotate.log");
         JULFileHandler handler = new JULFileHandler(logFile.toString(), 200, 30, false,
@@ -417,6 +445,10 @@ class JULFileHandlerTest {
         // Create a fake file belonging to another app (should NOT be deleted)
         Path otherFile = logFile.getParent().resolve("other.2020-01-01.log");
         Files.writeString(otherFile, "other");
+        Path unrelatedExtension = logFile.getParent().resolve("purge." + oldDate + ".notes");
+        Files.writeString(unrelatedExtension, "notes");
+        Path backupFile = logFile.getParent().resolve("purge." + oldDate + ".log.bak");
+        Files.writeString(backupFile, "backup");
 
         // Publish many records to guarantee size rotation triggers purgeOldFiles()
         LogRecord record = new LogRecord(Level.INFO,
@@ -433,6 +465,10 @@ class JULFileHandlerTest {
         assertFalse(Files.exists(oldFile), "Old file should be purged: " + oldFile);
         assertFalse(Files.exists(oldCompressed), "Old compressed file should be purged");
         assertTrue(Files.exists(otherFile), "Other app's files should NOT be purged");
+        assertTrue(Files.exists(unrelatedExtension),
+            "a file sharing only the stem and date is not an archive");
+        assertTrue(Files.exists(backupFile),
+            "a backup beside the archive is not an archive");
     }
 
     // ── regression: purge never deletes an in-progress .gz.tmp ─────
@@ -536,12 +572,12 @@ class JULFileHandlerTest {
     void monthlyRotationArchivesUnderTheFirstOfTheMonth(@TempDir Path tempDir) throws IOException {
         Path logFile = tempDir.resolve("monthly.log");
         Files.writeString(logFile, "previous month");
-        LocalDate previousMonth = LocalDate.now().minusDays(40);
+        LocalDate previousMonth = LocalDate.now().minusMonths(1);
         Files.setLastModifiedTime(logFile, FileTime.from(
             previousMonth.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant()));
 
         JULFileHandler handler = new JULFileHandler(
-            logFile.toString(), 10 * 1024 * 1024, 30, false,
+            logFile.toString(), 10 * 1024 * 1024, 90, false,
             JULFileHandler.DEFAULT_FLUSH_INTERVAL_MS, JULFileHandler.RotatePeriod.MONTHLY);
 
         LocalDate monthStart = previousMonth.with(TemporalAdjusters.firstDayOfMonth());

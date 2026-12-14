@@ -163,7 +163,8 @@ public final class Graph {
         if (title != null && !title.isEmpty()) {
             String safeTitle = escapePlantUmlText(title);
             if (options.showIdInTitle()) {
-                sb.append("title ").append(safeTitle).append(" (").append(id).append(")\n");
+                sb.append("title ").append(safeTitle).append(" (")
+                    .append(escapePlantUmlText(id)).append(")\n");
             } else {
                 sb.append("title ").append(safeTitle).append("\n");
             }
@@ -206,7 +207,7 @@ public final class Graph {
             sb.append(link.prevId()).append(" --> ").append(link.nextId());
             List<String> labels = new ArrayList<>();
             if (link.title() != null && !link.title().isEmpty()) {
-                labels.add(link.title());
+                labels.add(escapePlantUmlText(link.title()));
             }
             String whenText = buildLinkWhenText(link, displayMappingFunc);
             if (whenText != null && !whenText.isEmpty()) {

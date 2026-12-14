@@ -43,14 +43,17 @@ final class Http2Session {
         this.ctx = ctx;
     }
 
-    void handle(HttpConnection connection, boolean ssl, Http1xParser parser,
+    void handle(HttpConnection connection, Http1xParser parser,
                 SettingsFrame upgradeSettings,
                 Map<String, List<String>> upgradeStreamHeaders) {
         Http2Connection h2conn = null;
         try {
-            InputStream in = ssl
-                ? connection.inputStream()
-                : parser.bodyStream(-1);
+            // The HTTP/1.1 parser already consumed the request line of a PRI
+            // preface; a direct ALPN h2 connection has read nothing. TLS is a
+            // separate fact (the connection's SSLSession), not this choice.
+            InputStream in = parser != null
+                ? parser.bodyStream(-1)
+                : connection.inputStream();
             if (upgradeSettings != null) {
                 byte[] preface = new byte[Http2Connection.PREFACE.length()];
                 int off = 0;
@@ -62,7 +65,7 @@ final class Http2Session {
                 if (!Http2Connection.PREFACE.equals(
                         new String(preface, StandardCharsets.ISO_8859_1)))
                     throw new IOException("Invalid HTTP/2 preface");
-            } else if (!ssl) {
+            } else if (parser != null) {
                 byte[] preface = new byte[Http2Connection.PARTIAL_PREFACE.length()];
                 int off = 0;
                 while (off < preface.length) {
@@ -75,13 +78,14 @@ final class Http2Session {
                     throw new IOException("Invalid HTTP/2 preface");
             }
 
+            SSLSession sslSession = connection.getSSLSession();
             this.h2Executor = Executors.newVirtualThreadPerTaskExecutor();
             ctx.metrics().h2Connections().increment();
             h2conn = new Http2Connection(connection.socket(), in,
                     connection.outputStream(), h2Executor,
                 (stream, streamIn, streamOut, reqHeaders) ->
                     handleHttp2Stream(stream, streamIn, streamOut, reqHeaders,
-                        ssl ? connection.getSSLSession() : null,
+                        sslSession,
                         connection.socket()),
                 HttpSession.timeoutMillis(ctx.config().readTimeout()),
                 ctx.engine().h2ResetBurstLimit(), ctx.engine().h2ResetWindow(),
@@ -98,7 +102,7 @@ final class Http2Session {
                 h2conn.applyUpgradeSettings(upgradeSettings);
             }
 
-            if (ssl) {
+            if (parser == null) {
                 if (!h2conn.hasProperPreface())
                     throw new IOException("Invalid HTTP/2 TLS preface");
             }
@@ -129,8 +133,9 @@ final class Http2Session {
             HttpSession.writeLine(out, "");
             out.flush();
 
-            handle(connection, false, parser, settings,
-                upgradeStreamRequestHeaders(req));
+            handle(connection, parser, settings,
+                upgradeStreamRequestHeaders(req,
+                    connection.getSSLSession() != null));
         } catch (IOException e) {
             LOG.trace("h2c upgrade error: {}", e.getMessage());
             connection.close();
@@ -138,7 +143,7 @@ final class Http2Session {
     }
 
     private static Map<String, List<String>> upgradeStreamRequestHeaders(
-            Http1xParser.ParsedRequest req) {
+            Http1xParser.ParsedRequest req, boolean tls) {
         var headers = new LinkedHashMap<String, List<String>>();
         headers.put(":method", List.of(req.method()));
         String path = req.path();
@@ -146,7 +151,7 @@ final class Http2Session {
             path += "?" + req.queryString();
         }
         headers.put(":path", List.of(path));
-        headers.put(":scheme", List.of("http"));
+        headers.put(":scheme", List.of(tls ? "https" : "http"));
         headers.put(":authority", List.of(HttpSession.headerValue(req.headers(), "host")));
         for (var entry : req.headers().entrySet()) {
             if (H2_FORBIDDEN_UPGRADE_HEADERS.contains(

@@ -447,4 +447,18 @@ class BeanValidatorTest {
         var result = BeanValidator.validate(order);
         assertFalse(result.hasErrors(), "null elements should be skipped: " + result.errors());
     }
+
+    @Test
+    void validatesOnlyConstrainedProperties() {
+        record Form(@NotBlank String title, String computed) {
+            public String computed() { throw new IllegalStateException("not loaded"); }
+        }
+        assertFalse(BeanValidator.validate(new Form("ready", null)).hasErrors());
+    }
+
+    @Test
+    void notBlankRecognizesUnicodeWhitespace() {
+        record Label(@NotBlank String title) {}
+        assertTrue(BeanValidator.validate(new Label("\u3000")).hasErrors());
+    }
 }

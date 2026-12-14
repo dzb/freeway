@@ -254,11 +254,11 @@ public final class CorsFilter implements HttpFilter {
     }
 
     public String resolveAllowedOrigin(String requestOrigin) {
+        if (requestOrigin == null || requestOrigin.isBlank()) {
+            return null;
+        }
         if (allowAll) {
             return "*";
-        }
-        if (requestOrigin == null) {
-            return null;
         }
         // CRLF injection prevention: reject origins containing control characters
         if (containsControlChars(requestOrigin)) {

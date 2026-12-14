@@ -66,7 +66,7 @@ final class DiscoveryEntries {
                         + "and no userinfo, query or fragment: '" + address + "'");
             }
             ServiceEndpoint endpoint = ServiceEndpoint.of(
-                uri.getScheme(), uri.getHost(), uri.getPort(), uri.getPath());
+                uri.getScheme(), uri.getHost(), uri.getPort(), uri.getRawPath());
             parsed.add(new Entry(serviceId, endpoint, address, i));
         }
         return parsed;

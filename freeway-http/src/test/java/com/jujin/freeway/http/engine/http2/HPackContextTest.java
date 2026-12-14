@@ -123,6 +123,48 @@ class HPackContextTest {
     }
 
     @Test
+    void inBandTableSizeUpdateCanRegrowAfterShrinkingToZero() throws IOException {
+        HPackContext hpack = new HPackContext();
+        // Dynamic table size update to 0, then indexed :method GET.
+        hpack.decode(new byte[]{0x20, (byte) 0x82});
+
+        // Dynamic table size update back to 4096 (prefix 5: 31 + 4065),
+        // then indexed :method GET. The configured ceiling is still 4096,
+        // so this legal re-growth must decode.
+        var fields = hpack.decode(new byte[]{
+            0x3F, (byte) 0xE1, (byte) 0x1F, (byte) 0x82});
+        assertEquals(1, fields.size());
+        assertEquals(":method", fields.getFirst().name);
+        assertEquals("GET", fields.getFirst().value);
+    }
+
+    @Test
+    void inBandTableSizeUpdateRemainsBoundedByConfiguredCap() throws IOException {
+        HPackContext hpack = new HPackContext();
+        hpack.setMaxDynamicTableSize(1024);
+        // Shrink to 0, then grow to 1024 (allowed) and 2048 (above the cap).
+        hpack.decode(new byte[]{0x20, (byte) 0x82});
+        var fields = hpack.decode(new byte[]{
+            0x3F, (byte) 0xE1, (byte) 0x07, (byte) 0x82});
+        assertEquals(1, fields.size());
+        Http2Exception ex = assertThrows(Http2Exception.class,
+            () -> hpack.decode(new byte[]{
+                0x3F, (byte) 0xE1, (byte) 0x0F, (byte) 0x82}));
+        assertEquals(Http2ErrorCode.COMPRESSION_ERROR, ex.errorCode());
+    }
+
+    @Test
+    void decodedHeaderListSizeCountsUtf8OctetsNotChars() {
+        HPackContext hpack = new HPackContext();
+        // name "x" (1 octet) + value "é"*100 (200 octets) + 32 = 233 octets,
+        // while the char count is 1 + 100 + 32 = 133. A 150-octet limit must
+        // reject this block.
+        Http2Exception ex = assertThrows(Http2Exception.class,
+            () -> hpack.decode(literalField("x", "é".repeat(100)), 150));
+        assertEquals(Http2ErrorCode.PROTOCOL_ERROR, ex.errorCode());
+    }
+
+    @Test
     void peerTableSizeCannotExceedLocalHardCap() throws IOException {
         HPackContext hpack = new HPackContext();
         hpack.setMaxDynamicTableSize(1024 * 1024);

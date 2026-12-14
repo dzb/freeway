@@ -17,6 +17,8 @@ final class HookLifecycle {
     private final Container container;
     private final List<RuntimeHook> started = new ArrayList<>();
     private List<RuntimeHook> hooks;
+    /** Whether start() has run, including a zero-hook lifecycle. */
+    private boolean startCalled;
     /** Hook-start lifecycle guard: distinct from AppRuntimeDefault's shutdown
      *  idempotence flag — this one stops starting new hooks, that one stops
      *  running the runtime's close twice. Set once a stop pass has run. A reentrant close() from inside a
@@ -47,38 +49,37 @@ final class HookLifecycle {
     }
 
     public synchronized void start() {
-        if (!started.isEmpty() || sealed) {
+        if (startCalled || sealed) {
             return;
         }
+        startCalled = true;
         List<RuntimeHook> list = resolveHooks();
         RuntimeHook current = null;
         try {
             for (RuntimeHook hook : list) {
                 current = hook;
+                // Record before starting: a hook that closes the runtime from
+                // its own start() runs the nested stop pass while the
+                // container is still open, and that pass must include this
+                // hook. A hook that throws is removed below so it is stopped
+                // exactly once.
+                started.add(hook);
                 LOG.debug("Starting hook: {}", hook.getClass().getSimpleName());
                 hook.start(container);
                 if (sealed) {
-                    // THIS hook's start() called close() (the only thread that
-                    // can seal during the loop is this one, and it does so
-                    // inside start()): the nested stop pass could not see it —
-                    // it is recorded only after a clean start — so give it its
-                    // stop now, and do not start the rest against a sealed
-                    // runtime.
-                    LOG.info(
-                        "Hook startup aborted — shutdown requested by hook: {}",
-                        hook.getClass().getSimpleName());
-                    stopQuietly(hook);
+                    // The nested close() already stopped every hook,
+                    // including this one, while the container was open.
                     return;
                 }
                 current = null;
-                started.add(hook);
             }
         } catch (Throwable ex) {
             LOG.error("Hook start failed: {}", ex.getMessage(), ex);
             // The failing hook may have acquired resources before throwing —
             // give it a chance to release them, then roll back the started ones.
             RuntimeException failure = null;
-            if (current != null) {
+            if (current != null && !sealed) {
+                started.remove(current);
                 failure = stopFailedHook(current);
             }
             failure = merge(failure, stopStarted());
@@ -110,19 +111,6 @@ final class HookLifecycle {
         } catch (Throwable ex) {
             LOG.warn("Hook stop failed after failed start: {}", ex.getMessage(), ex);
             return new RuntimeException("Runtime hook stop failed", ex);
-        }
-    }
-
-    /** Stop a hook whose own start() requested the shutdown: the nested stop
-     *  pass ran before this hook was recorded, so it never saw it. Failures
-     *  are logged, not propagated — the shutdown the hook requested is the
-     *  caller's concern, not a reason to fail the aborted start. */
-    private void stopQuietly(RuntimeHook hook) {
-        try {
-            hook.stop(container);
-        } catch (Throwable ex) {
-            LOG.warn("Hook stop failed after requesting shutdown: {}",
-                ex.getMessage(), ex);
         }
     }
 

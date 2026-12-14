@@ -45,6 +45,64 @@ class DiscoveryPeerSourceTest {
     }
 
     @Test
+    void ipv6HostsAreBracketedExactlyOnce() {
+        List<ServiceInstance> answer = List.of(
+            instance("bracketed", "[::1]", 8080),
+            instance("bare", "::1", 8081));
+        List<List<String>> fed = new ArrayList<>();
+        DiscoveryPeerSource source = new DiscoveryPeerSource(
+            serviceId -> answer, "svc", "self", fed::add, 1000);
+
+        source.pollOnce();
+
+        assertEquals(List.of("[::1]:8080", "[::1]:8081"), fed.get(0),
+            "an endpoint host already bracketed must not be wrapped a second time");
+    }
+
+    @Test
+    void anInvalidPeerIsSkippedWithoutDroppingTheRestOfTheAnswer() {
+        List<ServiceInstance> answer = List.of(
+            instance("bad-port", "10.0.0.9", 0),
+            instance("good", "10.0.0.2", 8080));
+        List<List<String>> fed = new ArrayList<>();
+        DiscoveryPeerSource source = new DiscoveryPeerSource(
+            serviceId -> answer, "svc", "self", fed::add, 1000);
+
+        source.pollOnce();
+
+        assertEquals(List.of("10.0.0.2:8080"), fed.get(0),
+            "one malformed entry is skipped, not turned into a failed poll");
+    }
+
+    @Test
+    void aSinkRejectionDoesNotKillTheScheduledPoller() throws Exception {
+        AtomicInteger deliveries = new AtomicInteger();
+        AtomicInteger accepted = new AtomicInteger();
+        DiscoveryPeerSource source = new DiscoveryPeerSource(
+            serviceId -> List.of(instance("b", "10.0.0.2", 8080)),
+            "svc", "self",
+            peers -> {
+                if (deliveries.incrementAndGet() == 1) {
+                    throw new IllegalStateException("connector rejected the first snapshot");
+                }
+                accepted.incrementAndGet();
+            },
+            30);
+        try {
+            source.start();
+            long deadline = System.currentTimeMillis() + 5000;
+            while (System.currentTimeMillis() < deadline && accepted.get() < 2) {
+                Thread.sleep(10);
+            }
+            assertTrue(accepted.get() >= 2,
+                "a throwing sink must be caught; later ticks must still run (got "
+                    + accepted.get() + " successful feeds)");
+        } finally {
+            source.close();
+        }
+    }
+
+    @Test
     void aFailedLookupKeepsThePreviousSetAndRecoveryResumes() {
         AtomicInteger calls = new AtomicInteger();
         List<List<String>> fed = new ArrayList<>();

@@ -29,6 +29,8 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
@@ -481,6 +483,44 @@ class CoercerDefaultTest {
     }
 
     @Test
+    void concurrentRegisterAndRegisterIfAbsentSelectNoStaleRule() throws Exception {
+        record Target(String source) {
+        }
+        CoercerDefault c = new CoercerDefault();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 1000; i++) {
+                c.clearRules();
+                CountDownLatch start = new CountDownLatch(1);
+                Future<?> absent = pool.submit(() -> {
+                    start.await();
+                    c.registerIfAbsent(new CoerceRule<>(
+                        CharSequence.class, Target.class,
+                        s -> new Target("ifAbsent")));
+                    return null;
+                });
+                Future<?> replaced = pool.submit(() -> {
+                    start.await();
+                    c.register(new CoerceRule<>(
+                        CharSequence.class, Target.class,
+                        s -> new Target("register")));
+                    return null;
+                });
+                start.countDown();
+                absent.get(5, TimeUnit.SECONDS);
+                replaced.get(5, TimeUnit.SECONDS);
+
+                assertEquals(new Target("register"),
+                    c.coerce("x", Target.class),
+                    "register must win over registerIfAbsent for subtype sources; "
+                        + "a stale index rule was selected at iteration " + i);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void coercesBetweenNumberTypes() {
         assertEquals(Integer.valueOf(12), coercer.coerce(12L, Integer.class));
         assertEquals(Long.valueOf(12), coercer.coerce(12, Long.class));
@@ -697,5 +737,18 @@ class CoercerDefaultTest {
             () -> coercer.coerce(-1, Character.class));
         assertThrows(IllegalArgumentException.class,
             () -> coercer.coerce(Double.NaN, Character.class));
+    }
+
+    @Test
+    void keepsExactFloatingPointLongBoundary() {
+        assertEquals(Long.MIN_VALUE, coercer.coerce((double) Long.MIN_VALUE, Long.class));
+        assertThrows(IllegalArgumentException.class,
+            () -> coercer.coerce(Math.nextDown((double) Long.MIN_VALUE), Long.class));
+    }
+
+    @Test
+    void exactVoidRuleDoesNotInterceptNull() {
+        coercer.register(new CoerceRule<>(Void.class, String.class, ignored -> "not null"));
+        assertNull(coercer.coerce(null, String.class));
     }
 }

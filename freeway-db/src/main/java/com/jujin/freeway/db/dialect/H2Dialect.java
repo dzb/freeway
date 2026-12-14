@@ -180,14 +180,29 @@ public final class H2Dialect implements Dialect {
     }
 
     private String identifier(String value) {
-        return value.startsWith("\"") ? value : quoteName(value);
+        // columns/table are SQL fragments from Sql/Orm, already quoted with
+        // whichever quote char this H2 mode emits (" or `). Never re-quote an
+        // identifier that is already quoted.
+        return isQuotedIdentifier(value) ? value : quoteName(value);
     }
 
     private static String bare(String value) {
-        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
-            return value.substring(1, value.length() - 1).replace("\"\"", "\"");
+        if (!isQuotedIdentifier(value)) {
+            return value;
         }
-        return value;
+        char quote = value.charAt(0);
+        String inner = value.substring(1, value.length() - 1);
+        return inner.replace("" + quote + quote, String.valueOf(quote));
+    }
+
+    /** True when {@code value} is already wrapped in one of H2's identifier quotes. */
+    private static boolean isQuotedIdentifier(String value) {
+        if (value == null || value.length() < 2) {
+            return false;
+        }
+        char open = value.charAt(0);
+        char close = open == '"' || open == '`' ? open : 0;
+        return close != 0 && value.charAt(value.length() - 1) == close;
     }
 
     @Override

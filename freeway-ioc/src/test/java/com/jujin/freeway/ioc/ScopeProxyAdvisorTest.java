@@ -878,4 +878,74 @@ class ScopeProxyAdvisorTest {
         );
         assertTrue(ex.getMessage().contains("interface"), ex.getMessage());
     }
+
+    @Test
+    void boundaryScopeStillClosesWhenPreDestroyThrows() {
+        PreDestroyFailingScoped.closed.set(0);
+        try (Container container = Freeway.create(binder ->
+            binder.bind(PreDestroyFailingScoped.class)
+                .to(PreDestroyFailingScoped.class)
+                .scope(Scope.BOUNDARY))) {
+            container.get(ScopeBoundary.class).within(() -> {
+                container.get(PreDestroyFailingScoped.class);
+                return null;
+            });
+        }
+
+        assertEquals(1, PreDestroyFailingScoped.closed.get(),
+            "a throwing @PreDestroy must not skip AutoCloseable.close()");
+    }
+
+    @Test
+    void createValidatesSingletonInterfaceInheritedThroughSuperclass() {
+        try (Container container = Freeway.create(binder -> {
+            binder.bind(InheritedOwnerApi.class).to(InheritedOwnerBase.class);
+            binder.bind(BoundaryScopedDep.class).to(BoundaryScopedDep.class).scope(Scope.BOUNDARY);
+        })) {
+            RuntimeException failure = assertThrows(RuntimeException.class,
+                () -> container.create(InheritedOwnerChild.class));
+            Throwable cause = failure;
+            boolean found = false;
+            while (cause != null) {
+                if (cause.getMessage() != null
+                        && cause.getMessage().contains("cannot directly inject boundary-scoped concrete")) {
+                    found = true;
+                    break;
+                }
+                cause = cause.getCause();
+            }
+            assertTrue(found,
+                "the singleton interface inherited through the superclass must be found, got: "
+                    + failure);
+        }
+    }
+
+    interface InheritedOwnerApi {
+    }
+
+    static class InheritedOwnerBase implements InheritedOwnerApi {
+    }
+
+    static final class InheritedOwnerChild extends InheritedOwnerBase {
+        final BoundaryScopedDep dep;
+
+        @Inject
+        InheritedOwnerChild(BoundaryScopedDep dep) {
+            this.dep = dep;
+        }
+    }
+
+    static final class PreDestroyFailingScoped implements AutoCloseable {
+        static final AtomicInteger closed = new AtomicInteger();
+
+        @PreDestroy
+        void destroy() {
+            throw new IllegalStateException("preDestroy failed");
+        }
+
+        @Override
+        public void close() {
+            closed.incrementAndGet();
+        }
+    }
 }

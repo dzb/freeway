@@ -166,6 +166,24 @@ class DialectSyntaxTest {
     }
 
     @Test
+    void h2UpsertHandlesAlreadyQuotedIdentifiersInEveryMode() {
+        // H2 in MySQL/MariaDB mode emits and accepts backticks; ANSI quoting
+        // is accepted in every mode. Already-quoted columns/table from
+        // Sql/Orm must not be re-quoted and their bare names must pass the
+        // MERGE column check.
+        assertEquals(
+            "MERGE INTO `order` (id, `key`) KEY (id) VALUES (?, ?)",
+            h2MySql.upsertStatement(new Upsert(
+                "`order`", List.of("id", "`key`"), "?, ?",
+                List.of("id"), List.of("key"), false)));
+        assertEquals(
+            "MERGE INTO \"users\" (id, \"a\"\"b\") KEY (id) VALUES (?, ?)",
+            h2.upsertStatement(new Upsert(
+                "\"users\"", List.of("id", "\"a\"\"b\""), "?, ?",
+                List.of("id"), List.of("a\"b"), false)));
+    }
+
+    @Test
     void mysqlSqliteSpecialCases() {
         // MySQL: no ON CONFLICT/RETURNING, VALUES() upsert syntax, no
         // transactional DDL (implicit commit per statement).

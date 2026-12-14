@@ -34,8 +34,11 @@ import org.slf4j.LoggerFactory;
  * on defaults — the same failure the retired-prefix notice covers for one
  * historic rename, generalized to future keys.
  *
- * <p>Runs once at startup (hot reload does not re-check); warns only, never
- * fails — configuration stays total. Keys outside {@code freeway.*} and
+ * <p>Runs once at startup (hot reload does not re-check). Unknown, misspelled
+ * keys warn and never fail — configuration stays total. One configuration
+ * error does fail startup: an alias and its canonical spelling for the same
+ * key in the system-properties tier are a duplicate-key error, the same rule
+ * every other source applies. Keys outside {@code freeway.*} and
  * application keys outside the namespace never enter; the retired
  * {@code freeway.web.*} twins have their own precise notice and suggest
  * nothing here.

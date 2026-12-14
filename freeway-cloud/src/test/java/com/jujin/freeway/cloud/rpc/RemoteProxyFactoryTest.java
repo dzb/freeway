@@ -28,6 +28,15 @@ class RemoteProxyFactoryTest {
         String find(String sku);
     }
 
+    interface BaseApi {
+        String inherited();
+    }
+
+    /** Type-level marker must cover methods inherited from a superinterface too. */
+    @Idempotent
+    interface InheritedCatalogApi extends BaseApi {
+    }
+
     @Test
     void declarationIsValidatedUpFront() {
         RemoteCaller caller = new RemoteCaller(stubClient(), new JsonCodecDefault());
@@ -110,6 +119,14 @@ class RemoteProxyFactoryTest {
             .build(CatalogApi.class);
         assertEquals("ok", catalog.find("SKU-1"));
         assertEquals(List.of(true), seen, "a type-level marker covers every method");
+
+        seen.clear();
+        InheritedCatalogApi inherited = RemoteProxyFactory.of(caller)
+            .withServiceId("inherited").withMapping("inherited")
+            .build(InheritedCatalogApi.class);
+        assertEquals("ok", inherited.inherited());
+        assertEquals(List.of(true), seen,
+            "a type-level marker on the proxied interface covers inherited methods");
     }
 
     /** A transport that answers {@code "ok"} for every call. */

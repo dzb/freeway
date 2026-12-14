@@ -118,21 +118,21 @@ public final class PeerConnection {
 
     /** Stops the sender thread and closes the underlying transport, exactly once. */
     public void close() {
-        if (closed.compareAndSet(false, true)) {
-            Thread worker;
-            // Read under the same monitor that publishes it. A read outside the
-            // lock could see null and leave the drain thread parked in take()
-            // forever, which is why this used to poll on a 200 ms timeout.
-            synchronized (this) {
-                worker = senderThread;
+        Thread worker;
+        // The same monitor that send() holds while accepting a frame: after
+        // closed is set no offer can slip in behind reportStranded().
+        synchronized (this) {
+            if (!closed.compareAndSet(false, true)) {
+                return;
             }
-            if (worker != null && worker != Thread.currentThread()) {
-                // Ends the blocking take(); a write blocked on a stalled peer
-                // ends when the socket is closed just below.
-                worker.interrupt();
-            }
-            closer.run();
+            worker = senderThread;
         }
+        if (worker != null && worker != Thread.currentThread()) {
+            // Ends the blocking take(); a write blocked on a stalled peer
+            // ends when the socket is closed just below.
+            worker.interrupt();
+        }
+        closer.run();
     }
 
     /** True after {@link #close()} has been called. */
@@ -152,15 +152,17 @@ public final class PeerConnection {
      * publisher still owns the frame and counts the loss itself.</p>
      */
     boolean send(String json) {
-        if (closed.get()) {
-            return false;
+        synchronized (this) {
+            if (closed.get()) {
+                return false;
+            }
+            // The drain thread is what makes an accepted frame accountable — it is
+            // the one that reports what never got written. No thread, no acceptance.
+            if (!startSenderThread()) {
+                return false;
+            }
+            return pending.offer(json);
         }
-        // The drain thread is what makes an accepted frame accountable — it is
-        // the one that reports what never got written. No thread, no acceptance.
-        if (!startSenderThread()) {
-            return false;
-        }
-        return pending.offer(json);
     }
 
     /** Starts the drain thread unless one exists; false when the connection

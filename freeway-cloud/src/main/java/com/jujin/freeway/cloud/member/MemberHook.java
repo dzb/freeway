@@ -67,6 +67,10 @@ final class MemberHook implements RuntimeHook {
     /** Held out of rotation until the contributed checks pass; null when there
      *  are none (an ordinary fast-starting service is ready as registered). */
     private volatile ReadinessGate readinessGate;
+    /** Serializes installing/closing gates against the heartbeat and stop(). */
+    private final Object gateLock = new Object();
+    /** Snapshotted readiness checks; re-arming after a lost lease needs the same list. */
+    private volatile List<CloudHealthContributor> healthChecks = List.of();
 
     public MemberHook(MemberState state) {
         this(state, RENEW_INTERVAL);
@@ -84,13 +88,13 @@ final class MemberHook implements RuntimeHook {
         registryRef = registry;
         ReadinessAwareRegistry readinessRegistry = registry.readinessCapability().orElse(null);
         stopped = false;
+        healthChecks = List.copyOf(container.extension(CloudHealthContributor.class).all());
         SymbolSource symbols = container.get(SymbolSource.class);
         shutdownDrain = resolveDrain(symbols.resolve(SHUTDOWN_DRAIN_RAW), registry, symbols);
         // Whether a readiness gate will arm is known before the first write:
         // an application with health checks registers as starting, so "in the
         // registry, not in discovery" is one write rather than a window.
-        boolean warming = readinessRegistry != null
-            && !container.extension(CloudHealthContributor.class).all().isEmpty();
+        boolean warming = readinessRegistry != null && !healthChecks.isEmpty();
         ServiceHealth initialHealth = warming ? ServiceHealth.starting() : ServiceHealth.up();
         try {
             for (ServiceDeclaration declaration : container.extension(ServiceDeclaration.class).all()) {
@@ -131,7 +135,7 @@ final class MemberHook implements RuntimeHook {
 
         if (!registered.isEmpty()) {
             if (readinessRegistry != null) {
-                readinessGate = ReadinessGate.arm(container, readinessRegistry, registered, state);
+                readinessGate = ReadinessGate.arm(healthChecks, readinessRegistry, registered, state);
                 if (readinessGate != null) {
                     readinessGate.start();
                 }
@@ -222,12 +226,22 @@ final class MemberHook implements RuntimeHook {
                 // Re-registration re-publishes the readiness the instance
                 // actually has: a warming instance that lost its lease must not
                 // come back as ready.
-                ServiceHealth health = readinessGate != null && !readinessGate.ready()
-                    ? ServiceHealth.starting()
-                    : ServiceHealth.up();
+                boolean checksHealthy = readinessRegistry == null
+                    || ReadinessGate.allHealthy(healthChecks, state);
+                ServiceHealth health = checksHealthy
+                    ? ServiceHealth.up()
+                    : ServiceHealth.starting();
                 state.registerAttempt();
                 if (readinessRegistry != null) {
                     readinessRegistry.register(instance, health);
+                    if (!checksHealthy) {
+                        // A gate that already passed exited; re-arm it so the
+                        // recovered dependency can publish this instance ready
+                        // again (an unregistered/warming instance must not remain
+                        // permanently out of discovery because its lease was lost
+                        // during an unhealthy window).
+                        ensureReadinessGate(readinessRegistry);
+                    }
                 } else {
                     registry.register(instance);
                 }
@@ -245,6 +259,38 @@ final class MemberHook implements RuntimeHook {
         } else {
             state.failed();
         }
+    }
+
+    /**
+     * Ensures a waiting gate exists for the currently registered instances.
+     * Callers hold no gate lock; installation is serialized with stop() so a
+     * heartbeat can never start a gate after shutdown closed the lifecycle.
+     */
+    private void ensureReadinessGate(ReadinessAwareRegistry readinessRegistry) {
+        if (stopped) {
+            return;
+        }
+        ReadinessGate fresh;
+        synchronized (gateLock) {
+            if (stopped) {
+                return;
+            }
+            ReadinessGate current = readinessGate;
+            if (current != null && current.isWaiting()) {
+                return;
+            }
+            if (current != null) {
+                current.close();
+                readinessGate = null;
+            }
+            fresh = ReadinessGate.arm(
+                healthChecks, readinessRegistry, List.copyOf(registered), state);
+            if (fresh == null) {
+                return;
+            }
+            readinessGate = fresh;
+        }
+        fresh.start();
     }
 
     /**
@@ -272,10 +318,13 @@ final class MemberHook implements RuntimeHook {
         // must see it and skip the re-registration that would undo the
         // deregistration below.
         stopped = true;
-        ReadinessGate gate = readinessGate;
+        ReadinessGate gate;
+        synchronized (gateLock) {
+            gate = readinessGate;
+            readinessGate = null;
+        }
         if (gate != null) {
             gate.close();
-            readinessGate = null;
         }
         ScheduledExecutorService s = scheduler;
         if (s != null) {

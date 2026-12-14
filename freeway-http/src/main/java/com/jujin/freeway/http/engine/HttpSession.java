@@ -95,7 +95,7 @@ final class HttpSession implements Runnable {
             context.tracker().register(connection);
 
             if (isH2) {
-                new Http2Session(context).handle(connection, true, null, null, null);
+                new Http2Session(context).handle(connection, null, null, null);
             } else {
                 new Http1xSession(context).handle(connection);
             }

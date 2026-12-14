@@ -332,20 +332,21 @@ public final class GraphSpec {
         }
 
         JsonArray linksDom = dom.getArray("links");
-        if (linksDom != null) {
-            for (int i = 0; i < linksDom.size(); i++) {
-                JsonObject linkDom = requireObject(linksDom, i, "Link");
+        if (linksDom == null) {
+            throw new IllegalArgumentException("Expected a 'links' array in graph definition");
+        }
+        for (int i = 0; i < linksDom.size(); i++) {
+            JsonObject linkDom = requireObject(linksDom, i, "Link");
 
-                String from = requireString(linkDom, "from", "Link at index " + i);
-                String to = requireString(linkDom, "to", "Link at index " + i);
-                LinkSpec link = blueprint.link(from, to);
-                link.title(linkDom.getString("title"));
-                link.metadata(toMap(linkDom.getObject("meta")));
-                link.when(linkDom.getString("when"));
-                Integer priority = linkDom.containsKey("priority") ? linkDom.getInt("priority") : null;
-                if (priority != null) {
-                    link.priority(priority);
-                }
+            String from = requireString(linkDom, "from", "Link at index " + i);
+            String to = requireString(linkDom, "to", "Link at index " + i);
+            LinkSpec link = blueprint.link(from, to);
+            link.title(linkDom.getString("title"));
+            link.metadata(toMap(linkDom.getObject("meta")));
+            link.when(linkDom.getString("when"));
+            Integer priority = linkDom.containsKey("priority") ? linkDom.getInt("priority") : null;
+            if (priority != null) {
+                link.priority(priority);
             }
         }
 
@@ -466,6 +467,20 @@ public final class GraphSpec {
                         "Link references unknown target node '" + link.from
                         + "' -> '" + link.to + "' in graph: " + id);
             }
+            NodeSpec fromNode = nodes.get(link.from);
+            NodeSpec toNode = nodes.get(link.to);
+            if (toNode.type == NodeType.START) {
+                throw new IllegalStateException(
+                    "Link '" + link.from + "' -> '" + link.to + "' enters START node '"
+                        + link.to + "' in graph '" + id
+                        + "' — START is an entry node and cannot have incoming links");
+            }
+            if (fromNode.type == NodeType.END) {
+                throw new IllegalStateException(
+                    "Link '" + link.from + "' -> '" + link.to + "' leaves END node '"
+                        + link.from + "' in graph '" + id
+                        + "' — END completes the graph and cannot have outgoing links");
+            }
             outgoing.computeIfAbsent(link.from, k -> new ArrayList<>()).add(link);
         }
 
@@ -493,7 +508,7 @@ public final class GraphSpec {
         Set<String> anyPairs = new HashSet<>();
         for (LinkSpec link : links) {
             String pair = link.from + '\u0000' + link.to;
-            boolean unconditional = link.when == null || link.when.isEmpty();
+            boolean unconditional = link.whenHandler == null && (link.when == null || link.when.isBlank());
             if (unconditional) {
                 if (!unconditionalPairs.add(pair)) {
                     throw duplicateUnconditional(link);
@@ -514,6 +529,8 @@ public final class GraphSpec {
         //     build instead of surfacing at the first run that happens to
         //     route through the node.
         for (NodeSpec node : nodes.values()) {
+            validateLifecycleNode(node);
+            validateLoopMeta(node);
             validateTask(node);
             validateCondition(node.when, node.whenHandler,
                 "Node '" + node.id() + "' when");
@@ -528,6 +545,7 @@ public final class GraphSpec {
             }
         }
         for (LinkSpec link : links) {
+            NodeSpec fromNode = nodes.get(link.from);
             validateCondition(link.when, link.whenHandler,
                 "Link '" + link.from + "' -> '" + link.to + "' when");
             // A PARALLEL fork runs every branch and never evaluates a link
@@ -535,8 +553,8 @@ public final class GraphSpec {
             // ignored at run time — a guard that silently does nothing. The
             // condition belongs on a downstream EXCLUSIVE gateway (or must be
             // dropped); refuse it here, where the author can still see why.
-            if (nodes.get(link.from).type == NodeType.PARALLEL
-                    && ((link.when != null && !link.when.isEmpty())
+            if (fromNode.type == NodeType.PARALLEL
+                    && ((link.when != null && !link.when.isBlank())
                         || link.whenHandler != null)) {
                 throw new IllegalStateException(
                     "PARALLEL node '" + link.from + "' in graph '" + id
@@ -576,6 +594,20 @@ public final class GraphSpec {
                 detail + " in graph: " + id
                 + ". Use 'entry' to specify which START is the graph entry point."
             );
+        }
+
+        // 2.5 An entry that is itself a multi-input join can never collect its
+        //     branches: execution begins there with no incoming arrival.
+        NodeSpec entryNode = nodes.get(resolvedEntry);
+        int incoming = entryNode == null ? 0 : incomingCount(resolvedEntry);
+        if (entryNode != null
+                && (entryNode.type == NodeType.INCLUSIVE || entryNode.type == NodeType.PARALLEL)
+                && incoming > 1) {
+            throw new IllegalStateException(
+                "Entry node '" + resolvedEntry + "' in graph '" + id + "' is a "
+                    + entryNode.type + " join with " + incoming + " incoming links —"
+                    + " starting at a join leaves its branches uncollected. Enter at a"
+                    + " non-join node or remove the join's extra inputs.");
         }
 
         // 3. BFS from entry to discover reachable nodes in traversal order
@@ -765,6 +797,105 @@ public final class GraphSpec {
             throw new IllegalStateException(
                 what + " expression is invalid in graph '" + id + "': " + e.getMessage(), e);
         }
+    }
+
+    /** START/END run lifecycle hooks only; task/when/data would be silently ignored. */
+    private void validateLifecycleNode(NodeSpec node) {
+        if (node.type != NodeType.START && node.type != NodeType.END) {
+            return;
+        }
+        String type = node.type.name();
+        if ((node.task != null && !node.task.isBlank()) || node.taskHandler != null) {
+            throw new IllegalStateException(
+                "Node '" + node.id + "' in graph '" + id + "' is " + type
+                    + " and cannot have a task — START/END only run lifecycle hooks");
+        }
+        if ((node.when != null && !node.when.isBlank()) || node.whenHandler != null) {
+            throw new IllegalStateException(
+                "Node '" + node.id + "' in graph '" + id + "' is " + type
+                    + " and cannot have a when condition — START/END are lifecycle-only");
+        }
+        if (!node.data.isEmpty()) {
+            throw new IllegalStateException(
+                "Node '" + node.id + "' in graph '" + id + "' is " + type
+                    + " and cannot have data — START/END write no context values");
+        }
+    }
+
+    /**
+     * The LOOP iteration pair is reserved metadata: {@code $for}/{@code $in}
+     * belong only to LOOP, {@code $for} must be a non-blank variable name and
+     * {@code $in} must exist and have a statically valid shape.
+     */
+    private void validateLoopMeta(NodeSpec node) {
+        boolean hasFor = node.meta.containsKey("$for");
+        boolean hasIn = node.meta.containsKey("$in");
+        if (!hasFor && !hasIn) {
+            return;
+        }
+        if (node.type != NodeType.LOOP) {
+            String keys = hasFor && hasIn ? "'$for' and '$in'" : hasFor ? "'$for'" : "'$in'";
+            throw new IllegalStateException(
+                "Node '" + node.id + "' in graph '" + id + "' declares " + keys
+                    + " but is " + node.type + " — $for/$in are LOOP-only metadata");
+        }
+        if (!hasFor) {
+            throw new IllegalStateException(
+                "LOOP node '" + node.id + "' in graph '" + id
+                    + "' declares '$in' without '$for' — an iteration needs both the"
+                    + " variable name ($for) and the source ($in)");
+        }
+        Object forValue = node.meta.get("$for");
+        if (!(forValue instanceof String forName) || forName.isBlank()) {
+            throw new IllegalStateException(
+                "LOOP node '" + node.id + "' in graph '" + id + "' has $for=" + forValue
+                    + " — '$for' must be a non-blank variable name");
+        }
+        if (!hasIn) {
+            throw new IllegalStateException(
+                "LOOP node '" + node.id + "' in graph '" + id
+                    + "' declares '$for'='" + forName + "' without '$in' — an iteration needs"
+                    + " both the variable name ($for) and the source ($in)");
+        }
+        validateLoopIn(node, node.meta.get("$in"));
+    }
+
+    private void validateLoopIn(NodeSpec node, Object in) {
+        if (in instanceof List<?>) {
+            return;
+        }
+        if (in instanceof String text) {
+            if (text.isBlank()) {
+                throw new IllegalStateException(
+                    "LOOP node '" + node.id + "' in graph '" + id + "' has a blank $in —"
+                        + " use a list, a context key, or a \"start...end\" /"
+                        + " \"start:end:step\" range");
+            }
+            if (text.contains(":") || text.contains("...")) {
+                try {
+                    Stepper.from(text);
+                } catch (RuntimeException e) {
+                    throw new IllegalStateException(
+                        "LOOP node '" + node.id + "' in graph '" + id + "' has invalid $in range '"
+                            + text + "': " + e.getMessage(), e);
+                }
+            }
+            return; // otherwise the string names a context key
+        }
+        throw new IllegalStateException(
+            "LOOP node '" + node.id + "' in graph '" + id + "' has $in=" + in
+                + " — expected a list, a context key string, or a"
+                + " \"start...end\" / \"start:end:step\" range string");
+    }
+
+    private int incomingCount(String nodeId) {
+        int count = 0;
+        for (LinkSpec link : links) {
+            if (nodeId.equals(link.to)) {
+                count++;
+            }
+        }
+        return count;
     }
 
     /** The {@code join} meta is a PARALLEL fork field, merge (default) or shared. */

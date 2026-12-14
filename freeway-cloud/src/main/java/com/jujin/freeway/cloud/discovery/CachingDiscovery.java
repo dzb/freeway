@@ -63,14 +63,19 @@ public final class CachingDiscovery implements ServiceDiscovery {
     /** One cached answer and when it was taken (nanoTime: monotonic). */
     private record Snapshot(List<ServiceInstance> instances, long takenAtNanos) {}
 
+    /** Same bounded-shard policy as the RPC client's per-service state. */
+    static final int MAX_CACHED_SERVICES = 1 << 10;
+    /** Fixed refresh-lock stripes: no per-service lock map to grow or clean. */
+    private static final int REFRESH_LOCK_STRIPES = 256;
+
     private final ServiceDiscovery delegate;
     private final TtlPolicy ttl;
     private final Metrics metrics;                      // nullable
     private final ConcurrentHashMap<String, Snapshot> byService = new ConcurrentHashMap<>();
-    /** One monitor per service id: a TTL expiry causes one refresh, not one per
-     *  waiting caller (the thundering herd a shared cache is supposed to
-     *  prevent). */
-    private final ConcurrentHashMap<String, Object> refreshLocks = new ConcurrentHashMap<>();
+    /** Monitors a TTL expiry so one refresh serves every waiting caller (the
+     *  thundering herd a shared cache is supposed to prevent). Striped so the
+     *  lock set is fixed rather than growing with the service-id space. */
+    private final Object[] refreshLocks = new Object[REFRESH_LOCK_STRIPES];
 
     /**
      * A discovery whose answers are reused for {@code ttl} — the framework's
@@ -92,6 +97,9 @@ public final class CachingDiscovery implements ServiceDiscovery {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
         this.ttl = Objects.requireNonNull(ttl, "ttl");
         this.metrics = metrics;
+        for (int i = 0; i < refreshLocks.length; i++) {
+            refreshLocks[i] = new Object();
+        }
     }
 
     @Override
@@ -108,7 +116,7 @@ public final class CachingDiscovery implements ServiceDiscovery {
             return cached.instances;
         }
 
-        Object lock = refreshLocks.computeIfAbsent(serviceId, key -> new Object());
+        Object lock = refreshLocks[Math.floorMod(serviceId.hashCode(), refreshLocks.length)];
         synchronized (lock) {
             // Another caller may have refreshed while this one waited.
             Snapshot current = byService.get(serviceId);
@@ -119,7 +127,7 @@ public final class CachingDiscovery implements ServiceDiscovery {
             count("cloud.registry.cache.refreshes");
             try {
                 List<ServiceInstance> fresh = List.copyOf(delegate.instances(serviceId));
-                byService.put(serviceId, new Snapshot(fresh, System.nanoTime()));
+                store(serviceId, new Snapshot(fresh, System.nanoTime()));
                 return fresh;
             } catch (RuntimeException failed) {
                 Snapshot previous = byService.get(serviceId);
@@ -135,6 +143,17 @@ public final class CachingDiscovery implements ServiceDiscovery {
                 throw failed;
             }
         }
+    }
+
+    /** Stores one answer, evicting an arbitrary cached service at the cap. */
+    private void store(String serviceId, Snapshot snapshot) {
+        if (!byService.containsKey(serviceId) && byService.size() >= MAX_CACHED_SERVICES) {
+            var iterator = byService.keySet().iterator();
+            if (iterator.hasNext()) {
+                byService.remove(iterator.next());
+            }
+        }
+        byService.put(serviceId, snapshot);
     }
 
     /**

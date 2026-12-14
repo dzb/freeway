@@ -4,6 +4,7 @@ import com.jujin.freeway.ioc.Container;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -28,6 +29,12 @@ final class EventSubscriptionIndex {
     private final Map<String, List<Subscription<?>>> runtimeTopicSubs =
         new ConcurrentHashMap<>();
     private volatile ModuleIndex moduleIndex;
+    /** Serializes runtime mutations and close, so an add cannot be lost to a concurrent remove/clear. */
+    private final Object mutationLock = new Object();
+    /** Subscription sequence within this index; guarded by mutationLock. */
+    private long runtimeSequence;
+    /** Set by {@link #clearRuntime()}; guarded by mutationLock. */
+    private boolean closed;
 
     EventSubscriptionIndex(List<EventSubscriber<?>> moduleSubscribers) {
         this.moduleSubscribers = moduleSubscribers;
@@ -45,14 +52,14 @@ final class EventSubscriptionIndex {
     ClassSubs classSubs(Class<?> eventType) {
         ensureIndexed();
         ModuleIndex idx = moduleIndex;
-        Map<Class<?>, List<Consumer<Object>>> moduleIdx =
+        Map<Class<?>, List<ModuleHandler>> moduleIdx =
             idx != null ? idx.classIdx() : Map.of();
-        List<Consumer<Object>> module = moduleIdx.get(eventType);
-        List<Subscription<?>> runtime = runtimeSubs.get(eventType);
-        List<Consumer<Object>> moduleMore = null;
+        List<ModuleHandler> moduleDirect = moduleIdx.get(eventType);
+        List<Subscription<?>> runtimeDirect = runtimeSubs.get(eventType);
+        List<ModuleHandler> moduleMore = null;
         List<Subscription<?>> runtimeMore = null;
         for (Class<?> sup : SUPER_TYPES.get(eventType)) {
-            List<Consumer<Object>> m = moduleIdx.get(sup);
+            List<ModuleHandler> m = moduleIdx.get(sup);
             if (m != null) {
                 moduleMore = moduleMore != null ? concat(moduleMore, m) : m;
             }
@@ -61,7 +68,12 @@ final class EventSubscriptionIndex {
                 runtimeMore = runtimeMore != null ? concat(runtimeMore, r) : r;
             }
         }
-        return new ClassSubs(merge(module, moduleMore), merge(runtime, runtimeMore));
+        return new ClassSubs(
+            merge(moduleDirect, moduleMore,
+                Comparator.comparingInt(ModuleHandler::order)),
+            merge(runtimeDirect, runtimeMore,
+                Comparator.comparingLong((Subscription<?> sub) -> sub.sequence()))
+        );
     }
 
     List<Consumer<Object>> topicHandlers(String topic) {
@@ -75,17 +87,26 @@ final class EventSubscriptionIndex {
         return runtimeTopicSubs.getOrDefault(topic, List.of());
     }
 
-    /** direct handlers first, then supertype handlers in hierarchy order */
-    private static <T> List<T> merge(List<T> direct, List<T> supertypeHits) {
+    /**
+     * Merges direct and supertype matches, restoring the single sequence that
+     * contributions (or runtime subscriptions) were registered in. Specificity
+     * remains a matching rule, not an ordering rule: an ordered parent
+     * subscriber must still precede a child subscriber contributed after it.
+     */
+    private static <T> List<T> merge(
+        List<T> direct, List<T> supertypeHits, Comparator<? super T> order
+    ) {
         if (supertypeHits == null) {
             return direct != null ? direct : List.of();
         }
-        if (direct == null) {
-            return supertypeHits;
+        List<T> all = new ArrayList<>(
+            supertypeHits.size() + (direct != null ? direct.size() : 0)
+        );
+        if (direct != null) {
+            all.addAll(direct);
         }
-        List<T> all = new ArrayList<>(direct.size() + supertypeHits.size());
-        all.addAll(direct);
         all.addAll(supertypeHits);
+        all.sort(order);
         return all;
     }
 
@@ -101,7 +122,7 @@ final class EventSubscriptionIndex {
 
     /** Module + runtime handlers matched for one event type. */
     record ClassSubs(
-        List<Consumer<Object>> module,
+        List<? extends Consumer<Object>> module,
         List<Subscription<?>> runtime
     ) {
         boolean isEmpty() {
@@ -110,36 +131,55 @@ final class EventSubscriptionIndex {
     }
 
     <E> Subscription<E> subscribeClass(Class<E> eventType, Consumer<E> handler) {
-        Subscription<E> sub = new Subscription<>(eventType, handler, null);
-        runtimeSubs.computeIfAbsent(eventType, k -> new CopyOnWriteArrayList<>()).add(sub);
-        return sub;
+        synchronized (mutationLock) {
+            requireOpen();
+            Subscription<E> sub = new Subscription<>(
+                eventType, handler, null, runtimeSequence++);
+            runtimeSubs.computeIfAbsent(eventType, k -> new CopyOnWriteArrayList<>()).add(sub);
+            return sub;
+        }
     }
 
     Subscription<Object> subscribeTopic(String topic, Consumer<Object> handler) {
-        Subscription<Object> sub = new Subscription<>(
-            Object.class, handler, Objects.requireNonNull(topic, "topic"));
-        runtimeTopicSubs.computeIfAbsent(topic, k -> new CopyOnWriteArrayList<>()).add(sub);
-        return sub;
+        synchronized (mutationLock) {
+            requireOpen();
+            Subscription<Object> sub = new Subscription<>(
+                Object.class, handler, Objects.requireNonNull(topic, "topic"),
+                runtimeSequence++);
+            runtimeTopicSubs.computeIfAbsent(topic, k -> new CopyOnWriteArrayList<>()).add(sub);
+            return sub;
+        }
     }
 
     void unsubscribe(Subscription<?> sub) {
-        if (sub.topic() != null) {
-            runtimeTopicSubs.computeIfPresent(sub.topic(), (key, subs) -> {
-                subs.remove(sub);
-                return subs.isEmpty() ? null : subs;
-            });
-        } else {
-            runtimeSubs.computeIfPresent(sub.eventType(), (key, subs) -> {
-                subs.remove(sub);
-                return subs.isEmpty() ? null : subs;
-            });
+        synchronized (mutationLock) {
+            if (sub.topic() != null) {
+                runtimeTopicSubs.computeIfPresent(sub.topic(), (key, subs) -> {
+                    subs.remove(sub);
+                    return subs.isEmpty() ? null : subs;
+                });
+            } else {
+                runtimeSubs.computeIfPresent(sub.eventType(), (key, subs) -> {
+                    subs.remove(sub);
+                    return subs.isEmpty() ? null : subs;
+                });
+            }
         }
     }
 
     void clearRuntime() {
-        runtimeTopicSubs.clear();
-        runtimeSubs.clear();
-        moduleIndex = null;
+        synchronized (mutationLock) {
+            closed = true;
+            runtimeTopicSubs.clear();
+            runtimeSubs.clear();
+            moduleIndex = null;
+        }
+    }
+
+    private void requireOpen() {
+        if (closed) {
+            throw new IllegalStateException("EventBus is closed");
+        }
     }
 
     private void ensureIndexed() {
@@ -152,15 +192,18 @@ final class EventSubscriptionIndex {
             if (moduleIndex != null) {
                 return;
             }
-            var classIdx = new HashMap<Class<?>, List<Consumer<Object>>>();
+            var classIdx = new HashMap<Class<?>, List<ModuleHandler>>();
             var topicIdx = new HashMap<String, List<Consumer<Object>>>();
+            int order = 0;
             for (EventSubscriber<?> sub : moduleSubscribers) {
                 Consumer<Object> handler = adapt(sub);
                 if (sub.topic() == null) {
-                    classIdx.computeIfAbsent(sub.eventType(), k -> new ArrayList<>()).add(handler);
+                    classIdx.computeIfAbsent(sub.eventType(), k -> new ArrayList<>())
+                        .add(new ModuleHandler(order, handler));
                 } else {
                     topicIdx.computeIfAbsent(sub.topic(), k -> new ArrayList<>()).add(handler);
                 }
+                order++;
             }
             moduleIndex = new ModuleIndex(classIdx, topicIdx);
         }
@@ -176,7 +219,7 @@ final class EventSubscriptionIndex {
                 queue.add(type);
                 while (!queue.isEmpty()) {
                     Class<?> c = queue.poll();
-                    Class<?> sup = c.getSuperclass();
+                    Class<?> sup = c.isInterface() ? Object.class : c.getSuperclass();
                     if (sup != null && seen.add(sup)) {
                         result.add(sup);
                         queue.add(sup);
@@ -188,6 +231,13 @@ final class EventSubscriptionIndex {
                         }
                     }
                 }
+                // Reflection lists Object, Cloneable and Serializable for an array,
+                // but Java also matches an array of each component supertype.
+                if (type.isArray() && !type.componentType().isPrimitive()) {
+                    for (Class<?> component : get(type.componentType())) {
+                        result.add(component.arrayType());
+                    }
+                }
                 return List.copyOf(result);
             }
         };
@@ -196,8 +246,18 @@ final class EventSubscriptionIndex {
         return event -> sub.handler().accept(sub.eventType().cast(event));
     }
 
+    /** A module handler plus its contribution position across all event types. */
+    private record ModuleHandler(int order, Consumer<Object> handler)
+        implements Consumer<Object> {
+
+        @Override
+        public void accept(Object event) {
+            handler.accept(event);
+        }
+    }
+
     private record ModuleIndex(
-        Map<Class<?>, List<Consumer<Object>>> classIdx,
+        Map<Class<?>, List<ModuleHandler>> classIdx,
         Map<String, List<Consumer<Object>>> topicIdx
     ) {}
 }

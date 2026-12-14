@@ -79,13 +79,34 @@ public final class DiscoveryPeerSource implements AutoCloseable {
                 continue; // dialing ourselves would only be closed at the hello
             }
             String host = instance.endpoint().host();
-                // PeerAddress.parse reads a bare multi-colon value as an IPv6
-                // host with no port; without brackets an IPv6 endpoint is
-                // dialled on port 80 forever.
-                String peerHost = host.indexOf(':') >= 0 ? "[" + host + "]" : host;
-                peers.add(peerHost + ":" + instance.endpoint().port());;
+            if (host.startsWith("[") && host.endsWith("]")) {
+                host = host.substring(1, host.length() - 1);
+            }
+            // PeerAddress.parse reads a bare multi-colon value as an IPv6
+            // host with no port; without brackets an IPv6 endpoint is
+            // dialled on port 80 forever.
+            String peerHost = host.indexOf(':') >= 0 ? "[" + host + "]" : host;
+            String address = peerHost + ":" + instance.endpoint().port();
+            try {
+                PeerAddress parsed = PeerAddress.parse(address);
+                parsed.toUri("ws"); // validate the host as a URI authority too
+                peers.add(parsed.toString());
+            } catch (RuntimeException invalid) {
+                // One malformed entry must not kill the whole poll (or the
+                // scheduled task): skip it and keep the rest of the answer.
+                LOG.warn("Skipping invalid discovered peer '{}' for service '{}': {}",
+                    address, serviceId, invalid.getMessage());
+            }
         }
-        sink.accept(List.copyOf(peers));
+        try {
+            sink.accept(List.copyOf(peers));
+        } catch (RuntimeException failed) {
+            // The sink (the connector) parses the snapshot too; a rejection
+            // must be logged, not allowed to terminate the periodic task.
+            LOG.warn("Mesh peer poll skipped — connector rejected the discovered set for '{}': {}",
+                serviceId, String.valueOf(failed.getMessage()));
+            return;
+        }
         LOG.debug("Mesh peer poll: service '{}' → {} discovered peer(s)", serviceId, peers.size());
     }
 

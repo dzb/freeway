@@ -2034,7 +2034,7 @@ MigrationRunner runner = container.get(MigrationRunner.class);
 runner.run();  // idempotent — already-applied files are skipped
 ```
 
-Each migration runs in its own database transaction. The tracking table is `_migrations` (configurable). Applied migrations are **immutable** — modifying a SQL file that has already been applied causes a checksum mismatch error at startup. Checksum validation is **dual-track for line-ending compatibility**: the stored SHA-256 of the raw file bytes is compared first, and if that mismatches, the file is compared a second time with CRLF line endings normalized to LF — a pure line-ending change (e.g. a Windows checkout of a file recorded from LF) is accepted, while any real content change still fails. The stored row is never rewritten.
+Each migration runs in its own database transaction. The tracking table is `_migrations` (configurable). Applied migrations are **immutable** — modifying a SQL file that has already been applied causes a checksum mismatch error at startup. Checksum validation is **dual-track for line-ending compatibility**: new migrations store the SHA-256 of their line-ending-normalized bytes (CRLF/CR → LF), and validation compares both the raw and normalized current bytes so legacy raw-byte rows and line-ending-only changes in either direction are accepted. Any real content change still fails. Existing stored rows are never rewritten.
 
 On databases without transactional DDL (H2 and MySQL/MariaDB — DDL
 statements commit there), a migration that **contains DDL is rejected** with a

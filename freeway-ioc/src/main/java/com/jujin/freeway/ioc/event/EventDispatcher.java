@@ -56,7 +56,7 @@ final class EventDispatcher {
     private void dispatch(
         Object payload,
         String topic,
-        List<Consumer<Object>> moduleHandlers,
+        List<? extends Consumer<Object>> moduleHandlers,
         List<Subscription<?>> runtimeHandlers
     ) {
         // Lazy: resolved only if a handler actually fails.
@@ -85,7 +85,7 @@ final class EventDispatcher {
 
     private void deliverTo(
         Object payload,
-        List<Consumer<Object>> moduleHandlers,
+        List<? extends Consumer<Object>> moduleHandlers,
         List<Subscription<?>> runtimeHandlers,
         Supplier<String> label
     ) {

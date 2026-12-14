@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
@@ -113,7 +114,7 @@ final class JsonParser {
                 MAX_INPUT_BYTES,
                 "JSON input"
             );
-            return new String(data, StandardCharsets.UTF_8);
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();
         } catch (IOException ex) {
             throw new IllegalArgumentException("Unable to read JSON input", ex);
         }
@@ -322,7 +323,7 @@ final class JsonParser {
             }
             int value = 0;
             for (int i = 0; i < 4; i++) {
-                int digit = Character.digit(text.charAt(index + i), 16);
+                int digit = hexValue(text.charAt(index + i));
                 if (digit < 0) {
                     throw error("Invalid unicode escape");
                 }
@@ -330,6 +331,13 @@ final class JsonParser {
             }
             index += 4;
             return (char) value;
+        }
+
+        private static int hexValue(char c) {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
         }
 
         private Object parseLiteral() {

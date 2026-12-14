@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
@@ -116,5 +119,33 @@ class JULEnhancerLogSourceTest {
         Properties merged = withClasspath(tempDir, () -> JULEnhancer.loadLogConfig(null));
         assertEquals("SEVERE", merged.getProperty("freeway.log.level"),
             "only the canonical name carries values");
+    }
+
+    @Test
+    void renamedFileProbeClosesItsResourceStream() {
+        boolean[] closed = {false};
+        ClassLoader saved = Thread.currentThread().getContextClassLoader();
+        ClassLoader probe = new ClassLoader(saved) {
+            @Override
+            public InputStream getResourceAsStream(String name) {
+                if (!"freeway-log.properties".equals(name)) {
+                    return null;
+                }
+                return new ByteArrayInputStream(new byte[0]) {
+                    @Override
+                    public void close() throws IOException {
+                        closed[0] = true;
+                        super.close();
+                    }
+                };
+            }
+        };
+        Thread.currentThread().setContextClassLoader(probe);
+        try {
+            assertNotNull(JULEnhancer.renamedFileNotice());
+        } finally {
+            Thread.currentThread().setContextClassLoader(saved);
+        }
+        assertTrue(closed[0], "the classpath probe must close the stream it opens");
     }
 }

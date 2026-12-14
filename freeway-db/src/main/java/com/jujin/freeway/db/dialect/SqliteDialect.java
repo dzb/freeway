@@ -110,6 +110,16 @@ public final class SqliteDialect implements Dialect {
     }
 
     @Override
+    public Set<String> existingIndexes(Database db, String tableName) {
+        // sqlite_autoindex_* entries are SQLite's implicit indexes for PRIMARY
+        // KEY / UNIQUE constraints, not indexes the entity declared.
+        return querySet(db,
+            "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name = ? COLLATE NOCASE "
+                + "AND name NOT LIKE 'sqlite_autoindex_%'",
+            tableName);
+    }
+
+    @Override
     public Set<String> reservedWords() {
         return RESERVED;
     }

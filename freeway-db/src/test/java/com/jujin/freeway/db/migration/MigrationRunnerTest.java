@@ -328,10 +328,10 @@ class MigrationRunnerTest {
     }
 
     @Test
-    void crlfMigrationIsAppliedAndValidatedFromRawBytes(@TempDir Path tempDir) throws Exception {
-        // New migrations are still recorded from raw bytes: a CRLF file's
-        // stored checksum is the SHA-256 of its raw CRLF bytes, and an
-        // unchanged CRLF file validates on the raw track alone.
+    void crlfMigrationStoresNormalizedChecksumAndValidatesBothLineEndings(@TempDir Path tempDir) throws Exception {
+        // New migrations are stored from LF-normalized bytes, so a CRLF
+        // checkout validates unchanged and still validates after switching to
+        // an LF checkout (the reverse of the LF->CRLF case above).
         Path migrationDir = Files.createDirectories(tempDir.resolve("db/migration"));
         Path migration = migrationDir.resolve("V001__create.sql");
         Files.write(
@@ -346,7 +346,15 @@ class MigrationRunnerTest {
             MigrationRunner runner = new MigrationRunner(db, MigrationRunner.Options.defaults());
 
             assertEquals(1, runner.run());
-            assertEquals(0, runner.run(), "unchanged CRLF file validates on the raw track");
+            assertEquals(0, runner.run(), "unchanged CRLF file validates");
+
+            // Same SQL, LF line endings: the normalized stored checksum still matches.
+            Files.write(
+                migration,
+                "create table crlf_raw (id bigint primary key)\n".getBytes(StandardCharsets.UTF_8)
+            );
+            assertEquals(0, runner.run(),
+                "a CRLF-applied migration must validate after an LF checkout");
         } finally {
             Thread.currentThread().setContextClassLoader(previous);
         }

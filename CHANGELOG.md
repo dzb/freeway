@@ -16,6 +16,97 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   module/version directories, maintains per-module `index.jeno.toml` files
   for `jeno outdated`, and publishes the jeno repository to GitHub Pages.
 
+### Fixed
+
+- **Commons type, parsing and validation**: parameterized `Optional` elements
+  coerce to their declared type and missing optional record fields become
+  empty; `File`/`Date` round-trip through JSON; malformed UTF-8 and non-ASCII
+  `\u` digits are rejected; TOML duplicate-key errors point at the repeated
+  key; `BeanValidator` skips unconstrained getters and recognizes Unicode
+  blanks; `Maps.flatten` keeps an empty root segment; bean plans discover
+  interface default getters; concurrent `Coercer` registration cannot leave a
+  stale rule index.
+- **Commons scoped, logging and JSON behavior**: `ScopeSession.wrap` carries
+  the cache window as well as the action scope; `JULMDCAdapter` accepts
+  `setContextMap(null)` and returns mutable snapshots; a closed
+  `JULFileHandler` ignores late records and archive purge only removes actual
+  archive names; `format=simple` applies to file handlers too; named-file
+  levels filter per logger without narrowing shared handlers or inherited
+  root levels; late named-file re-attachment works after a JUL reset; the
+  renamed-file probe closes its resource stream.
+- **IoC composition and lifecycle**: record components no longer trigger
+  field injection after constructor injection; late `Binder`/`Contribution`
+  writes are rejected; factory contributions receive injection and
+  `@PostConstruct`; boundary cleanup still closes when `@PreDestroy` throws;
+  prototype cycles are reported instead of overflowing; logger injection
+  honors `@Symbol` and the conflict check; event subscriptions are safe under
+  concurrent subscribe/unsubscribe/close and preserve contribution order
+  across supertype matches; transient/static injection points are rejected;
+  close callbacks no longer run under the container monitor; inherited
+  singleton interfaces participate in create-path validation.
+- **Boot configuration and runtime lifecycle**: the JVM shutdown hook keeps a
+  running application strongly reachable and unregisters on explicit close;
+  the active profile and resolved `freeway.profile` stay startup-static
+  across hot reload; reentrant hook shutdown stops the closing hook in
+  reverse order while the container is open; base-to-profile overrides are
+  not reported as duplicate declarations; discovered bundles suppress their
+  own `@SubModule` providers; `freeway.env.prefix` joins boot's declared
+  vocabulary; bootstrap-key warnings are emitted once per file.
+- **HTTP core**: HTTP dates use a two-digit day and update atomically; static
+  conditional/range handling checks every `If-None-Match` field line, requires
+  exact `If-Range` dates, accepts case-insensitive byte units, treats a
+  non-zero suffix range on an empty file as unsatisfiable (416), and keeps
+  representation metadata on 304 responses; response compression is explicit
+  plan state so handler-set `Content-Encoding` is not compressed twice; SSE
+  emits no event bytes for HEAD/204/205/304; explicit HEAD routes win over the
+  GET fallback; multipart rejects missing closing boundaries and parses
+  escaped quotes; static dispatch falls through when an asset vanishes;
+  mapped error responses set their JSON content type; closed SSE emitters
+  ignore invalid later events; wildcard CORS does not stamp no-Origin requests.
+- **HTTP engine**: HPACK keeps the configured cap separate from the current
+  table size and accounts header-list size in UTF-8 octets; HTTP/2 trailer
+  validation resets only the offending stream and rejects pseudo-headers;
+  idle-stream DATA/WINDOW_UPDATE are connection errors; h2c upgrades are
+  refused over TLS while TLS-prefaced H2 sessions retain secure identity; HTTP/1
+  Connection/Upgrade/Expect fields inspect every field line; WebSocket close
+  always closes the input stream.
+- **Database**: named batch rows are all validated and generated keys retain
+  their JDBC type (including UUID); returned SQL arguments are independent;
+  incomplete JOINs fail in dialect rendering and JOIN values accept SQL NULL;
+  `BigInteger` maps to `DECIMAL(38,0)`, `char`/`Character` to `CHAR(1)`,
+  explicit type declarations keep their spelling, and `@Column` names trim
+  consistently with exact-case NULL columns; SQLite rejects generated columns
+  outside the primary key and introspects existing indexes; a Query/BatchQuery
+  created before a transaction cannot silently borrow an independent
+  connection inside it; post-commit deferred handlers see a settled
+  transaction and released connection; the pool enforces `maxLifetime` on the
+  fresh-idle path and bounds login with `connectionTimeout`; H2 recognizes
+  backtick-quoted identifiers in its MySQL modes; new migrations store the
+  line-ending-normalized checksum while legacy raw rows remain valid.
+- **Flow**: `links: null` is rejected, handler conditions disambiguate parallel
+  edges, nested runs keep independent context bindings, and writes through
+  committed/closed branch layers fail loudly; START/END hooks pair on
+  stop/throw; START/END tasks, conditions, data and invalid link directions
+  are rejected at build time along with entry joins and malformed LOOP
+  metadata; PlantUML escaping covers link titles and graph ids; skip
+  reachability is cached per graph identity.
+- **Cloud and RPC**: typed proxies preserve generic result types and Java
+  varargs; oversized RPC bodies map to 413 and unknown mappings on a server
+  with no exports return 404; inherited interface `@Idempotent`/`@RemotePolicy`
+  applies through proxies; the load balancer rotates per service; configured
+  URI escapes survive; object storage validates bucket isolation and
+  containment before creating directories, rejects empty-normalized keys and
+  invalid buckets, and surfaces listing I/O failures as `StorageException`;
+  `TraceContext` enforces lowercase, non-zero W3C ids; metrics reject
+  label-independent Prometheus family collisions and duplicate sanitized
+  labels; the circuit breaker keeps a reentrant probe's ownership; discovery
+  caching is bounded and invalid peer entries do not kill the feed; membership
+  readiness re-arms after lease loss and shutdown joins the gate before
+  deregistering; peer hub/connection/connector shutdown and send races are
+  closed; blank mesh topics are rejected; TLS material only publishes a
+  material whose stamp still matches after loading; `freeway.app.name` is
+  declared by `MemberModule`.
+
 ## [2.0.2] - 2026-11-24
 
 ### Added

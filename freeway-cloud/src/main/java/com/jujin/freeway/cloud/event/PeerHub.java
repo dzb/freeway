@@ -49,6 +49,9 @@ public final class PeerHub implements WebSocketEndpoint {
     private static final Logger LOG = LoggerFactory.getLogger(PeerHub.class);
 
     private final Map<String, PeerConnection> peers = new ConcurrentHashMap<>();
+    /** Inbound sessions owned by the server leg, so shutdown can close them. */
+    private final java.util.Set<ServerSessionHandler> serverSessions =
+        ConcurrentHashMap.newKeySet();
     /** Keepalive probe interval for inbound sessions; 0 = off (see Options). */
     private volatile long keepaliveMs;
     /** Pre-hello admission window; 0 disables the timer (tests, embedded). */
@@ -197,11 +200,16 @@ public final class PeerHub implements WebSocketEndpoint {
     /** Removes a peer connection if it is still the registered one (disconnect). */
     /** Releases the keepalive scheduler; the sessions themselves are closed by their own handlers. */
     void shutdown() {
+        wired = false;
         java.util.concurrent.ScheduledExecutorService current = scheduler;
         if (current != null) {
             current.shutdownNow();
             scheduler = null;
         }
+        for (ServerSessionHandler handler : List.copyOf(serverSessions)) {
+            handler.shutdown();
+        }
+        serverSessions.clear();
     }
 
     void unregister(PeerConnection connection) {
@@ -262,7 +270,9 @@ public final class PeerHub implements WebSocketEndpoint {
             }
             return WebSocketListener.NOOP;
         }
-        return new ServerSessionHandler(session);
+        ServerSessionHandler handler = new ServerSessionHandler(session);
+        serverSessions.add(handler);
+        return handler;
     }
 
     @Override
@@ -287,6 +297,8 @@ public final class PeerHub implements WebSocketEndpoint {
         private volatile MeshKeepalive keepalive;
         /** Set once the hello passed admission; gates every later frame. */
         private volatile boolean handshaken;
+        /** Set by hub shutdown so a late hello cannot register a new connection. */
+        private volatile boolean shuttingDown;
 
         ServerSessionHandler(WebSocketSession session) {
             this.session = session;
@@ -294,20 +306,37 @@ public final class PeerHub implements WebSocketEndpoint {
 
         @Override
         public void onOpen(WebSocketSession opened) {
+            if (!wired) {
+                closeQuietly(1013, "shutting down");
+                return;
+            }
             // Before hello the session has no identity and consumes a slot:
             // close it when the handshake window passes without admission.
             if (handshakeTimeoutMs <= 0) {
                 return;
             }
-            scheduler.schedule(() -> {
-                if (!handshaken) {
-                    try {
-                        session.close(1008, "handshake timeout");
-                    } catch (Exception ignored) {
-                        // session already gone
+            java.util.concurrent.ScheduledExecutorService current = scheduler;
+            if (current == null) {
+                closeQuietly(1013, "shutting down");
+                return;
+            }
+            try {
+                current.schedule(() -> {
+                    if (!handshaken) {
+                        closeQuietly(1008, "handshake timeout");
                     }
-                }
-            }, handshakeTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                }, handshakeTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                closeQuietly(1013, "shutting down");
+            }
+        }
+
+        private void closeQuietly(int code, String reason) {
+            try {
+                session.close(code, reason);
+            } catch (Exception ignored) {
+                // session already gone
+            }
         }
 
         @Override
@@ -354,10 +383,11 @@ public final class PeerHub implements WebSocketEndpoint {
          */
         private void armKeepalive() {
             long interval = keepaliveMs;
-            if (interval <= 0) {
+            java.util.concurrent.ScheduledExecutorService current = scheduler;
+            if (interval <= 0 || current == null) {
                 return;
             }
-            MeshKeepalive probe = new MeshKeepalive(scheduler,
+            MeshKeepalive probe = new MeshKeepalive(current,
                 payload -> {
                     try {
                         session.ping(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -392,6 +422,10 @@ public final class PeerHub implements WebSocketEndpoint {
         }
 
         private void handshake(com.jujin.freeway.commons.json.JsonObject frame) throws java.io.IOException {
+            if (shuttingDown || !wired) {
+                closeQuietly(1001, "shutdown");
+                return;
+            }
             HelloDecision decision = validateHello(frame, token);
             if (!decision.accepted()) {
                 if (decision.closeCode() == 1008) {
@@ -417,6 +451,13 @@ public final class PeerHub implements WebSocketEndpoint {
             // hello is rejected by the state machine in onText.
             handshaken = true;
             register(connection);
+            if (shuttingDown || !wired) {
+                // Shutdown ran while the hello was being admitted: undo the
+                // registration instead of leaving an orphan connection behind.
+                unregister(connection);
+                connection.close();
+                return;
+            }
             if (connection.isClosed()) {
                 return; // duplicate resolution closed this inbound connection
             }
@@ -433,6 +474,7 @@ public final class PeerHub implements WebSocketEndpoint {
 
         @Override
         public void onClose(int code, String reason, boolean remote) throws java.io.IOException {
+            serverSessions.remove(this);
             MeshKeepalive probe = keepalive;
             if (probe != null) {
                 probe.close();
@@ -452,6 +494,22 @@ public final class PeerHub implements WebSocketEndpoint {
         @Override
         public void onError(Throwable error) {
             LOG.debug("Peer session error", error);
+        }
+
+        /** Hub shutdown: close the socket and release the registered connection. */
+        void shutdown() {
+            shuttingDown = true;
+            MeshKeepalive probe = keepalive;
+            if (probe != null) {
+                probe.close();
+                keepalive = null;
+            }
+            closeQuietly(1001, "shutdown");
+            PeerConnection current = connection;
+            if (current != null) {
+                unregister(current);
+                current.close();
+            }
         }
     }
 

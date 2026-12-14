@@ -203,6 +203,15 @@ class TomlUtilsTest {
     }
 
     @Test
+    void duplicateKeyIsNamedBeforeItsMalformedValue() {
+        TomlParseException ex = assertThrows(TomlParseException.class,
+            () -> TomlUtils.parse("a = 1\na = bad\n"));
+        assertEquals(2, ex.line());
+        assertEquals(1, ex.column(), "the repeated key, not the bad value");
+        assertTrue(ex.getMessage().contains("duplicate key 'a'"), "got: " + ex.getMessage());
+    }
+
+    @Test
     void rejectsADuplicateTableHeader() {
         TomlParseException ex = assertThrows(TomlParseException.class,
             () -> TomlUtils.parse("[a]\nk = 1\n[a]\nk = 2\n"));

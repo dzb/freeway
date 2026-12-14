@@ -55,7 +55,7 @@ public final class Row {
 
     public Object raw(String col) {
         Object value = values.get(col);
-        if (value == null && col != null) {
+        if (value == null && col != null && !values.containsKey(col)) {
             // Column labels are normalized to lowercase by the row mapper —
             // tolerate any casing from callers instead of silently returning null.
             value = lowerIndex.get(col.toLowerCase(Locale.ROOT));

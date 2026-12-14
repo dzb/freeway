@@ -19,7 +19,10 @@ import com.jujin.freeway.ioc.ModuleEx;
 import com.jujin.freeway.ioc.RuntimeHook;
 import com.jujin.freeway.ioc.annotation.Inject;
 
-import java.lang.reflect.Type;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Map;
 
@@ -62,7 +65,22 @@ class RpcExportWiringTest {
             return new UserDto(user.name(), user.age() + 1);
         }
 
+        @SafeVarargs
+        public final int batchAge(List<UserDto>... batches) {
+            return java.util.Arrays.stream(batches).mapToInt(this::totalAge).sum();
+        }
+
         public String join(String... parts) { return String.join("+", parts); }
+    }
+
+    public interface BatchApi {
+        int sum(String label, int... values);
+        List<UserDto> profiles();
+    }
+
+    public static class BatchHandlers implements BatchApi {
+        public int sum(String label, int... values) { return java.util.Arrays.stream(values).sum(); }
+        public List<UserDto> profiles() { return List.of(new UserDto("ada", 29)); }
     }
 
     public static class OtherHandlers {
@@ -116,6 +134,7 @@ class RpcExportWiringTest {
         }
         System.clearProperty(HttpModule.ConfigKeys.SERVER_PORT);
         System.clearProperty(RpcModule.ConfigKeys.RPC_REQUEST_TIMEOUT);
+        System.clearProperty(HttpModule.ConfigKeys.MAX_BODY_SIZE);
     }
 
     private AppRuntime run(ModuleEx... modules) {
@@ -179,6 +198,41 @@ class RpcExportWiringTest {
     }
 
     @Test
+    void unknownMappingWithNoExportsAnswersNotFoundInsteadOfMissingCodec500() throws Exception {
+        app = run();
+
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            HttpResponse<String> response = client.send(
+                HttpRequest.newBuilder(URI.create(
+                        "http://127.0.0.1:" + app.get(HttpServer.class).port()
+                            + "/rpc/user/greet"))
+                    .header("X-RPC-Version", RemoteCaller.VERSION)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("[]"))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString());
+            assertEquals(404, response.statusCode(),
+                "an undeclared mapping answers 404 even when the server exports nothing: "
+                    + response.body());
+        }
+    }
+
+    @Test
+    void oversizedRequestBodyMapsToPayloadTooLargeNotMalformedArguments() {
+        System.setProperty(HttpModule.ConfigKeys.MAX_BODY_SIZE, "64");
+        app = run(new UserExports());
+        pointDiscoveryAt(app, "target");
+
+        RpcException failure = assertThrows(RpcException.class, () ->
+            app.get(RemoteCaller.class).invoke("target", "user", "greet",
+                List.of("x".repeat(200)), String.class));
+
+        assertEquals(413, failure.status(),
+            "BodyTooLargeException must reach the HTTP error mapper as 413, got: "
+                + failure.getMessage());
+    }
+
+    @Test
     void declaredExportIsReachableOverTheFrameworkRoute() throws Exception {
         app = run(new UserExports());
         pointDiscoveryAt(app, "target");
@@ -215,6 +269,45 @@ class RpcExportWiringTest {
             List.of("a", "b"), String.class));
     }
 
+    private BatchApi batchProxy() throws Exception {
+        app = run(new ModuleEx() {
+            @Override
+            public void bind(Binder binder) {
+                binder.bind(BatchHandlers.class);
+                binder.contribute(RpcExport.class).add(RpcExport.of("batch", BatchHandlers.class));
+            }
+        });
+        pointDiscoveryAt(app, "target");
+        return RemoteProxyFactory.of(app.get(RemoteCaller.class))
+            .withServiceId("target").withMapping("batch").build(BatchApi.class);
+    }
+
+    @Test
+    void typedProxyUnpacksJavaVarargsIntoRpcArguments() throws Exception {
+        var api = batchProxy();
+        assertEquals(6, api.sum("three", 1, 2, 3));
+        assertEquals(0, api.sum("none"));
+    }
+
+    @Test
+    void typedProxyDecodesTheDeclaredResultElements() throws Exception {
+        assertEquals(new UserDto("ada", 29), batchProxy().profiles().getFirst());
+    }
+
+    @Test
+    void exportedVarargsRetainGenericElementTypes() throws Exception {
+        app = run(new ModuleEx() {
+            @Override
+            public void bind(Binder binder) {
+                binder.bind(ProfileHandlers.class);
+                binder.contribute(RpcExport.class).add(RpcExport.of("profile", ProfileHandlers.class));
+            }
+        });
+        pointDiscoveryAt(app, "target");
+        assertEquals(60, app.get(RemoteCaller.class).invoke("target", "profile", "batchAge",
+            List.of(List.of(new UserDto("a", 20)), List.of(new UserDto("b", 40))), Integer.class));
+    }
+
     @Test
     void argumentArityMismatchIsAProtocolRejection() {
         // The decode happens before dispatch: a mismatch is the caller and
@@ -222,7 +315,7 @@ class RpcExportWiringTest {
         // reach the business-failure boundary.
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
             () -> RpcEndpoint.decodeArgs("[\"a\",\"b\"]",
-                new Type[] {String.class}, false, new JsonCodecDefault()));
+                UserHandlers.class.getMethod("greet", String.class), new JsonCodecDefault()));
         assertTrue(ex.getMessage().contains("the caller and the export disagree"),
             "got: " + ex.getMessage());
     }

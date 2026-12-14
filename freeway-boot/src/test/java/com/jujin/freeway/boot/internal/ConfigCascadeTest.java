@@ -35,6 +35,14 @@ class ConfigCascadeTest {
     Path dir;
 
     @Test
+    void environmentDiagnosticsRetainBothOriginalAliasSpellings() {
+        var failure = assertThrows(IllegalArgumentException.class, () ->
+            ConfigCascade.loadEnvironment(Map.of("F2_HTTP_PORT", "80", "f2_HTTP_PORT", "81")));
+        assertTrue(failure.getMessage().contains("F2_HTTP_PORT"));
+        assertTrue(failure.getMessage().contains("f2_HTTP_PORT"));
+    }
+
+    @Test
     void loadsEverySourceSeparatelyAndFoldsTheFilesBaseline() {
         ConfigCascade.Sources sources = ConfigCascade.loadLayers(
             Thread.currentThread().getContextClassLoader(),
@@ -466,6 +474,20 @@ class ConfigCascadeTest {
             assertTrue(key.startsWith("freeway."),
                 "env mapping must still use the FREEWAY_ prefix, got: " + key);
         }
+    }
+
+    @Test
+    void bootstrapKeyNoticeIsDedupedPerOriginOnReload() {
+        var warned = new java.util.HashSet<String>();
+        List<String> warnings = captureWarnings(() -> {
+            ConfigCascade.warnAboutBootstrapKeys(
+                "application.properties", Map.of("freeway.env.prefix", "APP_"), warned);
+            ConfigCascade.warnAboutBootstrapKeys(
+                "application.properties", Map.of("freeway.env.prefix", "APP_"), warned);
+        });
+        assertEquals(1, warnings.stream()
+            .filter(w -> w.contains("freeway.env.prefix"))
+            .count());
     }
 
     @Test

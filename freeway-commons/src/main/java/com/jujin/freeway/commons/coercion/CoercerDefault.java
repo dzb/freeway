@@ -1,5 +1,6 @@
 package com.jujin.freeway.commons.coercion;
 
+import java.io.File;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.URI;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Date;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
@@ -42,6 +44,9 @@ public final class CoercerDefault implements Coercer {
     private final Map<Class<?>, List<CoerceRule<?, ?>>> rulesByTarget =
         new ConcurrentHashMap<>();
 
+    /** Serializes the paired updates of {@link #rules} and {@link #rulesByTarget}. */
+    private final Object rulesLock = new Object();
+
     private static final Map<Class<?>, Object> PRIMITIVE_DEFAULTS = Map.of(
             boolean.class, Boolean.FALSE,
         char.class,     '\0',
@@ -58,19 +63,21 @@ public final class CoercerDefault implements Coercer {
             throw new IllegalArgumentException("CoerceRule must not be null");
         }
         CoercionKey key = new CoercionKey(rule.sourceType(), rule.targetType());
-        CoerceRule<?, ?> previous = rules.put(key, rule);
-        List<CoerceRule<?, ?>> index = rulesByTarget
-            .computeIfAbsent(rule.targetType(), k -> new CopyOnWriteArrayList<>());
-        if (previous != null) {
-            // Re-registration replaces rather than stacks, so the assignable-
-            // source index cannot accumulate stale duplicates. Remove-then-add
-            // also covers previous == rule (same instance registered twice).
-            // CoerceRule equality compares (source, target, mapping); within
-            // one target list only source differs, so removal cannot touch a
-            // different key's rule.
-            index.remove(previous);
+        synchronized (rulesLock) {
+            CoerceRule<?, ?> previous = rules.put(key, rule);
+            List<CoerceRule<?, ?>> index = rulesByTarget
+                .computeIfAbsent(rule.targetType(), k -> new CopyOnWriteArrayList<>());
+            if (previous != null) {
+                // Re-registration replaces rather than stacks, so the assignable-
+                // source index cannot accumulate stale duplicates. Remove-then-add
+                // also covers previous == rule (same instance registered twice).
+                // CoerceRule equality compares (source, target, mapping); within
+                // one target list only source differs, so removal cannot touch a
+                // different key's rule.
+                index.remove(previous);
+            }
+            index.add(rule);
         }
-        index.add(rule);
         return this;
     }
 
@@ -83,20 +90,27 @@ public final class CoercerDefault implements Coercer {
             throw new IllegalArgumentException("CoerceRule must not be null");
         }
         CoercionKey key = new CoercionKey(rule.sourceType(), rule.targetType());
-        // Atomic check-and-insert: a racing registration for the same key
-        // must not slip into either map or duplicate the target index.
-        if (rules.putIfAbsent(key, rule) != null) {
-            return this;
+        synchronized (rulesLock) {
+            // The lock makes the key map and the assignable-source index one
+            // update: a racing register for the same key cannot publish a
+            // replacement while this rule is still being inserted into the
+            // index (which used to leave the stale rule selectable for
+            // subtype sources).
+            if (rules.putIfAbsent(key, rule) != null) {
+                return this;
+            }
+            rulesByTarget
+                .computeIfAbsent(rule.targetType(), k -> new CopyOnWriteArrayList<>())
+                .add(rule);
         }
-        rulesByTarget
-            .computeIfAbsent(rule.targetType(), k -> new CopyOnWriteArrayList<>())
-            .add(rule);
         return this;
     }
 
     public void clearRules() {
-        rules.clear();
-        rulesByTarget.clear();
+        synchronized (rulesLock) {
+            rules.clear();
+            rulesByTarget.clear();
+        }
     }
 
     // --- static utilities ---
@@ -217,6 +231,7 @@ public final class CoercerDefault implements Coercer {
                 ZonedDateTime.parse(String.valueOf(v))
             ),
             entry(Instant.class, v -> Instant.parse(String.valueOf(v))),
+            entry(Date.class, v -> Date.from(Instant.parse(String.valueOf(v)))),
 
             // -- uuid --
             entry(UUID.class, v -> UUID.fromString(String.valueOf(v))),
@@ -225,6 +240,7 @@ public final class CoercerDefault implements Coercer {
             entry(URI.class, v -> URI.create(String.valueOf(v))),
             entry(URL.class, CoercerDefault::coerceToURL),
             entry(Path.class, v -> Paths.get(String.valueOf(v))),
+            entry(File.class, v -> new File(String.valueOf(v))),
             entry(Locale.class, v -> Locale.forLanguageTag(String.valueOf(v))),
 
             // -- optional primitives --
@@ -441,8 +457,7 @@ public final class CoercerDefault implements Coercer {
         // not just BigInteger/BigDecimal. Long/Double/Float sources silently
         // wrap via intValue()/shortValue()/byteValue(), corrupting data
         // (e.g. 3_000_000_000L → int must fail loudly, not become -1294967296).
-        // Non-exact sources route through their decimal representation so
-        // fractional values truncate exactly like the string path does.
+        // Compare the truncated integer before narrowing to the target.
         if (targetType != Double.class && targetType != Float.class) {
             checkRange(exactIntegerValue(n), targetType);
         }
@@ -456,13 +471,15 @@ public final class CoercerDefault implements Coercer {
         return narrower.apply(n);
     }
 
-    /** The exact integer magnitude of any Number — BigInteger/BigDecimal
-     *  pass through their own exact form; everything else routes through the
-     *  decimal representation so fractional values truncate and out-of-range
-     *  magnitudes stay out of range (longValue() would saturate 1e30). */
+    /** Truncated integer magnitude, before narrowing can wrap or saturate it. */
     private static BigInteger exactIntegerValue(Number n) {
         if (n instanceof BigInteger i) return i;
         if (n instanceof BigDecimal d) return d.toBigInteger();
+        // A floating-point value can be exactly representable even when its
+        // shortest decimal spelling rounds beyond an integral boundary.
+        if (n instanceof Float || n instanceof Double) {
+            return new BigDecimal(n.doubleValue()).toBigInteger();
+        }
         return new BigDecimal(String.valueOf(n)).toBigInteger();
     }
 
@@ -638,7 +655,8 @@ public final class CoercerDefault implements Coercer {
             throw new IllegalArgumentException("targetType must not be null");
         }
 
-        Class<?> sourceType = input == null ? Void.class : input.getClass();
+        if (input == null) return coerceInternal(null, targetType);
+        Class<?> sourceType = input.getClass();
         CoercionKey key = new CoercionKey(sourceType, targetType);
 
         CoerceRule<?, ?> rule = rules.get(key);
@@ -646,7 +664,7 @@ public final class CoercerDefault implements Coercer {
         // (e.g. a Number → String rule applies to Integer inputs), matching
         // what supports() already advertises. Null inputs keep their built-in
         // semantics and never trigger custom rules.
-        if (rule == null && input != null) {
+        if (rule == null) {
             rule = findAssignableRule(sourceType, targetType);
         }
         if (rule != null) {

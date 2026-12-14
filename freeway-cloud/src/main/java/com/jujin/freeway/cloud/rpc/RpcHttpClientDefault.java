@@ -79,7 +79,7 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
     private final Tracer tracer;
     private final Metrics metrics;
     /** The retry/breaker/limiter/deadline loop, shared by both paths — see
-     *  {@link #orchestrate(String, RpcRequest, boolean, long)}. */
+     *  {@link ResiliencePolicy}. */
     private final ResiliencePolicy policy;
     private final HttpClient http;
     /** Async calls run on virtual threads so blocking HttpClient joins do not
@@ -441,11 +441,6 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
      * {@link ResiliencePolicy}; here we only resolve the per-service
      * shards and supply the transport attempt.
      */
-    private RpcResponse orchestrate(
-        String serviceId, RpcRequest request, boolean async, long deadlineNanos) {
-        return orchestrate(serviceId, request, async, deadlineNanos, null, 0);
-    }
-
     private RpcResponse orchestrate(
         String serviceId, RpcRequest request, boolean async, long deadlineNanos,
         CallState state, int maxAttempts) {

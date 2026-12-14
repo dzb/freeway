@@ -7,8 +7,12 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.Test;
 
@@ -219,5 +223,33 @@ class HttpExchangeTest {
         assertThrows(UnsupportedMediaTypeException.class,
             () -> missing.bodyAsJson(Map.class),
             "a missing Content-Type must be rejected the same way");
+    }
+
+    @Test
+    void httpDateUsesATwoDigitDayEvenAtTheStartOfTheMonth() {
+        long timestamp = Instant.parse("2024-06-03T12:00:00Z").toEpochMilli();
+        assertEquals("Mon, 03 Jun 2024 12:00:00 GMT", HttpHeaders.httpDate(timestamp));
+    }
+
+    @Test
+    void concurrentHttpDatesRetainTheirOwnTimestamps() throws Exception {
+        int callers = 4;
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(callers)) {
+            List<Future<?>> results = new ArrayList<>();
+            for (int i = 0; i < callers; i++) {
+                Instant timestamp = Instant.parse("2024-06-13T12:00:00Z").plusSeconds(i);
+                String expected = DateTimeFormatter.RFC_1123_DATE_TIME.format(timestamp.atZone(ZoneOffset.UTC));
+                results.add(pool.submit(() -> {
+                    start.await();
+                    for (int j = 0; j < 10_000; j++) {
+                        assertEquals(expected, HttpHeaders.httpDate(timestamp.toEpochMilli()));
+                    }
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (var result : results) result.get();
+        }
     }
 }

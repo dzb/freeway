@@ -20,6 +20,32 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class SqlTest {
 
+    @Test
+    void joinAcceptsNullableBindValue() {
+        Sql q = Sql.select("a.id").from("accounts a").leftJoin("labels l")
+            .on("l.account_id = a.id AND l.value IS NOT DISTINCT FROM ?", (Object) null)
+            .where("a.id = ?", 5);
+        assertArrayEquals(new Object[]{null, 5}, q.args());
+    }
+
+    @Test
+    void returnedArgumentsCannotChangeAnExistingQuery() {
+        Sql original = Sql.select("*").from("users").where("id = ?", 7);
+        Sql derived = original.limit(1);
+        derived.args()[0] = 99;
+        assertArrayEquals(new Object[]{7}, original.args());
+        assertArrayEquals(new Object[]{7}, derived.args());
+        Sql having = Sql.select("count(*)").from("users").having("count(*) > ?", 3);
+        having.args()[0] = 0;
+        assertArrayEquals(new Object[]{3}, having.args());
+    }
+
+    @Test
+    void dialectRenderingAlsoRejectsUnfinishedJoin() {
+        Sql q = Sql.select("a.id").from("accounts a").leftJoin("labels l");
+        assertThrows(IllegalStateException.class, () -> q.toSql(new H2Dialect()));
+    }
+
     // ====================== SELECT ======================
 
     @Test

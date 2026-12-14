@@ -4,10 +4,12 @@ import com.jujin.freeway.commons.metrics.Metrics;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
@@ -38,10 +40,11 @@ public final class MetricsDefault implements Metrics, MetricsSnapshot {
     private final Map<Key, TimerData> timers = new ConcurrentHashMap<>();
     private final Map<Key, Supplier<Number>> gauges = new ConcurrentHashMap<>();
     private final Map<Key, HistogramData> histograms = new ConcurrentHashMap<>();
-    /** Final rendered Prometheus series name → "kind:rawName{labels}" owner
-     *  token. Tracked on the rendered name so timer-suffixed series
-     *  ({@code _count}/{@code _seconds_total}) collide with plain meters too. */
-    private final Map<String, String> renderedSeries = new ConcurrentHashMap<>();
+    /** Final rendered Prometheus sample name (labels included) → owning meter. */
+    private final Map<String, Owner> renderedSeries = new ConcurrentHashMap<>();
+    /** Label-independent Prometheus name → owning meter: meter family names
+     *  plus timer/histogram suffixed names, so family types cannot disagree. */
+    private final Map<String, Owner> ownedNames = new ConcurrentHashMap<>();
 
     public MetricsDefault() {
         this(DEFAULT_MAX_SERIES);
@@ -64,8 +67,9 @@ public final class MetricsDefault implements Metrics, MetricsSnapshot {
     public Counter counter(String name, Map<String, String> labels) {
         Key key = key(name, labels);
         admit(key);
-        registerSeriesName(renderedSeries, key, "counter",
-            prometheusName(key.name()) + renderLabels(key.labels()));
+        String base = prometheusName(key.name());
+        registerMeter(key, "counter", new String[]{base},
+            new String[]{base + renderLabels(key.labels())});
         return new CounterImpl(counters.computeIfAbsent(key, k -> new LongAdder()));
     }
 
@@ -80,9 +84,9 @@ public final class MetricsDefault implements Metrics, MetricsSnapshot {
         admit(key);
         String base = prometheusName(key.name());
         String renderedLabels = renderLabels(key.labels());
-        registerSeriesName(renderedSeries, key, "timer",
-            base + "_count" + renderedLabels,
-            base + "_seconds_total" + renderedLabels);
+        registerMeter(key, "timer",
+            new String[]{base + "_count", base + "_seconds_total"},
+            new String[]{base + "_count" + renderedLabels, base + "_seconds_total" + renderedLabels});
         return new TimerImpl(timers.computeIfAbsent(key, k -> new TimerData()));
     }
 
@@ -95,8 +99,9 @@ public final class MetricsDefault implements Metrics, MetricsSnapshot {
     public void gauge(String name, Map<String, String> labels, Supplier<Number> supplier) {
         Key key = key(name, labels);
         admit(key);
-        registerSeriesName(renderedSeries, key, "gauge",
-            prometheusName(key.name()) + renderLabels(key.labels()));
+        String base = prometheusName(key.name());
+        registerMeter(key, "gauge", new String[]{base},
+            new String[]{base + renderLabels(key.labels())});
         gauges.put(key, supplier);
     }
 
@@ -118,51 +123,58 @@ public final class MetricsDefault implements Metrics, MetricsSnapshot {
         }
         renderedNames.add(base + "_count" + renderedLabels);
         renderedNames.add(base + "_sum" + renderedLabels);
-        registerSeriesName(renderedSeries, "histogram:" + key.name() + renderedLabels,
+        registerMeter(key, "histogram",
+            new String[]{base, base + "_bucket", base + "_count", base + "_sum"},
             renderedNames.toArray(String[]::new));
         return new HistogramImpl(histograms.computeIfAbsent(key, k -> new HistogramData()));
     }
 
     /**
-     * Fails fast when a registration would emit a Prometheus series another
-     * metric already occupies. {@code prometheusName} folds {@code a.b} and
-     * {@code a-b} onto one series; timers additionally occupy the suffixed
-     * {@code _count}/{@code _seconds_total} series, so those are registered
-     * here too. Duplicate samples make the scraper reject the whole
-     * exposition. Re-registering the exact same kind+name+labels is fine (a
-     * gauge refresh).
+     * Fails fast when a registration would occupy a Prometheus family or
+     * rendered sample name another meter owns. Family names are
+     * label-independent: {@code counter("x")} and {@code histogram("x")} both
+     * declare a family {@code x}, and timers occupy
+     * {@code _count}/{@code _seconds_total}, so those collide even when their
+     * labels differ. Rendered sample names catch two raw label maps that
+     * sanitize to the same Prometheus labels. Re-registering the exact same
+     * kind+name+labels is fine (a gauge refresh or a new label set of the
+     * same metric).
      */
-    private static void registerSeriesName(
-        Map<String, String> series,
-        Key key,
-        String kind,
-        String... renderedNames
-    ) {
-        registerSeriesName(series, kind + ":" + key.name() + renderLabels(key.labels()),
-            renderedNames);
+    private void registerMeter(Key key, String kind, String[] owned, String[] rendered) {
+        Owner familyOwner = new Owner(kind, key.name(), Map.of());
+        Owner seriesOwner = new Owner(kind, key.name(), key.labels());
+        List<String> claimed = claimNames(ownedNames, familyOwner, owned);
+        try {
+            claimNames(renderedSeries, seriesOwner, rendered);
+        } catch (RuntimeException failure) {
+            // A failed registration must not leave its family claims behind.
+            for (String name : claimed) {
+                ownedNames.remove(name, familyOwner);
+            }
+            throw failure;
+        }
     }
 
-    private static void registerSeriesName(
-        Map<String, String> series,
-        String token,
-        String... renderedNames
-    ) {
-        for (int i = 0; i < renderedNames.length; i++) {
-            String rendered = renderedNames[i];
-            String previous = series.putIfAbsent(rendered, token);
-            if (previous != null && !previous.equals(token)) {
-                // A multi-series registration (timer) must not leave its
-                // earlier suffix claims behind when a later one collides.
-                for (int j = 0; j < i; j++) {
-                    series.remove(renderedNames[j], token);
+    private static List<String> claimNames(Map<String, Owner> names, Owner owner, String... claims) {
+        List<String> inserted = new ArrayList<>();
+        for (String rendered : claims) {
+            Owner previous = names.putIfAbsent(rendered, owner);
+            if (previous == null) {
+                inserted.add(rendered);
+            } else if (!previous.equals(owner)) {
+                // A multi-name registration must not leave its earlier claims
+                // behind when a later one collides.
+                for (String added : inserted) {
+                    names.remove(added, owner);
                 }
                 throw new IllegalArgumentException(
-                    "Metric series '" + token + "' renders as the same "
+                    "Metric series '" + owner + "' renders as the same "
                         + "Prometheus series '" + rendered + "' as the earlier registration '"
-                        + previous.substring(previous.indexOf(':') + 1)
+                        + previous
                         + "' — rename one of them");
             }
         }
+        return inserted;
     }
 
     // ── Single-value accessors (test/verification surface, not SPI) ──────
@@ -397,31 +409,44 @@ public final class MetricsDefault implements Metrics, MetricsSnapshot {
         if (name.isBlank()) {
             throw new IllegalArgumentException("metric name must not be blank");
         }
-        Map<String, String> copied = labels == null || labels.isEmpty()
-            ? Map.of()
-            : Map.copyOf(labels);
-        if (copied.size() > MAX_LABELS) {
+        if (labels == null || labels.isEmpty()) {
+            return new Key(name, Map.of());
+        }
+        if (labels.size() > MAX_LABELS) {
             throw new IllegalArgumentException(
-                "metric " + name + " has " + copied.size() + " labels; at most " + MAX_LABELS
+                "metric " + name + " has " + labels.size() + " labels; at most " + MAX_LABELS
                     + " bounded dimensions are supported");
         }
-        for (Map.Entry<String, String> entry : copied.entrySet()) {
-            Objects.requireNonNull(entry.getKey(), "label name");
-            Objects.requireNonNull(entry.getValue(), "label value");
-            if (entry.getKey().isBlank()) {
+        Set<String> renderedLabelNames = new HashSet<>();
+        for (Map.Entry<String, String> entry : labels.entrySet()) {
+            String labelName = entry.getKey();
+            String labelValue = entry.getValue();
+            Objects.requireNonNull(labelName, "label name");
+            Objects.requireNonNull(labelValue, "label value");
+            if (labelName.isBlank()) {
                 throw new IllegalArgumentException("metric label name must not be blank");
             }
-            if (entry.getValue().isEmpty()) {
+            if (labelValue.isEmpty()) {
                 throw new IllegalArgumentException(
-                    "metric label '" + entry.getKey() + "' must not have an empty value");
+                    "metric label '" + labelName + "' must not have an empty value");
+            }
+            String rendered = prometheusLabelName(labelName);
+            if (!renderedLabelNames.add(rendered)) {
+                throw new IllegalArgumentException(
+                    "metric '" + name + "' has label names that render identically in"
+                        + " Prometheus ('" + labelName + "' -> '" + rendered + "');"
+                        + " rename one of them");
             }
         }
-        return new Key(name, copied);
+        return new Key(name, labels);
     }
+
+    /** Meter identity used for collision ownership. Family claims pass no labels. */
+    private record Owner(String kind, String name, Map<String, String> labels) {}
 
     private record Key(String name, Map<String, String> labels) {
         Key {
-            labels = labels == null ? Map.of() : Map.copyOf(labels);
+            labels = Map.copyOf(labels);
         }
     }
 

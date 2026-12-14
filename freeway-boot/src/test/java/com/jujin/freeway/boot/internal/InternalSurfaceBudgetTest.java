@@ -57,12 +57,13 @@ class InternalSurfaceBudgetTest {
         Set<String> actual = new LinkedHashSet<>();
         try (Stream<Path> walk = Files.walk(REPO)) {
             for (Path file : walk.filter(Files::isRegularFile)
-                    .filter(p -> p.toString().endsWith(".java"))
-                    .filter(p -> p.toString().contains("/src/main/java/"))
-                    .filter(p -> p.toString().contains("/internal/"))
-                    .filter(p -> !p.toString().contains("/target/"))
+                    .filter(p -> slash(p).endsWith(".java"))
+                    .filter(p -> slash(p).contains("/src/main/java/"))
+                    .filter(p -> slash(p).contains("/internal/"))
+                    .filter(p -> !slash(p).contains("/target/"))
+                    .filter(p -> !slash(p).contains("/."))
                     .toList()) {
-                String relative = REPO.relativize(file).toString();
+                String relative = slash(REPO.relativize(file));
                 Matcher matcher = PUBLIC_TYPE.matcher(Files.readString(file));
                 while (matcher.find()) {
                     actual.add(relative + "#" + matcher.group(1));
@@ -73,5 +74,9 @@ class InternalSurfaceBudgetTest {
         assertEquals(expected, actual,
             "public types under internal are an API budget: update "
                 + "api/internal-surface.txt deliberately when adding or removing one");
+    }
+
+    private static String slash(Path path) {
+        return path.toString().replace('\\', '/');
     }
 }

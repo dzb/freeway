@@ -3,6 +3,7 @@ package com.jujin.freeway.http;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.reflect.Type;
 import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
@@ -371,34 +372,51 @@ public final class HttpExchangeSupport implements HttpExchange {
         ensureDateHeader();
         boolean bodyAllowed = allowsBody();
         if (!bodyAllowed) {
+            if (responseStatus == HttpStatus.NOT_MODIFIED) {
+                // A 304 still describes the selected representation: carry the
+                // same Content-Encoding/Vary decision the equivalent 200 would.
+                applyGzipHeaders(bodyLength, gzipGate);
+            }
             responseHeaders.remove("Content-Length");
             closeSkippedBody(body);
-            writeResponse(responseHead(), ResponseBody.Empty.INSTANCE);
+            writeResponse(responseHead(), ResponseBody.Empty.INSTANCE, false);
             return this;
         }
-        // A Content-Encoding the handler set is an encoding that already
-        // happened: compressing again would double-encode the bytes and lie
-        // about the length (the same applies to a non-gzip encoding).
+        boolean gzip = applyGzipHeaders(bodyLength, gzipGate);
+        if (!gzip) {
+            if (bodyLength >= 0) {
+                responseHeaders.set("Content-Length", Long.toString(bodyLength));
+            } else {
+                responseHeaders.remove("Content-Length");
+            }
+        }
+        writeResponse(responseHead(), body, gzip);
+        return this;
+    }
+
+    /**
+     * Applies the shared gzip decision. A Content-Encoding the handler set is
+     * an encoding that already happened: compressing again would double-encode
+     * the bytes and lie about the length (the same applies to a non-gzip
+     * encoding). Returns whether the transport must apply gzip.
+     */
+    private boolean applyGzipHeaders(long bodyLength, GzipGate gzipGate) {
         String existingEncoding = responseHeader("Content-Encoding");
-        boolean alreadyEncoded = existingEncoding != null && !existingEncoding.isBlank();
-        boolean gzip = !alreadyEncoded && (gzipGate == GzipGate.MATERIALIZED
+        if (existingEncoding != null && !existingEncoding.isBlank()) {
+            return false;
+        }
+        boolean gzip = gzipGate == GzipGate.MATERIALIZED
             ? ResponseFraming.shouldGzip(compression, responseStatus, true,
                 bodyLength, acceptsGzip(), compressibleContentType())
             : ResponseFraming.shouldGzipStream(compression, responseStatus, true,
-                acceptsGzip(), compressibleContentType()));
-        if (gzip) {
-            // Compression is the transport's execution; the plan carries the
-            // source body and the head states the encoding once.
-            responseHeaders.remove("Content-Length");
-            responseHeaders.set("Content-Encoding", "gzip");
-            addVaryAcceptEncoding();
-        } else if (bodyLength >= 0) {
-            responseHeaders.set("Content-Length", Long.toString(bodyLength));
-        } else {
-            responseHeaders.remove("Content-Length");
+                acceptsGzip(), compressibleContentType());
+        if (!gzip) {
+            return false;
         }
-        writeResponse(responseHead(), body);
-        return this;
+        responseHeaders.remove("Content-Length");
+        responseHeaders.set("Content-Encoding", "gzip");
+        addVaryAcceptEncoding();
+        return true;
     }
 
     /** A body the transport will not execute still owns an open channel. */
@@ -409,9 +427,10 @@ public final class HttpExchangeSupport implements HttpExchange {
     }
 
     /** Commits one planned response and discards an uncommitted failed head. */
-    private void writeResponse(ResponseHead head, ResponseBody body) throws IOException {
+    private void writeResponse(ResponseHead head, ResponseBody body, boolean gzip)
+            throws IOException {
         try {
-            transport.writeResponse(new ResponsePlan(head, body));
+            transport.writeResponse(new ResponsePlan(head, body, gzip));
         } catch (IOException | RuntimeException e) {
             resetIfUncommitted();
             throw e;
@@ -471,8 +490,15 @@ public final class HttpExchangeSupport implements HttpExchange {
         responseHeaders.remove("Connection");
         responseHeaders.remove("Content-Length");
         ensureDateHeader();
+        ResponseHead head = responseHead();
+        if (!head.sendsBodyBytes()) {
+            // HEAD/204/205/304 never carry event bytes: commit the SSE head
+            // and give the handler an emitter that cannot emit onto the wire.
+            writeResponse(head, ResponseBody.Empty.INSTANCE, false);
+            return new SseEmitter(OutputStream.nullOutputStream(), 0);
+        }
         try {
-            return transport.openSse(responseHead());
+            return transport.openSse(head);
         } catch (IOException | RuntimeException e) {
             resetIfUncommitted();
             throw e;

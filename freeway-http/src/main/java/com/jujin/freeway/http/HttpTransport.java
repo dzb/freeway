@@ -54,8 +54,10 @@ public interface HttpTransport extends RequestHead {
 
     /**
      * Writes one planned response. The head is the final wire head; the body
-     * is executed once by this transport. Encoding is stated by the head's
-     * {@code Content-Encoding}, framing by the protocol.
+     * is executed once by this transport. Whether the transport must gzip is
+     * stated by {@link ResponsePlan#gzip()}; the head carries the wire
+     * {@code Content-Encoding}, including an encoding a handler already
+     * applied. Framing is owned by the protocol.
      *
      * <p>When {@link ResponseHead#sendsBodyBytes()} is false (HEAD, 204, 205,
      * 304) the transport writes the head only and never touches the body
@@ -65,6 +67,11 @@ public interface HttpTransport extends RequestHead {
      */
     void writeResponse(ResponsePlan plan) throws IOException;
 
-    /** Writes the SSE head and returns an emitter over the response stream. */
+    /**
+     * Writes the SSE head and returns an emitter over the response stream.
+     * The support object only calls this when {@link
+     * ResponseHead#sendsBodyBytes()} is true; HEAD and bodyless statuses are
+     * answered head-only by the support object.
+     */
     SseEmitter openSse(ResponseHead head) throws IOException;
 }

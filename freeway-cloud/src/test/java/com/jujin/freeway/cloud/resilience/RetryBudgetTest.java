@@ -44,4 +44,10 @@ class RetryBudgetTest {
         assertTrue(RetryBudget.NO_LIMIT.tryAcquire());
         assertThrows(IllegalArgumentException.class, () -> new RetryBudgetDefault(0));
     }
+
+    @Test
+    void withDefaultsUsesTheConfigKeyDefault() {
+        assertEquals(ResilienceModule.ConfigKeys.RPC_RETRY_BUDGET_DEFAULT,
+            RetryBudgetDefault.withDefaults().availableTokens());
+    }
 }

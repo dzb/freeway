@@ -28,7 +28,7 @@ public final class BeanValidator {
         try {
             BeanPlan plan = BeanIntrospector.plan(beanType);
             for (BeanProperty property : plan.properties()) {
-                if (hasValidationAnnotation(property)) {
+                if (hasValidationAnnotation(property.annotations())) {
                     return true;
                 }
             }
@@ -96,17 +96,18 @@ public final class BeanValidator {
             }
 
             for (BeanProperty property : plan.properties()) {
+                Annotation[] annotations = property.annotations();
+                if (!hasValidationAnnotation(annotations)) continue;
                 Object value = property.read(bean);
 
                 String fieldPath = prefix.isEmpty()
                     ? property.name()
                     : prefix + "." + property.name();
 
-                Annotation[] annotations = property.annotations();
                 for (Annotation ann : annotations) {
                     if (ann instanceof NotNull notNull && value == null) {
                         result.addError(fieldPath, notNull.message(), null);
-                    } else if (ann instanceof NotBlank notBlank && (value == null || value.toString().trim().isEmpty())) {
+                    } else if (ann instanceof NotBlank notBlank && (value == null || value.toString().isBlank())) {
                         result.addError(fieldPath, notBlank.message(), value);
                     } else if (ann instanceof Size size && value != null) {
                         // @Size follows Bean Validation conventions: null is
@@ -205,8 +206,8 @@ public final class BeanValidator {
         return -1; // non-measurable — @Size is ignored for this type
     }
 
-    private static boolean hasValidationAnnotation(BeanProperty property) {
-        for (Annotation ann : property.annotations()) {
+    private static boolean hasValidationAnnotation(Annotation[] annotations) {
+        for (Annotation ann : annotations) {
             if (
                 ann instanceof NotNull ||
                 ann instanceof NotBlank ||

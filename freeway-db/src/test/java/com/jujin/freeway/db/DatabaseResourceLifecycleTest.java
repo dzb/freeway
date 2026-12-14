@@ -1,14 +1,17 @@
 package com.jujin.freeway.db;
 
+import com.jujin.freeway.commons.scoped.Defer;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -54,6 +57,71 @@ class DatabaseResourceLifecycleTest {
             assertThrows(SqlException.class,
                 () -> holder[0].one(Integer.class),
                 "consuming a transaction-bound Query after commit must fail loudly");
+        }
+    }
+
+    @Test
+    void queryAndBatchCreatedBeforeTransactionCannotBeConsumedInside() {
+        try (Database db = singleConnectionDb("tx_precreated")) {
+            db.execute("create table t (id int)");
+            db.execute("insert into t values (1)");
+            Query precreatedQuery = db.query("select id from t");
+            BatchQuery precreatedBatch = db.batch("insert into t values (?)")
+                .rowsRaw(new Object[]{2});
+
+            db.transaction(() -> {
+                SqlException queryFailure = assertThrows(
+                    SqlException.class, () -> precreatedQuery.one(Integer.class));
+                assertTrue(queryFailure.getMessage().contains("created outside a transaction"),
+                    queryFailure.getMessage());
+                SqlException batchFailure = assertThrows(
+                    SqlException.class, precreatedBatch::execute);
+                assertTrue(batchFailure.getMessage().contains("created outside a transaction"),
+                    batchFailure.getMessage());
+            });
+
+            assertEquals(1L,
+                db.query("select count(*) from t").one(Long.class).orElseThrow(),
+                "rejecting the pre-created batch must not insert a row");
+        }
+    }
+
+    @Test
+    void postCommitDeferredHandlersSeeSettledTransaction() throws Exception {
+        try (Database db = singleConnectionDb("tx_defer_settled")) {
+            db.execute("create table t (id int)");
+            AtomicBoolean inTransactionDuringHandler = new AtomicBoolean(true);
+            AtomicReference<Long> handlerCount = new AtomicReference<>();
+            AtomicReference<Throwable> otherThreadFailure = new AtomicReference<>();
+
+            db.transaction(() -> {
+                db.execute("insert into t values (1)");
+                Defer.defer(() -> {
+                    inTransactionDuringHandler.set(db.inTransaction());
+                    handlerCount.set(db.query("select count(*) from t").one(Long.class).orElseThrow());
+                    Thread other = Thread.ofVirtual().start(() -> {
+                        try {
+                            db.query("select count(*) from t").one(Long.class);
+                        } catch (Throwable t) {
+                            otherThreadFailure.set(t);
+                        }
+                    });
+                    try {
+                        other.join();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new RuntimeException(e);
+                    }
+                });
+            });
+
+            assertFalse(inTransactionDuringHandler.get(),
+                "inTransaction() must be false inside a post-commit deferred handler");
+            assertEquals(1L, handlerCount.get(),
+                "a handler must be able to use the database on the single-connection pool");
+            assertNull(otherThreadFailure.get(),
+                () -> "another thread must not be rejected while post-commit handlers run: "
+                    + otherThreadFailure.get());
         }
     }
 

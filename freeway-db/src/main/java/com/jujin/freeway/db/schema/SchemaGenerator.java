@@ -75,27 +75,16 @@ public final class SchemaGenerator {
         StringBuilder sb = new StringBuilder("CREATE TABLE IF NOT EXISTS ");
         sb.append(dialect.quoteName(table.name())).append(" (\n");
         List<String> pks = table.primaryKeys();
-        boolean inlineGeneratedPk = table.columns().stream()
-            .anyMatch(c -> c.generated() && c.primaryKey() && dialect.generatedPrimaryKeyInline());
-        if (inlineGeneratedPk && pks.size() != 1) {
-            throw new IllegalArgumentException(
-                "SQLite AUTOINCREMENT requires a single primary key column");
-        }
+        boolean inlineGeneratedPk = false;
         if (dialect.generatedPrimaryKeyInline()) {
-            // SQLite AUTOINCREMENT applies only to an INTEGER PRIMARY KEY
-            // column — anything else fails at the DB with a confusing error.
-            long generated = table.columns().stream()
-                .filter(ColumnDef::generated)
-                .count();
-            if (generated > 0 && pks.size() != 1) {
-                throw new IllegalArgumentException(
-                    "SQLite generated columns must also be the single primary "
-                        + "key column");
-            }
-            if (generated > 1) {
-                throw new IllegalArgumentException(
-                    "SQLite supports at most one generated column (the "
-                        + "primary key)");
+            for (ColumnDef column : table.columns()) {
+                if (column.generated()) {
+                    if (!column.primaryKey() || pks.size() != 1) {
+                        throw new IllegalArgumentException(
+                            "SQLite AUTOINCREMENT requires the generated column to be the single primary key");
+                    }
+                    inlineGeneratedPk = true;
+                }
             }
         }
         for (int i = 0; i < table.columns().size(); i++) {

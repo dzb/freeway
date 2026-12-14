@@ -143,6 +143,15 @@ class MeshEventBusTest extends MeshTestSupport {
     }
 
     @Test
+    void blankTopicIsRejectedBeforeItCanBreakAPeerSession() {
+        MeshEventBus mesh = new MeshEventBus(new PeerHub(), new JsonCodecDefault(), List.of());
+
+        assertThrows(IllegalArgumentException.class, () -> mesh.publish("   ", "payload"));
+        assertEquals(0, mesh.stats().published(),
+            "a rejected publish must not reach the wire or count as published");
+    }
+
+    @Test
     void anEmptySnapshotIsHandedOverNotEmptyIgnored() {
         // "no discovered peers" is a fact the connector must act on (stop
         // dialing what is gone), so the bus may not treat an empty list as

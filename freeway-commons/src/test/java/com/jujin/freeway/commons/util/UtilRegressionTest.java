@@ -181,4 +181,10 @@ class UtilRegressionTest {
         Arrays.fill(data, (byte) 'z');
         assertArrayEquals(data, ByteStreams.readBytes(new ByteArrayInputStream(data), 10, "test"));
     }
+
+    @Test
+    void flattenKeepsTheEmptyFirstPathSegment() {
+        assertEquals(Map.of(".name", "inside", "name", "outside"),
+            Maps.flatten(Map.of("", Map.of("name", "inside"), "name", "outside")));
+    }
 }

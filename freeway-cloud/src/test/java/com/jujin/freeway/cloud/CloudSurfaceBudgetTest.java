@@ -46,7 +46,7 @@ class CloudSurfaceBudgetTest {
             for (Path file : walk.filter(Files::isRegularFile)
                     .filter(p -> p.toString().endsWith(".java"))
                     .filter(p -> !p.getFileName().toString().equals("package-info.java"))
-                    .filter(p -> !p.toString().contains("/internal/"))
+                    .filter(p -> !p.toString().replace('\\', '/').contains("/internal/"))
                     .toList()) {
                 String relative = REPO.relativize(file).toString().replace('\\', '/');
                 Matcher matcher = PUBLIC_TOP_LEVEL.matcher(Files.readString(file));

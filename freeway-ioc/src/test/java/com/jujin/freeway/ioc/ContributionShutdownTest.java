@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.jujin.freeway.ioc.annotation.Inject;
+import com.jujin.freeway.ioc.annotation.PostConstruct;
 import com.jujin.freeway.ioc.annotation.PreDestroy;
 import org.junit.jupiter.api.Test;
 
@@ -47,6 +48,17 @@ class ContributionShutdownTest {
         @Override public void close() { throw new IllegalStateException("boom"); }
     }
 
+    static final class FactoryBuilt implements Ability {
+        static final java.util.concurrent.atomic.AtomicInteger initialized =
+            new java.util.concurrent.atomic.AtomicInteger();
+        @Inject Dependency dependency;
+
+        @PostConstruct
+        void init() {
+            initialized.incrementAndGet();
+        }
+    }
+
     @Test
     void contributionRunsPreDestroyAndCloseOnce() {
         Tracked.preDestroyed = 0;
@@ -87,5 +99,22 @@ class ContributionShutdownTest {
             binder -> binder.contribute(Ability.class).addDeferred(Failing.class));
         assertThrows(RuntimeException.class, container::close,
             "a failing contribution close must not be silently swallowed");
+    }
+
+    @Test
+    void factoryContributionGetsInjectionAndPostConstruct() {
+        FactoryBuilt.initialized.set(0);
+        try (Container container = Freeway.create(binder -> {
+            binder.bind(Dependency.class).to(Dependency.class);
+            binder.contribute(Ability.class)
+                .addDeferred("factory", c -> new FactoryBuilt());
+        })) {
+            FactoryBuilt built =
+                (FactoryBuilt) container.extension(Ability.class).all().get(0);
+            assertNotNull(built.dependency,
+                "a factory-built contribution must receive field injection");
+            assertEquals(1, FactoryBuilt.initialized.get(),
+                "a factory-built contribution must receive @PostConstruct once");
+        }
     }
 }

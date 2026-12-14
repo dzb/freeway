@@ -184,14 +184,15 @@ public final class RouteIndex {
             String cacheKey = key.concat(":").concat(rawPath);
             RouteMatch exact = exactCache.get(cacheKey);
             if (exact != null) return exact;
-            if ("HEAD".equals(key)) {
-                exact = exactCache.get("GET:".concat(rawPath));
-                if (exact != null) return exact;
-            }
         }
         TrieNode root = methodRoots.get(key);
         RouteMatch result = matchTrie(root, rawPath);
         if (result != null || !"HEAD".equals(key)) return result;
+        // HEAD's exact-method trie missed; only now may the GET fallback win.
+        if (rawPath.indexOf('%') < 0 && rawPath.indexOf('+') < 0) {
+            RouteMatch exact = exactCache.get("GET:".concat(rawPath));
+            if (exact != null) return exact;
+        }
         return matchTrie(methodRoots.get("GET"), rawPath);
     }
 

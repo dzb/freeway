@@ -170,20 +170,28 @@ final class Http1xParser {
                     }
                 }
                 case "connection" -> {
-                    String v = entry.getValue().getFirst();
-                    if (v != null) {
-                        // RFC 7230 §6.1: Connection = #token → comma-separated list
-                        for (String token : v.split(",")) {
-                            token = token.trim();
-                            if ("keep-alive".equalsIgnoreCase(token)) keepAlive = true;
-                            if ("close".equalsIgnoreCase(token)) keepAlive = false;
-                            if ("upgrade".equalsIgnoreCase(token)) connectionUpgrade = true;
+                    // RFC 7230 §3.2.2: repeated field lines combine into one
+                    // comma-separated list, so every value must be inspected.
+                    for (String v : entry.getValue()) {
+                        if (v != null) {
+                            for (String token : v.split(",")) {
+                                token = token.trim();
+                                if ("keep-alive".equalsIgnoreCase(token)) keepAlive = true;
+                                if ("close".equalsIgnoreCase(token)) keepAlive = false;
+                                if ("upgrade".equalsIgnoreCase(token)) connectionUpgrade = true;
+                            }
                         }
                     }
                 }
                 case "upgrade" -> {
-                    String v = entry.getValue().getFirst();
-                    if (v != null && "websocket".equalsIgnoreCase(v)) upgradeWebSocket = true;
+                    for (String v : entry.getValue()) {
+                        if (v == null) continue;
+                        for (String token : v.split(",")) {
+                            if ("websocket".equalsIgnoreCase(token.trim())) {
+                                upgradeWebSocket = true;
+                            }
+                        }
+                    }
                 }
             }
         }

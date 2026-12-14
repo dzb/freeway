@@ -227,7 +227,10 @@ public final class MigrationRunner {
                 continue;
             }
             byte[] raw = readResourceBytes(migration);
-            String checksum = checksum(raw);
+            // Store the LF-normalized checksum so a pure line-ending change
+            // validates in both directions (LF->CRLF and CRLF->LF). Legacy
+            // rows written from raw bytes are still accepted below.
+            String checksum = normalizedChecksum(raw);
             applyMigration(migration, checksum, ++installedRank);
             ran++;
             LOG.info("Applied migration: {}", migration);
@@ -274,15 +277,15 @@ public final class MigrationRunner {
      * after being applied, which could break assumptions made by
      * later migrations.
      *
-     * <p>Validation is dual-track for backward compatibility: the stored
-     * checksum was recorded from the migration file's raw bytes, so the raw
-     * bytes are compared first. If that mismatches, the file is compared a
-     * second time with CRLF line endings normalized to LF — a file whose line
-     * endings changed between recording and deployment (e.g. checked out with
-     * CRLF on Windows after being recorded from an LF checkout) has identical
-     * SQL content and must not be reported as modified. Either track matching
-     * passes validation; the stored checksum row is never rewritten, so old
-     * rows stay valid and new migrations are still recorded from raw bytes.
+     * <p>New rows store the SHA-256 of the file with CRLF/CR line endings
+     * normalized to LF, so for those rows a pure line-ending change is
+     * tolerated in both directions (LF-&gt;CRLF and CRLF-&gt;LF). Legacy rows
+     * may carry the raw-byte SHA-256 recorded by older releases; the current
+     * file is accepted when either its raw bytes or its LF-normalized bytes
+     * match the stored value (an LF-recorded legacy row therefore still
+     * accepts a CRLF checkout, while a raw CRLF-recorded legacy row only
+     * validates unchanged). Any real content change still mismatches. The
+     * stored row is never rewritten.
      */
     private void validateChecksums(
         List<String> migrations,
@@ -296,13 +299,13 @@ public final class MigrationRunner {
             String stored = existing.get(normalizeVersion(version));
             if (stored == null) continue;
             byte[] raw = readResourceBytes(m);
-            String current = checksum(raw);
+            String current = rawChecksum(raw);
             if (stored.equals(current)) {
                 continue;
             }
             if (stored.equals(normalizedChecksum(raw))) {
                 // Only the line endings differ — accept without rewriting the
-                // stored row, keeping the raw-bytes checksum authoritative.
+                // stored row.
                 continue;
             }
             throw new SqlException(
@@ -319,17 +322,17 @@ public final class MigrationRunner {
         }
     }
 
-    /** SHA-256 of the migration file's raw bytes — the canonical stored checksum. */
-    private static String checksum(byte[] raw) {
+    /** SHA-256 of the migration file's raw bytes (legacy stored form). */
+    private static String rawChecksum(byte[] raw) {
         return Digests.sha256Hex(raw);
     }
 
     /**
      * SHA-256 of the migration file with CRLF line endings normalized to LF
-     * (a lone CR is treated as a line ending too). Used as the second
-     * validation track so a pure line-ending change is not reported as a
-     * checksum mismatch; any real content change survives the normalization
-     * and still mismatches.
+     * (a lone CR is treated as a line ending too) — the canonical stored
+     * checksum for newly applied migrations. Matching either this form or the
+     * raw bytes tolerates a pure line-ending change in both directions; any
+     * real content change survives the normalization and still mismatches.
      */
     private static String normalizedChecksum(byte[] raw) {
         return Digests.sha256Hex(normalizeLineEndings(raw));

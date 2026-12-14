@@ -440,15 +440,23 @@ final class PeerConnector implements AutoCloseable {
             AtomicInteger backoff) {
         var handler = new ClientSessionHandler(peer, backoff);
         sessions.add(handler);
-        return http.newWebSocketBuilder()
-            .subprotocols("freeway.event.v1")
-            .connectTimeout(connectTimeout)
-            .buildAsync(peer.toUri(scheme), handler)
-            .whenComplete((ws, err) -> {
-                if (err != null) {
-                    sessions.remove(handler); // never opened — nothing to abort
-                }
-            });
+        java.util.concurrent.CompletableFuture<WebSocket> built;
+        try {
+            built = http.newWebSocketBuilder()
+                .subprotocols("freeway.event.v1")
+                .connectTimeout(connectTimeout)
+                .buildAsync(peer.toUri(scheme), handler);
+        } catch (RuntimeException failed) {
+            // A synchronous builder/URI failure must not leave a handler in
+            // sessions forever (the retry loop will try again).
+            sessions.remove(handler);
+            throw failed;
+        }
+        return built.whenComplete((ws, err) -> {
+            if (err != null) {
+                sessions.remove(handler); // never opened — nothing to abort
+            }
+        });
     }
 
     @Override
@@ -498,6 +506,9 @@ final class PeerConnector implements AutoCloseable {
          *  fire for it (JDK WebSocket may deliver both onError and onClose
          *  for one socket; abort() adds its own schedule on top). */
         private final AtomicBoolean reconnectScheduled = new AtomicBoolean();
+        /** Set once this session was aborted/removed; a late onOpen must not
+         *  resurrect a dropped peer. */
+        private volatile boolean aborted;
 
         ClientSessionHandler(PeerAddress peer, AtomicInteger backoff) {
             this.peer = peer;
@@ -507,11 +518,12 @@ final class PeerConnector implements AutoCloseable {
         @Override
         public void onOpen(WebSocket webSocket) {
             ws = webSocket;
-            if (closed) {
-                // close() ran while the dial was in flight: the abort loop in
-                // close() saw ws == null, so this socket would otherwise go
-                // live unowned (and submit watchdog tasks to a shutdown
-                // executor). Abort it here instead.
+            if (closed || aborted) {
+                // close() or drop() ran while the dial was in flight: the abort
+                // loop saw ws == null, so this socket would otherwise go live
+                // unowned (and for a dropped peer, re-establish a connection
+                // the roster no longer wants). Abort it here instead.
+                sessions.remove(this);
                 webSocket.abort();
                 return;
             }
@@ -541,6 +553,9 @@ final class PeerConnector implements AutoCloseable {
         @Override
         public java.util.concurrent.CompletionStage<?> onText(
             WebSocket webSocket, CharSequence data, boolean last) {
+            if (aborted) {
+                return null;
+            }
             String text;
             try {
                 text = inbound.accept(data, last);
@@ -598,6 +613,9 @@ final class PeerConnector implements AutoCloseable {
         }
 
         private void acceptHandshake(com.jujin.freeway.commons.json.JsonObject frame) {
+            if (aborted || closed) {
+                return;
+            }
             boolean accepted = frame.getBoolean("accept");
             String remoteOrigin = java.util.Objects.requireNonNullElse(
                 frame.getString("origin"), "");
@@ -710,6 +728,7 @@ final class PeerConnector implements AutoCloseable {
         }
 
         private void handleDisconnect(String cause) {
+            aborted = true;
             cancelHandshakeTimer();
             MeshKeepalive probe = keepalive;
             if (probe != null) {
@@ -751,6 +770,7 @@ final class PeerConnector implements AutoCloseable {
          * {@link #abort()} stays the fallback.
          */
         private void closeGracefully() {
+            aborted = true;
             WebSocket socket = ws;
             if (socket != null) {
                 try {
@@ -765,6 +785,7 @@ final class PeerConnector implements AutoCloseable {
         }
 
         private void abort() {
+            aborted = true;
             cancelHandshakeTimer();
             try {
                 WebSocket socket = ws;

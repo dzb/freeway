@@ -133,6 +133,12 @@ public final class MeshEventBus {
      */
     public void publish(String topic, Object payload, String subject) {
         Objects.requireNonNull(topic, "topic");
+        if (topic.isBlank()) {
+            // An empty CloudEvents type is rejected by MeshEnvelope on receipt;
+            // sending it would make the peer drop the session instead of the
+            // caller seeing the mistake here.
+            throw new IllegalArgumentException("topic must not be blank");
+        }
         // The commit gate must be evaluated on THIS thread (the same Defer
         // discipline as the local bus): an executor or later thread would
         // not see the active scope.

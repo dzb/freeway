@@ -571,6 +571,142 @@ class Http2ProtocolTest {
     }
 
     @Test
+    void h2cInvalidTrailerResetsOnlyItsStream() throws Exception {
+        // A forbidden field in a trailer is a stream error (RFC 9113 §8.2.1);
+        // it must reset that stream and leave concurrent streams alive, not
+        // GOAWAY the whole connection.
+        var server = HttpServer.create(TestHttp.engine(),
+            TestServerConfig.loopback(), HttpPipeline.of(
+                Route.post("/", ctx -> {
+                    try {
+                        ctx.body();
+                    } catch (IOException ignored) {
+                        // Invalid trailer resets the stream mid-body.
+                    }
+                    try {
+                        ctx.sendText(200, "ok");
+                    } catch (IOException ignored) {
+                        // Reset stream: the response write fails cleanly.
+                    }
+                }),
+                Route.get("/ok", ctx -> ctx.sendText(200, "ok"))));
+        server.start();
+        try (Socket socket = new Socket("127.0.0.1", server.port())) {
+            socket.setSoTimeout(5000);
+            var out = socket.getOutputStream();
+            out.write(PREFACE_BYTES);
+            out.flush();
+            consumeSettings(socket.getInputStream());
+
+            byte[] postBlock = new byte[] {
+                (byte) 0x83, (byte) 0x84, (byte) 0x86,
+                (byte) 0x41, 0x09, 'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't'
+            };
+            writeFrame(out, postBlock.length, 0x1, 0x4, 1, postBlock);
+
+            // Literal without indexing: connection: close (prohibited in a
+            // trailer, and in a request header block add() rejects it).
+            byte[] badTrailer = new byte[] {
+                0x00, 0x0A,
+                'c', 'o', 'n', 'n', 'e', 'c', 't', 'i', 'o', 'n',
+                0x05, 'c', 'l', 'o', 's', 'e'
+            };
+            writeFrame(out, badTrailer.length, 0x1, 0x5, 1, badTrailer);
+
+            var in = socket.getInputStream();
+            boolean resetSeen = false;
+            long deadline = System.currentTimeMillis() + 5000;
+            while (System.currentTimeMillis() < deadline && !resetSeen) {
+                byte[] header = new byte[9];
+                if (!readFullyOrEof(in, header)) break;
+                int len = length(header);
+                int type = header[3] & 0xff;
+                int streamId = ((header[5] & 0x7f) << 24)
+                    | ((header[6] & 0xff) << 16)
+                    | ((header[7] & 0xff) << 8)
+                    | (header[8] & 0xff);
+                byte[] payload = new byte[len];
+                readFully(in, payload);
+                if (type == 0x7) {
+                    fail("an invalid trailer on one stream must not GOAWAY the connection");
+                }
+                if (type == 0x3 && streamId == 1 && len == 4) {
+                    int errorCode = ((payload[0] & 0xff) << 24)
+                        | ((payload[1] & 0xff) << 16)
+                        | ((payload[2] & 0xff) << 8)
+                        | (payload[3] & 0xff);
+                    assertEquals(0x1, errorCode,
+                        "invalid trailer must reset stream 1 with PROTOCOL_ERROR");
+                    resetSeen = true;
+                }
+            }
+            assertTrue(resetSeen, "stream 1 must be reset for an invalid trailer");
+
+            byte[] getOkBlock = new byte[] {
+                (byte) 0x82, 0x04, 0x03, '/', 'o', 'k', (byte) 0x86,
+                (byte) 0x41, 0x09, 'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't'
+            };
+            writeFrame(out, getOkBlock.length, 0x1, 0x5, 3, getOkBlock);
+            assertTrue(waitForStatus200(in, 3, 5000),
+                "connection must survive an invalid trailer on stream 1");
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void h2cIdleStreamDataAndWindowUpdateAreConnectionErrors() throws Exception {
+        var server = HttpServer.create(TestHttp.engine(),
+            TestServerConfig.loopback(), HttpPipeline.of(
+                Route.get("/", ctx -> ctx.sendText(200, "ok"))));
+        server.start();
+        try {
+            assertIdleStreamFrameIsConnectionError(server.port(), 0x0, new byte[]{'x'});
+            assertIdleStreamFrameIsConnectionError(server.port(), 0x8,
+                new byte[]{0, 0, 0, 1});
+        } finally {
+            server.stop();
+        }
+    }
+
+    private static void assertIdleStreamFrameIsConnectionError(int port,
+            int type, byte[] payload) throws Exception {
+        try (Socket socket = new Socket("127.0.0.1", port)) {
+            socket.setSoTimeout(5000);
+            var out = socket.getOutputStream();
+            out.write(PREFACE_BYTES);
+            out.flush();
+            consumeSettings(socket.getInputStream());
+
+            writeFrame(out, payload.length, type, 0, 1, payload);
+            var in = socket.getInputStream();
+            boolean sawGoaway = false;
+            long deadline = System.currentTimeMillis() + 5000;
+            while (System.currentTimeMillis() < deadline) {
+                byte[] header = new byte[9];
+                if (!readFullyOrEof(in, header)) break;
+                int len = length(header);
+                int frameType = header[3] & 0xff;
+                byte[] body = new byte[len];
+                readFully(in, body);
+                if (frameType == 0x7 && len >= 8) {
+                    int errorCode = ((body[4] & 0xff) << 24)
+                        | ((body[5] & 0xff) << 16)
+                        | ((body[6] & 0xff) << 8)
+                        | (body[7] & 0xff);
+                    assertEquals(0x1, errorCode,
+                        "idle-stream frame must be a connection PROTOCOL_ERROR");
+                    sawGoaway = true;
+                    break;
+                }
+            }
+            assertTrue(sawGoaway,
+                "frame type 0x" + Integer.toHexString(type)
+                    + " on an idle stream must GOAWAY(PROTOCOL_ERROR)");
+        }
+    }
+
+    @Test
     void h2cRespectsPeerMaxFrameSizeForOutboundSplitting() throws Exception {
         // The peer advertises SETTINGS_MAX_FRAME_SIZE=32768 (> our default
         // 16384): outbound DATA frames must be split to at most the peer's

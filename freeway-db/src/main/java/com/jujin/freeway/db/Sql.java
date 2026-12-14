@@ -186,7 +186,7 @@ public final class Sql {
         this.dmlTable = dmlTable;
         this.dmlTargets = dmlTargets;
         this.dmlValues = dmlValues;
-        this.headArgs = List.copyOf(headArgs);
+        this.headArgs = headArgs;
     }
 
     // ====================== static factories ======================
@@ -276,7 +276,7 @@ public final class Sql {
         List<Object> merged = new ArrayList<>(headArgs.size() + parsed.args().length);
         merged.addAll(headArgs);
         Collections.addAll(merged, parsed.args());
-        return withHead(head + " ON " + parsed.expr(), merged);
+        return withHead(head + " ON " + parsed.expr(), Collections.unmodifiableList(merged));
     }
 
     // ====================== WHERE conditions ======================
@@ -823,7 +823,6 @@ public final class Sql {
 
     /** Produces the complete SQL string, rendered in the reference (PostgreSQL) grammar. */
     public String toSql() {
-        requireNoPendingJoin("render SQL");
         return buildSql(DEFAULT_DIALECT);
     }
 
@@ -848,6 +847,7 @@ public final class Sql {
     }
 
     private String buildSql(Dialect dialect) {
+        requireNoPendingJoin("render SQL");
         String withClause = renderWithClause(dialect);
         if (isInsert()) {
             if (dmlTargets.isEmpty()) {
@@ -895,44 +895,23 @@ public final class Sql {
      * Pass directly to {@link Database#query(String, Object...)} or {@link Database#execute(String, Object...)}.
      */
     public Object[] args() {
-        Object[] cteArgs = cteArgs();
-        Object[] headBound = headArgs.toArray();
-        if (isInsert()) {
-            return concat(cteArgs, concat(headBound, flattened(dmlValues)));
+        List<Object> bound = new ArrayList<>();
+        for (Cte cte : ctes) {
+            appendArgs(bound, cte.query().args());
         }
-        // Head (JOIN … ON) binds before the statement body; UPDATE binds SET
-        // values before WHERE values; SELECT/DELETE carry no SET values. HAVING
-        // binds after WHERE — the rendered order — even when it was declared
-        // first.
-        return concat(cteArgs,
-            concat(headBound,
-                concat(flattened(dmlValues), concat(args, havingArgs))));
-    }
-
-    /**
-     * The bind values of a DML assignment list, in SQL text order.
-     *
-     * <p>An {@link InlineValue} stands for one column whose text is already
-     * rendered, so it contributes its own parameters at that position rather
-     * than being bound as a value. The expansion is positional, which is what
-     * keeps the flattened list aligned with the placeholders in
-     * {@link #buildSql()} — the subquery's {@code ?}s sit inside its text, in
-     * the same position this expansion puts their values.
-     * </p>
-     */
-    private static Object[] flattened(List<Object> dmlValues) {
-        if (dmlValues.stream().noneMatch(v -> v instanceof InlineValue)) {
-            return dmlValues.toArray();
-        }
-        var out = new ArrayList<Object>(dmlValues.size());
+        bound.addAll(headArgs);
         for (Object value : dmlValues) {
             if (value instanceof InlineValue inline) {
-                appendArgs(out, inline.params());
+                appendArgs(bound, inline.params());
             } else {
-                out.add(value);
+                bound.add(value);
             }
         }
-        return out.toArray();
+        if (!isInsert()) {
+            appendArgs(bound, args);
+            appendArgs(bound, havingArgs);
+        }
+        return bound.toArray();
     }
 
     // ====================== internals ======================
@@ -1079,17 +1058,6 @@ public final class Sql {
         }
         sb.append(' ');
         return sb.toString();
-    }
-
-    private Object[] cteArgs() {
-        if (ctes.isEmpty()) {
-            return new Object[0];
-        }
-        List<Object> values = new ArrayList<>();
-        for (Cte cte : ctes) {
-            appendArgs(values, cte.query().args());
-        }
-        return values.toArray();
     }
 
     private Sql combineCompound(String operator, Sql other) {

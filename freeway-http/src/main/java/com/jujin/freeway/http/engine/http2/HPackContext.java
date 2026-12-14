@@ -38,6 +38,15 @@ final class HPackContext {
      */
     private final List<Http2HeaderField> dynamicTable = new ArrayList<>(256);
     private long dynamicTableByteSize;
+    /**
+     * The maximum table size the protocol allows the peer's encoder to select
+     * (SETTINGS_HEADER_TABLE_SIZE, default 4096). In-band size updates are
+     * validated against this ceiling, but only change
+     * {@link #maxDynamicTableSize}, so a peer may shrink the table to 0 and
+     * later grow it again up to this configured cap (RFC 7541 §4.2).
+     */
+    private long configuredMaxTableSize = 4096;
+    /** The peer-selected current dynamic table size (in-band update). */
     private long maxDynamicTableSize = 4096;
 
     /** Adjusts the decoder's dynamic table cap to the encoder's advertised
@@ -49,7 +58,8 @@ final class HPackContext {
         // in-band size update fail with COMPRESSION_ERROR — permanently
         // poisoning the decoder state. The wire parse is unsigned, so this
         // guards only in-memory misuse; clamp defensively.
-        maxDynamicTableSize = Math.min(Math.max(size, 0), MAX_INBOUND_DYNAMIC_TABLE_SIZE);
+        configuredMaxTableSize = Math.min(Math.max(size, 0), MAX_INBOUND_DYNAMIC_TABLE_SIZE);
+        maxDynamicTableSize = configuredMaxTableSize;
         trimDynamicTable();
     }
 
@@ -315,7 +325,9 @@ final class HPackContext {
                 throw new Http2Exception(Http2ErrorCode.COMPRESSION_ERROR);
             }
             if (field.name != null && field.value != null) {
-                headerListSize += (long) field.name.length() + field.value.length() + 32;
+                // RFC 9113 §6.5.2: name + value + 32, counted in octets — not
+                // Java chars, which undercount multi-byte UTF-8 values.
+                headerListSize += headerFieldSize(field);
                 if (headerListSize > maxHeaderListSize) {
                     throw new Http2Exception(Http2ErrorCode.PROTOCOL_ERROR,
                         "Decoded header list exceeds " + maxHeaderListSize + " bytes");
@@ -330,8 +342,10 @@ final class HPackContext {
     private int decodeDynamicTableSize(byte[] block, int pos) throws IOException {
         var result = readInt(block, pos, 5);
         // RFC 7541 §4.2: an in-band size update must not exceed the limit the
-        // encoder advertised via SETTINGS_HEADER_TABLE_SIZE.
-        if (result.value > maxDynamicTableSize) {
+        // decoder advertised via SETTINGS_HEADER_TABLE_SIZE. Validate against
+        // that configured ceiling, not the previous in-band value: a peer may
+        // shrink to 0 and later grow back up to the ceiling.
+        if (result.value > configuredMaxTableSize) {
             throw new Http2Exception(Http2ErrorCode.COMPRESSION_ERROR);
         }
         maxDynamicTableSize = result.value;

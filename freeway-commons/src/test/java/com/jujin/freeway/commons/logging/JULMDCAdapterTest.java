@@ -4,6 +4,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
@@ -101,6 +102,23 @@ class JULMDCAdapterTest {
 
         assertNull(adapter.get("old"));
         assertEquals("data", adapter.get("new"));
+    }
+
+    @Test
+    void setContextMapNullClears() {
+        adapter.put("old", "value");
+        adapter.setContextMap(null);
+        assertNull(adapter.get("old"));
+        assertNull(adapter.getCopyOfContextMap());
+    }
+
+    @Test
+    void getCopyOfContextMapIsMutable() {
+        adapter.put("a", "1");
+        Map<String, String> copy = adapter.getCopyOfContextMap();
+        copy.put("b", "2");
+        assertNull(adapter.get("b"), "editing the copy must not change the thread context");
+        assertTrue(copy.containsKey("b"));
     }
 
     @Test

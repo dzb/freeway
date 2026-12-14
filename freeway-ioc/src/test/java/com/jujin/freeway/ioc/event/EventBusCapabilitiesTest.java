@@ -23,6 +23,20 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class EventBusCapabilitiesTest {
 
     @Test
+    void arrayEventsReachAssignableArraySubscribers() {
+        List<String> received = new ArrayList<>();
+        try (Container container = Freeway.create(binder ->
+                binder.contribute(EventSubscriber.class)
+                    .add(EventSubscriber.ofEvent(Object[][].class, values -> received.add("module"))))) {
+            EventBus bus = container.get(EventBus.class);
+            bus.subscribeEvent(CharSequence[][].class, values -> received.add("runtime"));
+            bus.publishEvent(new String[][] {{"hello"}});
+            bus.publishEvent(new int[] {1});
+        }
+        assertEquals(List.of("module", "runtime"), received);
+    }
+
+    @Test
     void neitherTheBusNorItsIndexHoldsAContainer() {
         assertHoldsNoContainer(EventBus.class);
         assertHoldsNoContainer(EventSubscriptionIndex.class);

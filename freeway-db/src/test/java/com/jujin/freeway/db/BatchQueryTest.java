@@ -14,6 +14,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class BatchQueryTest {
 
     @Test
+    void validatesEveryNamedRowBeforeWritingTheBatch() {
+        try (Database db = Database.create(builder(uniqueDb("later_named_row")))) {
+            db.execute("create table t (label varchar(16), total integer)");
+            var batch = db.batch("insert into t values (:label, :total)");
+            Map<String, Object> first = Map.of("label", "first", "total", 1);
+            assertThrows(SqlException.class, () -> batch.rowsNamed(List.of(
+                first, Map.of("label", "second"))).execute());
+            assertThrows(SqlException.class, () -> batch.rowsNamed(List.of(
+                first, Map.of("label", "second", "total", 2, "extra", 3))).execute());
+            assertEquals(0, db.query("select count(*) from t").one(Integer.class).orElseThrow());
+
+            var nullable = new java.util.HashMap<String, Object>(first);
+            nullable.put("total", null);
+            batch.rowsNamed(List.of(first, nullable)).execute();
+            assertEquals(1, db.query("select count(*) from t where total is null").one(Integer.class).orElseThrow());
+        }
+    }
+
+    @Test
+    void returnsGeneratedUuidForEachBatchRow() {
+        try (Database db = Database.create(builder(uniqueDb("uuid_keys")))) {
+            db.execute("create table t (id uuid default random_uuid() primary key, label varchar(16))");
+            var results = db.batch("insert into t (label) values (?)")
+                .rowsRaw(new Object[]{"a"}, new Object[]{"b"}).execute();
+            assertEquals(db.query("select id from t order by label").list(UUID.class),
+                results.stream().map(ExecuteResult::generatedKey).toList());
+        }
+    }
+
+    @Test
     void batchInsertWithPositionalParams() {
         String dbName = uniqueDb("batch_pos");
         Database db = Database.create(builder(dbName));

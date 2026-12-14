@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -237,7 +238,7 @@ public final class FreewayApp {
             : ConfigCascade.load(effectiveLoader, args);
 
         Container container;
-        AppRuntime app;
+        AppRuntimeDefault app;
         try {
             // The composition is built inside the try because it can fail:
             // declaring the same module class twice, or an SPI provider that
@@ -274,15 +275,17 @@ public final class FreewayApp {
         Thread shutdownThread = null;
 
         if (shutdownHook) {
-            // The hook outlives start(); holding the runtime strongly would pin
-            // every closed application until JVM exit. A weak referent lets a
-            // closed-then-dropped runtime be collected, and JVM shutdown after
-            // an explicit close simply has nothing left to do.
-            var appRef = new java.lang.ref.WeakReference<AppRuntime>(app);
+            // The hook must keep a running application reachable: the runtime
+            // is otherwise only held by the caller, and a launch that discards
+            // the return value would be collected while its container is still
+            // live, leaving the JVM shutdown hook with nothing to close.
+            // close() releases the hook and this strong reference again, so a
+            // closed application is still collectible before JVM exit.
+            var appRef = new AtomicReference<AppRuntime>(app);
             shutdownThread = Thread.ofPlatform()
                 .name("freeway-shutdown-hook")
                 .unstarted(() -> {
-                    AppRuntime target = appRef.get();
+                    AppRuntime target = appRef.getAndSet(null);
                     if (target == null) {
                         return;
                     }
@@ -292,6 +295,16 @@ public final class FreewayApp {
                         LOG.warn("Error during shutdown", ex);
                     }
                 });
+            Thread hook = shutdownThread;
+            app.onClosed(() -> {
+                appRef.set(null);
+                try {
+                    Runtime.getRuntime().removeShutdownHook(hook);
+                } catch (IllegalStateException | SecurityException ignored) {
+                    // JVM shutdown is already running, or hook removal is not
+                    // permitted; the hook's referent is already cleared.
+                }
+            });
             try {
                 Runtime.getRuntime().addShutdownHook(shutdownThread);
             } catch (RuntimeException ex) {
@@ -307,13 +320,6 @@ public final class FreewayApp {
         try {
             app.start();
         } catch (Throwable ex) {
-            if (shutdownThread != null) {
-                try {
-                    Runtime.getRuntime().removeShutdownHook(shutdownThread);
-                } catch (RuntimeException ignored) {
-                    // JVM is shutting down or hook removal is no longer possible.
-                }
-            }
             try {
                 app.close();
             } catch (Throwable closeFailure) {

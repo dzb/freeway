@@ -158,6 +158,41 @@ class Http1xParserTest {
     }
 
     @Test
+    void connectionAndUpgradeTokensSpanRepeatedHeaderLines() throws IOException {
+        String raw = "GET /ws HTTP/1.1\r\n"
+            + "Host: localhost\r\n"
+            + "Connection: keep-alive\r\n"
+            + "Connection: Upgrade\r\n"
+            + "Upgrade: h2c\r\n"
+            + "Upgrade: websocket\r\n"
+            + "\r\n";
+        var parser = new Http1xParser(new ByteArrayInputStream(
+            raw.getBytes(StandardCharsets.ISO_8859_1)));
+        var req = parser.parse();
+
+        assertNotNull(req);
+        assertTrue(req.keepAlive());
+        assertTrue(req.isUpgradeRequest(),
+            "Upgrade/Connection tokens in later header lines must still be seen");
+    }
+
+    @Test
+    void closeInSecondConnectionHeaderLineDisablesKeepAlive() throws IOException {
+        String raw = "GET /test HTTP/1.1\r\n"
+            + "Host: localhost\r\n"
+            + "Connection: keep-alive\r\n"
+            + "Connection: close\r\n"
+            + "\r\n";
+        var parser = new Http1xParser(new ByteArrayInputStream(
+            raw.getBytes(StandardCharsets.ISO_8859_1)));
+        var req = parser.parse();
+
+        assertNotNull(req);
+        assertFalse(req.keepAlive(),
+            "close in a later Connection field line must disable keep-alive");
+    }
+
+    @Test
     void headerValueWithLeadingTabAfterColon() throws IOException {
         String raw = "GET /test HTTP/1.1\r\n"
             + "Host: localhost\r\n"

@@ -367,8 +367,9 @@ public final class HttpServer implements AutoCloseable {
                     // matched but has no asset must not shadow later mounts or
                     // the route chain with a premature 404.
                     ctx.setAttribute(HttpExchange.ROUTE_ATTRIBUTE, "static");
-                    mount.serve(ctx, ctx);
-                    return;
+                    if (mount.serve(ctx, ctx)) {
+                        return;
+                    }
                 }
                 if (mount.routeFallback()) {
                     routeFallbackMiss = true;

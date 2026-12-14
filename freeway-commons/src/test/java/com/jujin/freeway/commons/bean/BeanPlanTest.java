@@ -414,6 +414,74 @@ class BeanPlanTest {
             () -> BeanIntrospector.selectConstructor(int.class, Preferred.class));
     }
 
+    // ====================== interface default getters ======================
+
+    interface Named {
+        default String getDisplayName() {
+            return "default";
+        }
+    }
+
+    interface LoudNamed extends Named {
+        @Override
+        default String getDisplayName() {
+            return "loud";
+        }
+    }
+
+    static final class InterfaceNamed implements Named {
+    }
+
+    static final class SubInterfaceNamed implements LoudNamed {
+    }
+
+    static final class OverridesInterfaceNamed implements Named {
+        @Override
+        public String getDisplayName() {
+            return "override";
+        }
+    }
+
+    static final class AppChars implements CharSequence {
+        @Override
+        public int length() {
+            return 0;
+        }
+
+        @Override
+        public char charAt(int index) {
+            return 0;
+        }
+
+        @Override
+        public CharSequence subSequence(int start, int end) {
+            return this;
+        }
+    }
+
+    @Test
+    void interfaceDefaultGettersAreBeanProperties() {
+        BeanPlan plan = BeanIntrospector.plan(InterfaceNamed.class);
+        BeanProperty displayName = plan.property("displayName");
+        assertNotNull(displayName,
+            "an interface default getter must be a readable property");
+        assertFalse(displayName.isWritable());
+        assertEquals("default", displayName.read(new InterfaceNamed()));
+
+        assertEquals("loud",
+            BeanIntrospector.plan(SubInterfaceNamed.class)
+                .property("displayName")
+                .read(new SubInterfaceNamed()),
+            "a subinterface default must override its superinterface default");
+        assertEquals("override",
+            BeanIntrospector.plan(OverridesInterfaceNamed.class)
+                .property("displayName")
+                .read(new OverridesInterfaceNamed()),
+            "a class getter must override an interface default");
+        assertNull(BeanIntrospector.plan(AppChars.class).property("empty"),
+            "default methods of JDK interfaces must not become bean properties");
+    }
+
     @Retention(RetentionPolicy.RUNTIME)
     private @interface Marker {
     }

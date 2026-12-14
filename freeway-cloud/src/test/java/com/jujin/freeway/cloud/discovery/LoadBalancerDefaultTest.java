@@ -22,6 +22,20 @@ class LoadBalancerDefaultTest {
     }
 
     @Test
+    void alternatingServicesEachRotateOverTheirOwnInstances() {
+        var balancer = new LoadBalancerDefault();
+        var endpoint = ServiceEndpoint.of("http", "localhost", 8080);
+        var first = List.of(ServiceInstance.of("orders", "a", endpoint),
+            ServiceInstance.of("orders", "b", endpoint));
+        var second = List.of(ServiceInstance.of("stock", "c", endpoint),
+            ServiceInstance.of("stock", "d", endpoint));
+        for (int i = 0; i < 4; i++) {
+            assertEquals(first.get(i % 2), balancer.choose(first).orElseThrow());
+            assertEquals(second.get(i % 2), balancer.choose(second).orElseThrow());
+        }
+    }
+
+    @Test
     void weightIsTheInstancesShareOfTheCycle() {
         var lb = new LoadBalancerDefault();
         var heavy = instance("heavy", Map.of("weight", "3"));

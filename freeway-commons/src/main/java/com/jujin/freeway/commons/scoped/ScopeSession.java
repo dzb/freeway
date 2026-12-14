@@ -84,11 +84,12 @@ public final class ScopeSession {
      *
      * <p>Scoped values do not propagate to child threads: a task submitted to a
      * plain executor sees no {@code Defer} scope and no scoped cache. This
-     * wrapper captures {@link #CURRENT} at submission and restores it in the
-     * task, so {@code Defer.defer(...)} inside the task joins the submitting
-     * scope and {@code ScopedCache.computeIfAbsent(...)} attaches to the same
-     * session. Wait for the work before the scope closes: the wrapper makes the
-     * binding visible across threads, it does not extend the scope's lifetime.
+     * wrapper captures the action scope ({@link #CURRENT}) and the cache view
+     * ({@link #CACHE}) at submission and restores them in the task, so
+     * {@code Defer.defer(...)} inside the task joins the submitting scope and
+     * {@code ScopedCache.computeIfAbsent(...)} attaches to the same session.
+     * Wait for the work before the scope closes: the wrapper makes the binding
+     * visible across threads, it does not extend the scope's lifetime.
      *
      * <p>{@code extra} keys are carried alongside {@code CURRENT}, for callers
      * with a context of their own (a flow branch frame, a trace context). A
@@ -98,11 +99,12 @@ public final class ScopeSession {
     public static Executor wrap(Executor delegate, ScopedValue<?>... extra) {
         Objects.requireNonNull(delegate, "delegate");
         if (extra == null || extra.length == 0) {
-            return ContextExecutor.wrap(delegate, CURRENT);
+            return ContextExecutor.wrap(delegate, CURRENT, CACHE);
         }
-        ScopedValue<?>[] keys = new ScopedValue<?>[extra.length + 1];
+        ScopedValue<?>[] keys = new ScopedValue<?>[extra.length + 2];
         keys[0] = CURRENT;
-        System.arraycopy(extra, 0, keys, 1, extra.length);
+        keys[1] = CACHE;
+        System.arraycopy(extra, 0, keys, 2, extra.length);
         return ContextExecutor.wrap(delegate, keys);
     }
 

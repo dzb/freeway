@@ -30,7 +30,7 @@ public final class Maps {
      */
     public static Map<String, String> flatten(Map<String, Object> source, String delimiter) {
         Map<String, String> target = new LinkedHashMap<>();
-        flatten("", delimiter, source, target, Collections.newSetFromMap(new IdentityHashMap<>()));
+        flatten(null, delimiter, source, target, Collections.newSetFromMap(new IdentityHashMap<>()));
         return target;
     }
 
@@ -95,6 +95,6 @@ public final class Maps {
         if (key == null) {
             throw new IllegalArgumentException("Map keys must not be null");
         }
-        return prefix.isEmpty() ? key : prefix + delimiter + key;
+        return prefix == null ? key : prefix + delimiter + key;
     }
 }

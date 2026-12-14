@@ -1,7 +1,6 @@
 package com.jujin.freeway.commons.logging;
 
 import java.util.ArrayDeque;
-import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
@@ -44,12 +43,16 @@ final class JULMDCAdapter implements MDCAdapter {
     public Map<String, String> getCopyOfContextMap() {
         Map<String, String> map = context.get();
         if (map.isEmpty()) return null;
-        return Collections.unmodifiableMap(new HashMap<>(map));
+        return new HashMap<>(map);
     }
 
     @Override
     public void setContextMap(Map<String, String> contextMap) {
-        context.set(new HashMap<>(contextMap));
+        if (contextMap == null) {
+            context.remove();
+        } else {
+            context.set(new HashMap<>(contextMap));
+        }
     }
 
     @Override

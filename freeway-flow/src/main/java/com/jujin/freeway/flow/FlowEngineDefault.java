@@ -66,8 +66,9 @@ public final class FlowEngineDefault implements FlowEngine {
     static final int MAX_LOOP_ITERATIONS = 100_000;
 
     private final Map<String, Graph> graphMap = new ConcurrentHashMap<>();
-    /** Lazy dead-path destinations per skipped link target (graph/node key). */
-    private final Map<String, List<SkipDest>> skipTargets = new ConcurrentHashMap<>();
+    /** Lazy dead-path destinations per graph instance and skipped link target node. */
+    private final Map<Graph, Map<String, List<SkipDest>>> skipTargets =
+        new ConcurrentHashMap<>();
     private final Map<String, FlowDriver> drivers;
     private final List<FlowInterceptor> interceptors;
     /** The module-level exit, or null for a standalone engine (see FlowEngine). */
@@ -132,13 +133,14 @@ public final class FlowEngineDefault implements FlowEngine {
         if (graphMap.putIfAbsent(id, graph) != null) {
             throw new IllegalArgumentException("Graph already loaded: " + id);
         }
-        skipTargets.clear(); // a reload may carry a different graph under the same id
     }
 
     @Override
     public void unload(String graphId) {
-        graphMap.remove(graphId);
-        skipTargets.clear(); // cached dead-path reachability belongs to the removed graph
+        Graph removed = graphMap.remove(graphId);
+        if (removed != null) {
+            skipTargets.remove(removed);
+        }
     }
 
     @Override
@@ -238,10 +240,7 @@ public final class FlowEngineDefault implements FlowEngine {
                     if (nodeHooks(execution, node)) fanOut(execution, node, frontier);
                 }
                 case END -> {
-                    if (onNodeStart(execution, node)) {
-                        execution.markEnded(node.graph());
-                        onNodeEnd(execution, node);
-                    }
+                    nodeHooks(execution, node, () -> execution.markEnded(node.graph()));
                 }
                 case ACTIVITY -> {
                     if (taskExec(execution, node)) fanOut(execution, node, frontier);
@@ -266,8 +265,31 @@ public final class FlowEngineDefault implements FlowEngine {
 
     /** START/END lifecycle: the hook pair only, no task, no condition. */
     private boolean nodeHooks(FlowExecution execution, Node node) {
-        if (!onNodeStart(execution, node)) return false;
-        return onNodeEnd(execution, node);
+        return nodeHooks(execution, node, null);
+    }
+
+    /**
+     * Runs the hook pair with the same exactly-one-end guarantee as
+     * {@link #taskExec}: a start that returns false (stopped) or throws still
+     * gets its paired end, and the original failure is not masked.
+     */
+    private boolean nodeHooks(FlowExecution execution, Node node, Runnable between) {
+        boolean ended = false;
+        try {
+            if (!onNodeStart(execution, node)) return false;
+            if (between != null) between.run();
+            ended = true;
+            return onNodeEnd(execution, node);
+        } finally {
+            if (!ended) {
+                try {
+                    onNodeEnd(execution, node);
+                } catch (Exception ex) {
+                    LOG.warn("onNodeEnd failed after node start failure at {}/{}",
+                        node.graph().id(), node.id(), ex);
+                }
+            }
+        }
     }
 
     /** And-fan-out: every link whose condition matches joins the frontier, in link order. */
@@ -353,8 +375,8 @@ public final class FlowEngineDefault implements FlowEngine {
      * Propagates a dead token from a branch that will never run: every join it
      * can reach is told one incoming flow is absent. The token stops at the
      * first join on each path (a join never forwards absence) and never revisits
-     * a node, so cycles cannot loop the walk. Reachability is cached per
-     * (graph, node): the graph is immutable once loaded.
+     * a node, so cycles cannot loop the walk. Reachability is cached per graph
+     * instance and node: the graph is immutable once loaded.
      */
     private void skipAhead(FlowExecution execution, Link skipped, ArrayDeque<Node> frontier) {
         List<SkipDest> dests = skipDestinations(skipped.nextNode());
@@ -378,8 +400,8 @@ public final class FlowEngineDefault implements FlowEngine {
      * The joins a dead token from {@code start} reaches, keyed by the incoming
      * flow that will stay empty. Several skipped paths may converge on one
      * incoming flow; the join counts it once, which is why the destination
-     * carries the link and not just the node. Cached per (graph, node): the
-     * graph is immutable once loaded.
+     * carries the link and not just the node. Cached per graph instance and
+     * node: the graph is immutable once loaded.
      *
      * <p>Cost, measured (JDK 25, virtual-thread executor, single run after
      * warmup): one skipped branch over a 1k / 5k / 20k / 50k node tail took
@@ -390,11 +412,12 @@ public final class FlowEngineDefault implements FlowEngine {
      * destinations.</p>
      */
     private List<SkipDest> skipDestinations(Node start) {
-        String key = start.graph().id() + "#" + start.id();
-        List<SkipDest> cached = skipTargets.get(key);
-        if (cached != null) {
-            return cached;
-        }
+        return skipTargets
+            .computeIfAbsent(start.graph(), graph -> new ConcurrentHashMap<>())
+            .computeIfAbsent(start.id(), id -> computeSkipDestinations(start));
+    }
+
+    private static List<SkipDest> computeSkipDestinations(Node start) {
         List<SkipDest> destinations = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         if (isInclusiveJoin(start)) {
@@ -418,9 +441,7 @@ public final class FlowEngineDefault implements FlowEngine {
                 }
             }
         }
-        List<SkipDest> result = List.copyOf(destinations);
-        skipTargets.put(key, result);
-        return result;
+        return List.copyOf(destinations);
     }
 
     /**

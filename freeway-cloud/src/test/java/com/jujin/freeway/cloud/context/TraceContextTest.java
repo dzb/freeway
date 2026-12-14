@@ -52,6 +52,43 @@ class TraceContextTest {
     }
 
     @Test
+    void uppercaseHexIsRejectedLocallyAndOnTheWire() {
+        assertThrows(IllegalArgumentException.class,
+            () -> new TraceContext("A".repeat(32), "b".repeat(16), null));
+        assertThrows(IllegalArgumentException.class,
+            () -> new TraceContext("a".repeat(32), "B".repeat(16), null));
+        assertThrows(IllegalArgumentException.class,
+            () -> new TraceContext("a".repeat(32), "b".repeat(16), "C".repeat(16)));
+        assertThrows(IllegalArgumentException.class,
+            () -> new TraceContext("a".repeat(32), "b".repeat(16), null, "0F"));
+
+        assertTrue(TraceContext.fromTraceparent(
+            "00-" + "A".repeat(32) + "-" + "b".repeat(16) + "-01").isEmpty());
+        assertTrue(TraceContext.fromTraceparent(
+            "00-" + "a".repeat(32) + "-" + "B".repeat(16) + "-01").isEmpty());
+        assertTrue(TraceContext.fromTraceparent(
+            "00-" + "a".repeat(32) + "-" + "b".repeat(16) + "-0F").isEmpty());
+    }
+
+    @Test
+    void allZeroIdsAreRejectedLocallyAndOnTheWire() {
+        assertThrows(IllegalArgumentException.class,
+            () -> new TraceContext("0".repeat(32), "b".repeat(16), null));
+        assertThrows(IllegalArgumentException.class,
+            () -> new TraceContext("a".repeat(32), "0".repeat(16), null));
+        assertThrows(IllegalArgumentException.class,
+            () -> new TraceContext("a".repeat(32), "b".repeat(16), "0".repeat(16)));
+
+        assertTrue(TraceContext.fromTraceparent(
+            "00-" + "0".repeat(32) + "-" + "b".repeat(16) + "-01").isEmpty());
+        assertTrue(TraceContext.fromTraceparent(
+            "00-" + "a".repeat(32) + "-" + "0".repeat(16) + "-01").isEmpty());
+        // All-zero flags are a valid sampling decision (not sampled).
+        assertTrue(TraceContext.fromTraceparent(
+            "00-" + "a".repeat(32) + "-" + "b".repeat(16) + "-00").isPresent());
+    }
+
+    @Test
     void traceStateTravelsWithTheChildAndThroughConstruction() {
         TraceContext parent = TraceContext.root().withTraceState("vendor=abc");
         assertEquals("vendor=abc", parent.traceState());

@@ -121,7 +121,7 @@ class DocsLayoutConsistencyTest {
                     continue;
                 }
                 if (name.endsWith(".reference")) {
-                    if (!rel.toString().equals("reference/logging.properties.reference")) {
+                    if (!rel.equals(Path.of("reference", "logging.properties.reference"))) {
                         offenders.add("docs/" + rel + " (unexpected reference file)");
                     }
                     continue;
@@ -309,8 +309,9 @@ class DocsLayoutConsistencyTest {
         try (Stream<Path> walk = Files.walk(root)) {
             return walk.filter(Files::isRegularFile)
                 .filter(p -> p.toString().endsWith(".md"))
-                .filter(p -> !p.toString().contains("/target/"))
-                .filter(p -> !p.toString().contains("/.git/"))
+                .filter(p -> !p.toString().replace('\\', '/').contains("/target/"))
+                .filter(p -> !p.toString().replace('\\', '/').contains("/.git/"))
+                .filter(p -> !p.toString().replace('\\', '/').contains("/."))
                 .toList();
         }
     }
@@ -333,6 +334,6 @@ class DocsLayoutConsistencyTest {
     }
 
     private static String relative(Path file) {
-        return REPO.relativize(file).toString();
+        return REPO.relativize(file).toString().replace('\\', '/');
     }
 }

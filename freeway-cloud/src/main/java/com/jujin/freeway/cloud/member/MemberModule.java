@@ -2,6 +2,7 @@ package com.jujin.freeway.cloud.member;
 
 import com.jujin.freeway.cloud.CloudHookIds;
 import com.jujin.freeway.cloud.CloudKeys;
+import com.jujin.freeway.cloud.CloudModule;
 import com.jujin.freeway.cloud.discovery.ServiceDeclaration;
 import com.jujin.freeway.cloud.health.CloudHealthContributor;
 import com.jujin.freeway.commons.metrics.Metrics;
@@ -29,6 +30,9 @@ public final class MemberModule implements ModuleEx {
     public void bind(Binder b) {
         b.contribute(KnownKeys.class)
             .add(KnownKeys.of(ConfigKeys.class, CloudKeys.PREFIX,
+                CloudKeys.APP_PREFIX))
+            // HttpServiceDeclaration reads the shared application-name fallback.
+            .add(KnownKeys.of(CloudModule.ConfigKeys.class, CloudKeys.PREFIX,
                 CloudKeys.APP_PREFIX));
         b.bind(MemberState.class)
             .to(container -> new MemberState(container.get(Metrics.class)));

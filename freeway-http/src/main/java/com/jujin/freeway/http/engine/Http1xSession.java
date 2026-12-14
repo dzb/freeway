@@ -56,7 +56,7 @@ final class Http1xSession {
                 if (req == null) break;
 
                 if (req.isHttp2Preface()) {
-                    new Http2Session(ctx).handle(connection, false, parser, null, null);
+                    new Http2Session(ctx).handle(connection, parser, null, null);
                     return;
                 }
 
@@ -65,14 +65,13 @@ final class Http1xSession {
                     break;
                 }
 
-                String expectHeader = HttpSession.headerValue(req.headers(), "expect");
-                if (expectHeader != null && !expects100Continue(req)) {
+                if (hasUnsupportedExpectation(req)) {
                     HttpSession.sendUpgradeError(connection.outputStream(), 417,
                         "Expectation Failed");
                     break;
                 }
 
-                if (isH2cUpgradeRequest(req)) {
+                if (!secure && isH2cUpgradeRequest(req)) {
                     SettingsFrame h2cSettings = tryPrepareH2cUpgrade(req);
                     if (h2cSettings != null) {
                         // No request counter here: the upgraded request is served
@@ -83,10 +82,7 @@ final class Http1xSession {
                     }
                 }
 
-                var upgradeHeader = req.headers().get("upgrade");
-                if (req.isUpgradeRequest() && upgradeHeader != null
-                        && !upgradeHeader.isEmpty()
-                        && "websocket".equalsIgnoreCase(upgradeHeader.getFirst())) {
+                if (req.isUpgradeRequest()) {
                     new WebSocketUpgrade(ctx).handle(connection, parser, req);
                     return;
                 }
@@ -155,17 +151,35 @@ final class Http1xSession {
     }
 
     private static boolean isH2cUpgradeRequest(Http1xParser.ParsedRequest req) {
-        String connection = HttpSession.headerValue(req.headers(), "connection");
-        if (connection == null || !HttpSession.containsToken(connection, "upgrade")) {
-            return false;
-        }
-        String upgrade = HttpSession.headerValue(req.headers(), "upgrade");
-        return upgrade != null && HttpSession.containsToken(upgrade, "h2c");
+        return headerContainsToken(req.headers(), "connection", "upgrade")
+            && headerContainsToken(req.headers(), "upgrade", "h2c");
     }
 
     private static boolean expects100Continue(Http1xParser.ParsedRequest req) {
-        String expect = HttpSession.headerValue(req.headers(), "expect");
-        return expect != null && HttpSession.containsToken(expect, "100-continue");
+        return headerContainsToken(req.headers(), "expect", "100-continue");
+    }
+
+    private static boolean hasUnsupportedExpectation(Http1xParser.ParsedRequest req) {
+        List<String> values = req.headers().get("expect");
+        if (values == null) return false;
+        for (String value : values) {
+            if (value == null) continue;
+            for (String token : value.split(",", -1)) {
+                if (!"100-continue".equalsIgnoreCase(token.trim())) return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when any field-line value for {@code name} contains {@code token}. */
+    private static boolean headerContainsToken(Map<String, List<String>> headers,
+                                               String name, String token) {
+        List<String> values = headers.get(name);
+        if (values == null) return false;
+        for (String value : values) {
+            if (value != null && HttpSession.containsToken(value, token)) return true;
+        }
+        return false;
     }
 
     private static boolean invalidHostHeader(Map<String, List<String>> headers) {
@@ -184,9 +198,7 @@ final class Http1xSession {
         }
         String host = HttpSession.headerValue(req.headers(), "host");
         if (host == null || host.isBlank()) return null;
-        String connection = HttpSession.headerValue(req.headers(), "connection");
-        if (connection == null
-                || !HttpSession.containsToken(connection, "http2-settings")) {
+        if (!headerContainsToken(req.headers(), "connection", "http2-settings")) {
             return null;
         }
         var settingsValues = req.headers().get("http2-settings");

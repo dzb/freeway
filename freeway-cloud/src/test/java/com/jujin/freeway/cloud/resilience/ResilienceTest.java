@@ -249,6 +249,25 @@ class ResilienceTest {
     }
 
     @Test
+    void reentrantHalfOpenRejectionKeepsTheProbeEpoch() throws Exception {
+        // Regression: the HALF_OPEN rejection branch cleared the calling
+        // thread's admitted epoch unconditionally. A reentrant allowRequest()
+        // from the probe-owning thread then erased the epoch, so the real
+        // probe's outcome was ignored and the circuit wedged in HALF_OPEN.
+        CircuitBreakerDefault breaker = new CircuitBreakerDefault(1,
+            Duration.ofSeconds(60), Duration.ofMillis(50));
+        breaker.onFailure(); // OPEN
+        Thread.sleep(80);
+        assertTrue(breaker.allowRequest()); // probe admitted on this thread
+        assertEquals(CircuitBreaker.State.HALF_OPEN, breaker.state());
+        assertFalse(breaker.allowRequest(), "only one half-open probe is in flight");
+
+        breaker.onSuccess(); // must still be recognized as the probe's outcome
+        assertEquals(CircuitBreaker.State.CLOSED, breaker.state(),
+            "a rejected reentrant call must not discard the probe's ownership");
+    }
+
+    @Test
     void constructorValidatesArguments() {
         assertThrows(IllegalArgumentException.class,
             () -> new CircuitBreakerDefault(0, Duration.ofSeconds(60), Duration.ofSeconds(30)));

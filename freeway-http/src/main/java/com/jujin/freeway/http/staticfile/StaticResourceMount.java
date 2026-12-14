@@ -1,5 +1,6 @@
 package com.jujin.freeway.http.staticfile;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
@@ -15,7 +16,6 @@ import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZonedDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -250,8 +250,13 @@ public final class StaticResourceMount {
             return false;
         }
         applyCacheHeaders(response, meta);
+        response.setHeader("Content-Type", MediaTypes.contentType(meta.name()));
+        response.setHeader("X-Content-Type-Options", "nosniff");
         if (isNotModified(request, meta)) {
-            response.setStatus(HttpStatus.NOT_MODIFIED).body(new byte[0]);
+            response.setStatus(HttpStatus.NOT_MODIFIED);
+            // A 304 has no body, but its stream shape still lets the shared
+            // response policy decide the same Content-Encoding/Vary as the 200.
+            response.body(InputStream.nullInputStream(), meta.size());
             return true;
         }
 
@@ -293,8 +298,6 @@ public final class StaticResourceMount {
     private boolean serveBytes(HttpRequest request, HttpResponse response,
                                AssetMeta meta, String relative,
                                long start, long length) throws IOException {
-        response.setHeader("Content-Type", MediaTypes.contentType(meta.name()));
-        response.setHeader("X-Content-Type-Options", "nosniff");
         if ("HEAD".equalsIgnoreCase(request.method())) {
             // HEAD reports the headers and the real size without reading the
             // file: the declared length goes through the stream API so
@@ -337,12 +340,15 @@ public final class StaticResourceMount {
         if (asset == null) {
             return false;
         }
+        byte[] bytes = asset.bytes();
         if (length >= 0) {
-            response.body(Arrays.copyOfRange(asset.bytes(), (int) start,
-                (int) (start + length)));
-        } else {
-            response.body(asset.bytes());
+            bytes = Arrays.copyOfRange(bytes, (int) start,
+                (int) (start + length));
         }
+        // Keep classpath responses on the same streaming compression gate as
+        // directory files; the length is still known and written as
+        // Content-Length by the shared support object.
+        response.body(new ByteArrayInputStream(bytes), bytes.length);
         return true;
     }
 
@@ -474,10 +480,14 @@ public final class StaticResourceMount {
     }
 
     private boolean isNotModified(HttpRequest request, AssetMeta meta) {
-        String ifNoneMatch = Strings.blankToNull(request.header("If-None-Match").orElse(null));
-        if (ifNoneMatch != null) {
-            return etagMatches(ifNoneMatch, meta.etag());
+        boolean hasIfNoneMatch = false;
+        for (String field : request.headers("If-None-Match")) {
+            if (!field.isBlank()) {
+                hasIfNoneMatch = true;
+                if (etagMatches(field, meta.etag())) return true;
+            }
         }
+        if (hasIfNoneMatch) return false;
         String ifModifiedSince = Strings.blankToNull(request.header("If-Modified-Since").orElse(null));
         if (ifModifiedSince == null || meta.lastModifiedMillis() <= 0) {
             return false;
@@ -526,7 +536,7 @@ public final class StaticResourceMount {
             return null;
         }
         String spec = header.trim();
-        if (!spec.startsWith("bytes=")) {
+        if (!spec.regionMatches(true, 0, "bytes=", 0, 6)) {
             return null;
         }
         String part = spec.substring(6).trim();
@@ -545,6 +555,9 @@ public final class StaticResourceMount {
             if (startStr.isEmpty()) {
                 long suffix = Long.parseLong(endStr);
                 if (suffix <= 0) return ByteRange.unsatisfiable();
+                // RFC 7233 §2.1: a non-zero suffix on an empty representation
+                // is unsatisfiable; the 416 response carries "bytes */0".
+                if (size == 0) return ByteRange.unsatisfiable();
                 start = Math.max(0, size - suffix);
                 end = size - 1;
             } else {
@@ -581,7 +594,7 @@ public final class StaticResourceMount {
             // satisfy an If-Range echoing its own Last-Modified value.
             Instant lastModified =
                 Instant.ofEpochMilli(meta.lastModifiedMillis() / 1000 * 1000);
-            return !lastModified.isAfter(requested);
+            return meta.lastModifiedMillis() > 0 && lastModified.equals(requested);
         } catch (DateTimeParseException e) {
             return false;
         }
