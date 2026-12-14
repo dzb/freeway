@@ -6,6 +6,7 @@ import java.util.concurrent.Phaser;
 import com.jujin.freeway.flow.internal.FlowContextImpl;
 import com.jujin.freeway.ioc.Container;
 import com.jujin.freeway.ioc.Freeway;
+import com.jujin.freeway.ioc.MissingBindingException;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -61,13 +62,25 @@ class FlowEngineTest {
         };
     }
 
+    /** A container-backed resolver, matching what {@code FlowModule} supplies. */
+    private static FlowDriverDefault.HandlerResolver resolvingContainer(Container container) {
+        return (type, id, kind) -> {
+            try {
+                return container.get(type, id);
+            } catch (MissingBindingException e) {
+                throw new IllegalStateException(
+                    FlowDriverDefault.missingHandlerMessage(type, id, kind), e);
+            }
+        };
+    }
+
     /** A driver resolving every {@code @name} from real container bindings. */
     private static FlowDriverDefault driverResolving(Map<String, TaskHandler> byId,
             ExecutorService executor) {
         Container container = Freeway.create(binder ->
             byId.forEach((id, task) ->
                 binder.bind(TaskHandler.class).to(c -> task).id(id)));
-        return new FlowDriverDefault(container, executor);
+        return new FlowDriverDefault(resolvingContainer(container), executor);
     }
 
     private static FlowEngine newEngine(FlowDriver driver) {
@@ -1083,7 +1096,7 @@ class FlowEngineTest {
             binder.bind(InjectedTask.class).id("injected").to(InjectedTask.class);
         });
 
-        var driver = new FlowDriverDefault(container, null);
+        var driver = new FlowDriverDefault(resolvingContainer(container), null);
         var engine = FlowEngine.create(Map.of("default", driver));
 
         engine.load(Graph.create("test", spec -> {
@@ -1198,7 +1211,7 @@ class FlowEngineTest {
 
     @Test
     void nullContainerFailsClearlyForBeanName() {
-        // FlowDriverDefault.instance() has container=null
+        // FlowDriverDefault.instance() has resolver=null
         FlowEngine engine = FlowEngine.create(); // uses instance()
         Graph g = GraphSpec.create("g", spec -> {
             spec.entry("s"); spec.addStart("s").linkTo("a");
@@ -1210,7 +1223,7 @@ class FlowEngineTest {
         // IllegalStateException propagates unwrapped (config error taxonomy)
         IllegalStateException ex = assertThrows(IllegalStateException.class,
             () -> engine.run("g", FlowContext.of()));
-        assertTrue(ex.getMessage().contains("No container configured"));
+        assertTrue(ex.getMessage().contains("No handler resolver configured"));
     }
 
     // ── 自定义 driver（contribute 装配） ──────────────────────────
@@ -1247,7 +1260,7 @@ class FlowEngineTest {
 
         // Simulate FlowModule assembly
         Map<String, FlowDriver> driverMap = new HashMap<>();
-        driverMap.put("default", new FlowDriverDefault(container, null));
+        driverMap.put("default", new FlowDriverDefault(resolvingContainer(container), null));
         driverMap.putAll(container.extension(FlowDriver.class).asMap());
         FlowEngine engine = FlowEngine.create(driverMap);
 
@@ -1268,7 +1281,7 @@ class FlowEngineTest {
             binder.contribute(FlowDriver.class).addDeferred(CountingDriverNoArg.class));
 
         Map<String, FlowDriver> driverMap = new HashMap<>();
-        driverMap.put("default", new FlowDriverDefault(container, null));
+        driverMap.put("default", new FlowDriverDefault(resolvingContainer(container), null));
         driverMap.putAll(container.extension(FlowDriver.class).asMap());
         FlowEngine engine = FlowEngine.create(driverMap);
 

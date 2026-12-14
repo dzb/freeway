@@ -156,6 +156,32 @@ class StructureConformanceTest {
     }
 
     @Test
+    void dbAndFlowKeepIoCInsideTheirModuleClass() throws IOException {
+        assumeTrue(REPO != null, "repository layout not present");
+        Map<String, String> allowed = Map.of(
+            "freeway-db", "DbModule.java",
+            "freeway-flow", "FlowModule.java");
+        List<String> offenders = new ArrayList<>();
+        for (Path file : mainSources()) {
+            String path = slash(file);
+            String module = allowed.keySet().stream()
+                .filter(name -> path.contains("/" + name + "/src/main/java/"))
+                .findFirst().orElse(null);
+            if (module == null || file.getFileName().toString().equals(allowed.get(module))) {
+                continue;
+            }
+            Matcher imports = IMPORT.matcher(Files.readString(file));
+            while (imports.find()) {
+                if (imports.group(1).startsWith("com.jujin.freeway.ioc.")) {
+                    offenders.add(REPO.relativize(file) + " -> " + imports.group(1));
+                }
+            }
+        }
+        assertEquals(List.of(), offenders,
+            "db/flow main code outside the module class must stay IoC-free");
+    }
+
+    @Test
     void everyMainPackageHasPackageInfo() throws IOException {
         assumeTrue(REPO != null, "repository layout not present");
         List<String> missing = new ArrayList<>();

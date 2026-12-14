@@ -1,7 +1,5 @@
 package com.jujin.freeway.flow;
 
-import com.jujin.freeway.ioc.Container;
-import com.jujin.freeway.ioc.MissingBindingException;
 import java.util.concurrent.ExecutorService;
 
 /**
@@ -9,7 +7,7 @@ import java.util.concurrent.ExecutorService;
  *
  * <ul>
  *   <li>inline {@link TaskHandler}/{@link ConditionHandler} → executed directly</li>
- *   <li>{@code @name} → the container binding {@code (TaskHandler|ConditionHandler, name)}</li>
+ *   <li>{@code @name} → the {@link HandlerResolver} supplied by the assembly</li>
  *   <li>{@code #graphId} → run the sub-graph</li>
  * </ul>
  *
@@ -19,13 +17,29 @@ import java.util.concurrent.ExecutorService;
  * guess. Static values are not tasks: nodes carry them in {@code data}.</p>
  */
 public final class FlowDriverDefault implements FlowDriver {
+    /**
+     * Resolves an {@code @name} handler. The driver owns the task/condition
+     * vocabulary but not the lookup mechanism, so the assembly decides whether
+     * that lookup is a container, a static map or something else.
+     */
+    @FunctionalInterface
+    public interface HandlerResolver {
+        /**
+         * @param type requested handler type
+         * @param id binding id, without the leading {@code @}
+         * @param kind {@code "task"} or {@code "condition"}, for diagnostics
+         * @return the handler, or {@code null} when it is missing
+         */
+        Object resolve(Class<?> type, String id, String kind);
+    }
+
     private static final FlowDriverDefault INSTANCE = new FlowDriverDefault(null, null);
 
-    private final Container container;
+    private final HandlerResolver resolver;
     private final ExecutorService executor;
 
-    public FlowDriverDefault(Container container, ExecutorService executor) {
-        this.container = container;
+    public FlowDriverDefault(HandlerResolver resolver, ExecutorService executor) {
+        this.resolver = resolver;
         this.executor = executor;
     }
 
@@ -89,22 +103,27 @@ public final class FlowDriverDefault implements FlowDriver {
      */
     private <T> T resolveHandler(String description, Class<T> type, String kind) {
         String beanName = description.substring(1);
-        if (container == null) {
+        if (resolver == null) {
             throw new IllegalStateException(
-                "No container configured — @name resolution requires one. "
-                    + "Construct FlowDriverDefault with a Container, or "
-                    + "install FlowModule for IoC-based resolution.");
+                "No handler resolver configured — @name resolution requires one. "
+                    + "Construct FlowDriverDefault with a HandlerResolver, or "
+                    + "install FlowModule for container-backed resolution.");
         }
-        Object handler;
-        try {
-            handler = container.get(type, beanName);
-        } catch (MissingBindingException e) {
-            throw new IllegalStateException(
-                "No " + kind + " handler is bound with id '" + beanName
-                    + "' — bind it with binder.bind(" + type.getSimpleName()
-                    + ".class).id(\"" + beanName + "\") or contribute it with"
-                    + " an explicit id", e);
+        Object handler = resolver.resolve(type, beanName, kind);
+        if (handler == null) {
+            throw new IllegalStateException(missingHandlerMessage(type, beanName, kind));
         }
         return type.cast(handler);
+    }
+
+    /**
+     * The missing-handler diagnostic shared with the assembly's resolver, so
+     * a container miss and a resolver miss read the same.
+     */
+    static String missingHandlerMessage(Class<?> type, String beanName, String kind) {
+        return "No " + kind + " handler is bound with id '" + beanName
+            + "' — bind it with binder.bind(" + type.getSimpleName()
+            + ".class).id(\"" + beanName + "\") or contribute it with"
+            + " an explicit id";
     }
 }

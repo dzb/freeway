@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `RpcModule.ConfigKeys`, and `TracePropagation` is the public W3C trace seam.
   Feature modules no longer import the `CloudModule` bundle for identity or
   vocabulary; `CloudModule` is composition only.
+- **Flow IoC boundary**: `FlowDriverDefault` now takes a non-IoC
+  `HandlerResolver` instead of a `Container`; `FlowModule` supplies the
+  container-backed resolver, so only the module class imports `freeway-ioc`.
+  The standalone default driver keeps inline handlers and `#graphId` only;
+  `@name` remains available through `FlowModule` or a supplied resolver.
 - **Build and API governance**: test-only dependencies moved to jeno
   `[deps-dev]` (they no longer leak into published descriptors), public API
   budgets now cover every stable package (`api/public-surface.txt`), public

@@ -2362,15 +2362,15 @@ conflict check and no merge.
 | `GraphSpec` | Canonical DAG authoring surface with explicit `entry`, separated `nodes`/`links`, and the boot-time validation gate |
 | `FlowEngine` | Graph executor: `load`/`unload`/`graphs`, `find`/`require`, `run` (fresh top-level run, or continuation via an execution for sub-graphs) |
 | `FlowDriver` | Pluggable task/condition executor + optional `PARALLEL` executor — contributed via `binder.contribute(FlowDriver.class)` |
-| `FlowDriverDefault` | Built-in driver: resolves `@name` against the container, `#graphId` via sub-graph runs; standalone with inline handlers when container is null |
+| `FlowDriverDefault` | Built-in driver: resolves `@name` through a `HandlerResolver`, `#graphId` via sub-graph runs; standalone when no resolver is supplied (inline handlers only) |
 | `FlowInterceptor` | Contributed chain (flow-level `interceptFlow` + node `onNodeStart`/`onNodeEnd`); fixed at load, cannot change while running |
 | `FlowEventBus` | Topic pub/sub scoped to one execution (cleared at run boundaries); a container-assembled engine also forwards each publish to the application `EventBus` via `publishTopic("flow." + topic, payload)` |
 | `ExprEvaluator` | Self-written recursive descent expression evaluator (~600 lines) |
 
 **Driver & interceptor assembly:** graphs select a driver via `"driver"`
 (null/""/`"default"` → the default). `FlowModule` binds `FlowEngine` as a
-singleton: it puts a `FlowDriverDefault` (resolving `@name` against the
-container) under `"default"`, then merges `Extension<FlowDriver>.asMap()` (a
+singleton: it puts a `FlowDriverDefault` (with a container-backed
+`HandlerResolver`) under `"default"`, then merges `Extension<FlowDriver>.asMap()` (a
 contributed `"default"` overrides the built-in, with a warning), and freezes
 `Extension<FlowInterceptor>.all()` as the chain. Register a custom driver by
 contributing to the same extension point:

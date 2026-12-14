@@ -6,7 +6,7 @@
 - `GraphSpec` - canonical DAG authoring surface (explicit entry, separated nodes+links); `spec.create()` builds the immutable `Graph` and is the boot-time validation gate
 - `FlowEngine` - `load()`, `unload()`, `graphs()`, `find()`/`require()`, `run(graphId | graph [, context])`, `runAndGet()`; create via `FlowEngine.create()` (standalone) or resolve from the container after `FlowModule`
 - `FlowDriver` - contributed extension point; graph `"driver"` field selects by id (null/`""` -> `"default"`)
-- `FlowDriverDefault` - built-in driver assembled by `FlowModule`; resolves `@name` against the container
+- `FlowDriverDefault` - built-in driver assembled by `FlowModule`; resolves `@name` through a `HandlerResolver` supplied by the assembly
 - `FlowInterceptor` - contributed chain (`Extension<FlowInterceptor>`): `interceptFlow(context, graph, chain)` + `onNodeStart`/`onNodeEnd`; the chain is fixed at load, immutable while running
 - `FlowModule` - IoC integration; binds `FlowEngine` singleton: built-in `"default"` driver + `Extension<FlowDriver>.asMap()` merge (a contributed `"default"` overrides, warn), contributed interceptors frozen into the chain
 
@@ -51,7 +51,7 @@ A `when` also accepts a bare expression evaluated by `ExprEvaluator`; tasks do n
 
 ## Driver
 
-Each graph selects its driver with the top-level `"driver"` field; absent, null, or blank selects `"default"`. `FlowModule` constructs the built-in `FlowDriverDefault` under `"default"` and merges contributed drivers with `container.extension(FlowDriver.class).asMap()`. A contributed driver with id `"default"` overrides the built-in and logs a warning. `FlowDriverDefault` executes inline handlers, resolves `@name` against the container, and runs `#graphId` as a nested sub-graph.
+Each graph selects its driver with the top-level `"driver"` field; absent, null, or blank selects `"default"`. `FlowModule` constructs the built-in `FlowDriverDefault` under `"default"` with a container-backed `HandlerResolver` and merges contributed drivers with `container.extension(FlowDriver.class).asMap()`. A contributed driver with id `"default"` overrides the built-in and logs a warning. `FlowDriverDefault` executes inline handlers, resolves `@name` through its `HandlerResolver`, and runs `#graphId` as a nested sub-graph.
 
 ```java
 // Contribute a custom driver, then name it in the graph

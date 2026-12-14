@@ -288,7 +288,12 @@ JSON → GraphSpec.normalize() → new Graph
 
 ## Flow Driver Extension Point
 
-**Decision:** `FlowDriver` is a contributed extension point (`binder.contribute(FlowDriver.class)`). `FlowModule` creates `FlowDriverDefault` against the container itself (the `FlowContainer` adapter seam was deleted with v3); custom drivers are contributed by id. Graphs select their driver via the `"driver"` field (null/"" → `"default"`). The engine receives a plain `Map<String, FlowDriver>`, assembled by `FlowModule` via `Extension.asMap()`.
+**Decision:** `FlowDriver` is a contributed extension point (`binder.contribute(FlowDriver.class)`).
+`FlowModule` creates `FlowDriverDefault` with a container-backed
+`HandlerResolver` (the `FlowContainer` adapter seam was deleted with v3);
+custom drivers are contributed by id. Graphs select their driver via the
+`"driver"` field (null/"" → `"default"`). The engine receives a plain
+`Map<String, FlowDriver>`, assembled by `FlowModule` via `Extension.asMap()`.
 
 **Why:** `FlowEngineDefault` receives a plain map and does not perform container
 lookup itself, while users keep the standard Freeway extension mechanism. The
@@ -346,7 +351,7 @@ or `add(MyDriver.class)` (auto-instantiated via `container.create()`).
 
 **Why:** Configuration errors (no container for `@name`, unknown driver id) carry clear diagnostic messages. Wrapping them in a generic `FlowException("The task handle failed: g / a")` buried the root cause. The stratification preserves diagnostic clarity for setup errors while still wrapping unexpected runtime failures with graph context.
 
-**See also:** `FlowEngineDefault.java:task_exec()`, `FlowDriverDefault.java:container()` (`freeway-flow`)
+**See also:** `FlowEngineDefault.java:task_exec()`, `FlowDriverDefault.java:resolveHandler()` (`freeway-flow`)
 
 ---
 
