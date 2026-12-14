@@ -69,7 +69,8 @@ class MetricCatalogTest {
                     .filter(p -> p.toString().replace('\\', '/').contains("/src/main/java/"))
                     .filter(p -> p.toString().endsWith(".java"))
                     .filter(p -> !p.toString().replace('\\', '/').contains("/target/"))
-                    .filter(p -> !p.toString().replace('\\', '/').contains("/."))
+                    .filter(p -> !REPO.relativize(p).toString().replace('\\', '/').startsWith(".")
+                        && !REPO.relativize(p).toString().replace('\\', '/').contains("/."))
                     .toList()) {
                 Matcher matcher = LITERAL.matcher(Files.readString(file));
                 while (matcher.find()) {

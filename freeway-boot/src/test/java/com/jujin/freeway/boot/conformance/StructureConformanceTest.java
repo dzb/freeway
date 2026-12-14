@@ -58,7 +58,8 @@ class StructureConformanceTest {
                 .filter(p -> slash(p).endsWith(".java"))
                 .filter(p -> slash(p).contains("/src/main/java/"))
                 .filter(p -> !slash(p).contains("/target/"))
-                .filter(p -> !slash(p).contains("/."))
+                .filter(p -> !slash(REPO.relativize(p)).startsWith(".")
+                    && !slash(REPO.relativize(p)).contains("/."))
                 .forEach(result::add);
         }
         return result;

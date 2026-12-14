@@ -311,7 +311,8 @@ class DocsLayoutConsistencyTest {
                 .filter(p -> p.toString().endsWith(".md"))
                 .filter(p -> !p.toString().replace('\\', '/').contains("/target/"))
                 .filter(p -> !p.toString().replace('\\', '/').contains("/.git/"))
-                .filter(p -> !p.toString().replace('\\', '/').contains("/."))
+                .filter(p -> !REPO.relativize(p).toString().replace('\\', '/').startsWith(".")
+                    && !REPO.relativize(p).toString().replace('\\', '/').contains("/."))
                 .toList();
         }
     }

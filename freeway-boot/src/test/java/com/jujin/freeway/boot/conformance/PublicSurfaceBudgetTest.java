@@ -65,7 +65,8 @@ class PublicSurfaceBudgetTest {
                     .filter(p -> !slash(p).contains("/internal/"))
                     .filter(p -> !slash(p).contains("/http/engine/"))
                     .filter(p -> !slash(p).contains("/target/"))
-                    .filter(p -> !slash(p).contains("/."))
+                    .filter(p -> !slash(REPO.relativize(p)).startsWith(".")
+                        && !slash(REPO.relativize(p)).contains("/."))
                     .filter(p -> COVERED_MODULES.contains(
                         REPO.relativize(p).getName(0).toString()))
                     .toList()) {

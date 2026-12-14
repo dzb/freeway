@@ -61,7 +61,8 @@ class InternalSurfaceBudgetTest {
                     .filter(p -> slash(p).contains("/src/main/java/"))
                     .filter(p -> slash(p).contains("/internal/"))
                     .filter(p -> !slash(p).contains("/target/"))
-                    .filter(p -> !slash(p).contains("/."))
+                    .filter(p -> !slash(REPO.relativize(p)).startsWith(".")
+                        && !slash(REPO.relativize(p)).contains("/."))
                     .toList()) {
                 String relative = slash(REPO.relativize(file));
                 Matcher matcher = PUBLIC_TYPE.matcher(Files.readString(file));
