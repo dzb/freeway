@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `com.jujin.freeway.http` root ↔ feature-package dependency cycles, the
   options for a future major version, and the migration checklist in
   `docs/design/http-package-boundaries.md`.
+- **Deferred correctness audit**: recorded the deep findings that were
+  deliberately not refactored during the structural pass — flow parallel/loop
+  state, HTTP/2 protocol and shutdown ordering, IoC lifecycle/resource edges,
+  cloud tracing/readiness ownership, and DB SQL parser/renderer dialect edges —
+  in `docs/design/deferred-correctness-audit.md`.
 - **Build and API governance**: test-only dependencies moved to jeno
   `[deps-dev]` (they no longer leak into published descriptors), public API
   budgets now cover every stable package (`api/public-surface.txt`), public
