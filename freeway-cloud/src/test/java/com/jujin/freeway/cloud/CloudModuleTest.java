@@ -12,7 +12,7 @@ import com.jujin.freeway.cloud.rpc.RemoteCaller;
 import com.jujin.freeway.cloud.observe.ObserveModule;
 import com.jujin.freeway.commons.metrics.Metrics;
 import com.jujin.freeway.cloud.observe.Tracer;
-import com.jujin.freeway.cloud.resilience.ResilienceModule;
+import com.jujin.freeway.cloud.rpc.ResilienceModule;
 import com.jujin.freeway.cloud.resilience.RetryBudget;
 import com.jujin.freeway.cloud.resilience.Retryer;
 import com.jujin.freeway.cloud.resilience.RateLimiter;
@@ -33,7 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
-import com.jujin.freeway.cloud.CloudModule.ConfigKeys;
+import com.jujin.freeway.cloud.CloudKeys;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -62,12 +62,12 @@ class CloudModuleTest {
         // The vocabulary follows the table, not one literal: freeway.cloud.* and the app-name
         // fallback are both cloud's, and a key of the table outside the declared namespaces would
         // be refused at bind time (KnownKeys.of) — which is how this stayed a single table.
-        try (Container container = Freeway.create(new CloudModule())) {   // the bundle owns the table
+        try (Container container = Freeway.create(new CloudModule())) {   // the bundle contributes the shared table
             Set<String> known = container.extension(KnownKeys.class).all().stream()
                 .flatMap(vocabulary -> vocabulary.keys().stream())
                 .collect(java.util.stream.Collectors.toSet());
 
-            assertTrue(known.contains(ConfigKeys.APP_NAME), "freeway.app.* is declared");
+            assertTrue(known.contains(CloudKeys.APP_NAME), "freeway.app.* is declared");
         }
     }
 

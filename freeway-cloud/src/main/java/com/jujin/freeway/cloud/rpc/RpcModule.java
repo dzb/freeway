@@ -1,4 +1,5 @@
 package com.jujin.freeway.cloud.rpc;
+import com.jujin.freeway.http.HttpModule;
 
 import com.jujin.freeway.cloud.CloudHookIds;
 import com.jujin.freeway.cloud.CloudKeys;
@@ -10,7 +11,7 @@ import com.jujin.freeway.cloud.discovery.ServiceDiscovery;
 import com.jujin.freeway.cloud.observe.Tracer;
 import com.jujin.freeway.cloud.resilience.CircuitBreaker;
 import com.jujin.freeway.cloud.resilience.RateLimiter;
-import com.jujin.freeway.cloud.resilience.ResilienceModule;
+import com.jujin.freeway.cloud.resilience.ResilienceDefaults;
 import com.jujin.freeway.cloud.resilience.RetryBudget;
 import com.jujin.freeway.cloud.resilience.Retryer;
 import com.jujin.freeway.commons.json.JsonCodec;
@@ -30,6 +31,7 @@ import com.jujin.freeway.ioc.symbol.SymbolSpec;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -61,6 +63,12 @@ public final class RpcModule implements ModuleEx {
         RpcModule.ConfigKeys.RPC_CONNECT_TIMEOUT_DEFAULT, Long::parseLong);
     private static final SymbolSpec<Boolean> TRACE_ENABLED = SymbolSpec.of(
         RpcModule.ConfigKeys.RPC_TRACE_ENABLED, Boolean.class, true);
+    private static final SymbolSpec<String> RESILIENCE_MODE = SymbolSpec.of(
+        RpcModule.ConfigKeys.RPC_RESILIENCE, String.class,
+        RpcModule.ConfigKeys.RPC_RESILIENCE_AUTO, Function.identity());
+    private static final Map<String, Boolean> RESILIENCE_TOKENS = Map.of(
+        RpcModule.ConfigKeys.RPC_RESILIENCE_AUTO, Boolean.FALSE,
+        RpcModule.ConfigKeys.RPC_RESILIENCE_OFF, Boolean.TRUE);
 
     /** Shutdown drain for in-flight calls, from the shared default. */
     private static final SymbolSpec<Duration> SHUTDOWN_GRACE = SymbolSpec.of(
@@ -100,12 +108,12 @@ public final class RpcModule implements ModuleEx {
             .add(new KnownKeys(
                 Set.of(CloudKeys.PREFIX, CloudKeys.APP_PREFIX),
                 Set.of(
-                    ResilienceModule.ConfigKeys.RPC_RESILIENCE,
-                    ResilienceModule.ConfigKeys.RPC_EJECTION_ENABLED,
-                    ResilienceModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD,
-                    ResilienceModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW,
-                    ResilienceModule.ConfigKeys.RPC_EJECTION_MAX_WINDOW,
-                    ResilienceModule.ConfigKeys.RPC_EJECTION_MAX_PERCENT)));
+                    RpcModule.ConfigKeys.RPC_RESILIENCE,
+                    RpcModule.ConfigKeys.RPC_EJECTION_ENABLED,
+                    RpcModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD,
+                    RpcModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW,
+                    RpcModule.ConfigKeys.RPC_EJECTION_MAX_WINDOW,
+                    RpcModule.ConfigKeys.RPC_EJECTION_MAX_PERCENT)));
         b.bind(TransportSecurity.class)
             .to((Container container) -> {
                 SymbolSource symbols = container.get(SymbolSource.class);
@@ -152,7 +160,7 @@ public final class RpcModule implements ModuleEx {
                 // subset too: without ResilienceModule installed the client
                 // would otherwise fall back to retry/breaker library defaults
                 // while `off` disabled only ejection.
-                boolean resilienceOff = ResilienceModule.resilienceDisabled(symbols);
+                boolean resilienceOff = resilienceDisabled(symbols);
                 Retryer retryer = resilienceOff
                     ? Retryer.NO_RETRY
                     : OptionalBinding.get(container, Retryer.class);
@@ -203,12 +211,24 @@ public final class RpcModule implements ModuleEx {
         b.contribute(RuntimeHook.class)
             .add(CloudHookIds.RPC, exportHook)
             // Conditional: a pure RPC client has no server to precede.
-            .beforeIfPresent(CloudHookIds.HTTP_SERVER);
+            .beforeIfPresent(HttpModule.SERVER_HOOK);
         // Client-side policy keys fail startup like the server side's exports
         // do: a typo in the ejection bounds must not wait for the first call.
         b.contribute(RuntimeHook.class)
             .add(CloudHookIds.RPC_CLIENT, (Container container) ->
                 InstanceEjection.validate(container.get(SymbolSource.class)));
+    }
+
+    /**
+     * The aggregate resilience mode, validated eagerly: {@code off} is the
+     * master switch for the RPC-only composition as well as the module bundle.
+     */
+    static boolean resilienceDisabled(SymbolSource symbols) {
+        return SymbolSpec.mode(
+            ConfigKeys.RPC_RESILIENCE,
+            symbols.resolve(RESILIENCE_MODE),
+            RESILIENCE_TOKENS,
+            false);
     }
 
     /** Keys read by the RPC client module. */
@@ -231,5 +251,58 @@ public final class RpcModule implements ModuleEx {
         public static final long RPC_REQUEST_TIMEOUT_DEFAULT = 10_000;
         public static final String RPC_SHUTDOWN_GRACE = "freeway.cloud.rpc.shutdown-grace";
         public static final java.time.Duration RPC_SHUTDOWN_GRACE_DEFAULT = java.time.Duration.ofSeconds(5);
+
+        public static final String RPC_RESILIENCE = "freeway.cloud.rpc.resilience";
+        public static final String RPC_RESILIENCE_AUTO = "auto";
+        public static final String RPC_RESILIENCE_OFF = "off";
+        public static final String RPC_RETRY_MAX_ATTEMPTS = "freeway.cloud.rpc.retry.max-attempts";
+        public static final int RPC_RETRY_MAX_ATTEMPTS_DEFAULT =
+            ResilienceDefaults.RETRY_MAX_ATTEMPTS_DEFAULT;
+        public static final String RPC_RETRY_BACKOFF_BASE = "freeway.cloud.rpc.retry.backoff-base";
+        public static final long RPC_RETRY_BACKOFF_BASE_DEFAULT =
+            ResilienceDefaults.RETRY_BACKOFF_BASE_DEFAULT;
+        public static final String RPC_RETRY_BACKOFF_MAX = "freeway.cloud.rpc.retry.backoff-max";
+        public static final long RPC_RETRY_BACKOFF_MAX_DEFAULT =
+            ResilienceDefaults.RETRY_BACKOFF_MAX_DEFAULT;
+        public static final String RPC_RETRY_BUDGET = "freeway.cloud.rpc.retry.budget";
+        public static final int RPC_RETRY_BUDGET_DEFAULT =
+            ResilienceDefaults.RETRY_BUDGET_DEFAULT;
+        public static final String RPC_CB_ENABLED = "freeway.cloud.rpc.circuit-breaker.enabled";
+        public static final String RPC_CB_FAILURE_THRESHOLD =
+            "freeway.cloud.rpc.circuit-breaker.failure-threshold";
+        public static final int RPC_CB_FAILURE_THRESHOLD_DEFAULT =
+            ResilienceDefaults.CB_FAILURE_THRESHOLD_DEFAULT;
+        public static final String RPC_CB_FAILURE_WINDOW =
+            "freeway.cloud.rpc.circuit-breaker.failure-window";
+        public static final long RPC_CB_FAILURE_WINDOW_DEFAULT =
+            ResilienceDefaults.CB_FAILURE_WINDOW_DEFAULT;
+        public static final String RPC_CB_OPEN_WINDOW =
+            "freeway.cloud.rpc.circuit-breaker.open-window";
+        public static final long RPC_CB_OPEN_WINDOW_DEFAULT =
+            ResilienceDefaults.CB_OPEN_WINDOW_DEFAULT;
+        public static final String RPC_RATE_LIMIT_ENABLED = "freeway.cloud.rpc.rate-limit.enabled";
+        public static final String RPC_RATE_LIMIT_PER_SECOND =
+            "freeway.cloud.rpc.rate-limit.per-second";
+        public static final double RPC_RATE_LIMIT_PER_SECOND_DEFAULT =
+            ResilienceDefaults.RATE_LIMIT_PER_SECOND_DEFAULT;
+
+        /** Per-instance passive ejection (outlier detection); on by default. */
+        public static final String RPC_EJECTION_ENABLED = "freeway.cloud.rpc.ejection.enabled";
+        public static final String RPC_EJECTION_FAILURE_THRESHOLD =
+            "freeway.cloud.rpc.ejection.failure-threshold";
+        public static final int RPC_EJECTION_FAILURE_THRESHOLD_DEFAULT =
+            ResilienceDefaults.EJECTION_FAILURE_THRESHOLD_DEFAULT;
+        public static final String RPC_EJECTION_BASE_WINDOW =
+            "freeway.cloud.rpc.ejection.base-window";
+        public static final long RPC_EJECTION_BASE_WINDOW_DEFAULT =
+            ResilienceDefaults.EJECTION_BASE_WINDOW_DEFAULT;
+        public static final String RPC_EJECTION_MAX_WINDOW =
+            "freeway.cloud.rpc.ejection.max-window";
+        public static final long RPC_EJECTION_MAX_WINDOW_DEFAULT =
+            ResilienceDefaults.EJECTION_MAX_WINDOW_DEFAULT;
+        public static final String RPC_EJECTION_MAX_PERCENT =
+            "freeway.cloud.rpc.ejection.max-percent";
+        public static final int RPC_EJECTION_MAX_PERCENT_DEFAULT =
+            ResilienceDefaults.EJECTION_MAX_PERCENT_DEFAULT;
     }
 }

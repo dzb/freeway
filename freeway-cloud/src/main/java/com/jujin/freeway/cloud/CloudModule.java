@@ -3,12 +3,14 @@ package com.jujin.freeway.cloud;
 import com.jujin.freeway.cloud.context.ContextModule;
 import com.jujin.freeway.cloud.health.HealthModule;
 import com.jujin.freeway.cloud.observe.ObserveModule;
-import com.jujin.freeway.cloud.resilience.ResilienceModule;
+import com.jujin.freeway.cloud.rpc.ResilienceModule;
 import com.jujin.freeway.cloud.rpc.RpcModule;
 import com.jujin.freeway.cloud.secret.SecretModule;
 import com.jujin.freeway.cloud.storage.StorageModule;
 import com.jujin.freeway.ioc.Binder;
 import com.jujin.freeway.ioc.ModuleEx;
+import com.jujin.freeway.ioc.annotation.Builtin;
+import com.jujin.freeway.ioc.annotation.Marker;
 import com.jujin.freeway.ioc.annotation.SubModule;
 import com.jujin.freeway.ioc.symbol.KnownKeys;
 
@@ -31,6 +33,7 @@ import com.jujin.freeway.ioc.symbol.KnownKeys;
  * Discovery implementations are also absent: membership lives in
  * {@code MemberModule}, backends in {@code freeway-cloud-fleet} or ext.
  */
+@Marker(Builtin.class)
 @SubModule({
     ContextModule.class,
     SecretModule.class,
@@ -44,23 +47,9 @@ public final class CloudModule implements ModuleEx {
 
     @Override
     public void bind(Binder binder) {
-        // This table owns only the application identity keys; each feature
-        // module contributes its own vocabulary.
+        // The shared application-identity table is owned by CloudKeys; each
+        // feature module contributes its own vocabulary.
         binder.contribute(KnownKeys.class).add(
-            KnownKeys.of(ConfigKeys.class, CloudKeys.PREFIX, CloudKeys.APP_PREFIX));
-    }
-
-    /**
-     * Application identity keys shared across cloud features. Feature keys live
-     * with the module that reads them (for example
-     * {@code RpcModule.ConfigKeys}, {@code MemberModule.ConfigKeys}).
-     */
-    public static final class ConfigKeys {
-        private ConfigKeys() {}
-
-        /** Service-name fallback used by membership and the event mesh. */
-        public static final String APP_NAME = "freeway.app.name";
-        /** Value used when no member service-id and no app name are set. */
-        public static final String APP_NAME_DEFAULT = "freeway-app";
+            KnownKeys.of(CloudKeys.class, CloudKeys.PREFIX, CloudKeys.APP_PREFIX));
     }
 }

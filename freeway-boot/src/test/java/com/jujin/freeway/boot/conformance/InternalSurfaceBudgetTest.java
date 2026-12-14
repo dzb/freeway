@@ -1,4 +1,4 @@
-package com.jujin.freeway.boot.internal;
+package com.jujin.freeway.boot.conformance;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;

@@ -1,4 +1,4 @@
-package com.jujin.freeway.cloud.member;
+package com.jujin.freeway.cloud.identity;
 
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -41,14 +41,14 @@ final class NodeIdentity {
      * dial (the mesh derives {@code ws}/{@code wss} from this same answer).
      */
     public static String scheme(String raw, boolean serverSecure, String serviceId) {
-        boolean derived = isAuto(raw, MemberModule.ConfigKeys.MEMBER_SERVICE_SCHEME_AUTO);
+        boolean derived = isAuto(raw, HttpServiceDeclaration.ConfigKeys.MEMBER_SERVICE_SCHEME_AUTO);
         String scheme = derived
             ? (serverSecure ? "https" : "http")
             : raw.trim().toLowerCase(Locale.ROOT);
         if (!scheme.equals("http") && !scheme.equals("https")) {
             throw new IllegalArgumentException(
-                MemberModule.ConfigKeys.MEMBER_SERVICE_SCHEME + " must be "
-                    + MemberModule.ConfigKeys.MEMBER_SERVICE_SCHEME_AUTO
+                HttpServiceDeclaration.ConfigKeys.MEMBER_SERVICE_SCHEME + " must be "
+                    + HttpServiceDeclaration.ConfigKeys.MEMBER_SERVICE_SCHEME_AUTO
                     + ", http or https: " + raw);
         }
         LOG.info("Service '{}' registers scheme {} — {}",
@@ -79,7 +79,7 @@ final class NodeIdentity {
      * know which address belongs to the mesh, so the deployment decides.</p>
      */
     public static String host(String raw, String bindHost, String serviceId) {
-        if (!isAuto(raw, MemberModule.ConfigKeys.MEMBER_SERVICE_HOST_AUTO)) {
+        if (!isAuto(raw, HttpServiceDeclaration.ConfigKeys.MEMBER_SERVICE_HOST_AUTO)) {
             return raw.trim();
         }
         return deriveHost(bindHost, podIp(), firstRoutableAddress(), serviceId);

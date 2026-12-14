@@ -1,6 +1,6 @@
 package com.jujin.freeway.cloud.rpc;
 
-import com.jujin.freeway.cloud.resilience.ResilienceModule;
+import com.jujin.freeway.cloud.rpc.ResilienceModule;
 import com.jujin.freeway.cloud.CloudModule;
 import com.jujin.freeway.cloud.discovery.TestDiscoveryModule;
 
@@ -26,7 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
-import com.jujin.freeway.cloud.CloudModule.ConfigKeys;
+import com.jujin.freeway.cloud.CloudKeys;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -145,8 +145,8 @@ class RpcHttpClientTest {
 
     @Test
     void retriesWithANewInstanceWhenTheFirstIsDown() {
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "2");
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE, "10");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "2");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE, "10");
         try (AppRuntime app = FreewayApp.create(new EchoModule(), new HttpModule()).add(CloudModule.class).add(new TestDiscoveryModule()).start()) {
             HttpServer server = app.get(HttpServer.class);
             ServiceRegistry registry = app.get(ServiceRegistry.class);
@@ -158,16 +158,16 @@ class RpcHttpClientTest {
                 .call("retry-svc", RpcRequest.get("/api/echo"));
             assertTrue(resp.isSuccess(), "a retry must re-choose the live instance");
         } finally {
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS);
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE);
         }
     }
 
     @Test
     void serverErrorsRetriedAndOpenTheCircuit() {
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "0");
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD, "2");
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_CB_OPEN_WINDOW, "60");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "0");
+        System.setProperty(RpcModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD, "2");
+        System.setProperty(RpcModule.ConfigKeys.RPC_CB_OPEN_WINDOW, "60");
         try (AppRuntime app = FreewayApp.create(new FailModule(), new HttpModule()).add(CloudModule.class).add(new TestDiscoveryModule()).start()) {
             HttpServer server = app.get(HttpServer.class);
             app.get(ServiceRegistry.class).register(
@@ -185,16 +185,16 @@ class RpcHttpClientTest {
             assertFalse(opened.retryable(), "circuit open is a local rejection");
             assertTrue(opened.getMessage().contains("Circuit"));
         } finally {
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS);
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD);
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_CB_OPEN_WINDOW);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_CB_OPEN_WINDOW);
         }
     }
 
     @Test
     void serverErrorIsNotReplayedForNonIdempotentRequests() {
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "2");
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE, "10");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "2");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE, "10");
         try (AppRuntime app = FreewayApp.create(new CountingFailModule(), new HttpModule()).add(CloudModule.class).add(new TestDiscoveryModule()).start()) {
             HttpServer server = app.get(HttpServer.class);
             app.get(ServiceRegistry.class).register(
@@ -208,19 +208,19 @@ class RpcHttpClientTest {
             assertEquals(1, CountingFailModule.posts.get(),
                 "an ambiguous outcome must not be replayed for a POST");
         } finally {
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS);
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE);
             CountingFailModule.reset();
         }
     }
 
     @Test
     void markedIdempotentRequestsReplayAmbiguousOutcomes() {
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "2");
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE, "10");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "2");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE, "10");
         // The retries below must not trip the default breaker (threshold 5)
         // mid-test — this test pins retry counts, not breaker accounting.
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD, "50");
+        System.setProperty(RpcModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD, "50");
         try (AppRuntime app = FreewayApp.create(new CountingFailModule(), new HttpModule()).add(CloudModule.class).add(new TestDiscoveryModule()).start()) {
             HttpServer server = app.get(HttpServer.class);
             app.get(ServiceRegistry.class).register(
@@ -238,17 +238,17 @@ class RpcHttpClientTest {
             assertEquals(3, CountingFailModule.gets.get(),
                 "GET derives to idempotent and is replayed without a marker");
         } finally {
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS);
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE);
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD);
             CountingFailModule.reset();
         }
     }
 
     @Test
     void rateLimiterRejectsExcessCalls() {
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_RATE_LIMIT_ENABLED, "true");
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_RATE_LIMIT_PER_SECOND, "1");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RATE_LIMIT_ENABLED, "true");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RATE_LIMIT_PER_SECOND, "1");
         try (AppRuntime app = FreewayApp.create(new EchoModule(), new HttpModule()).add(CloudModule.class).add(new TestDiscoveryModule()).start()) {
             HttpServer server = app.get(HttpServer.class);
             app.get(ServiceRegistry.class).register(
@@ -261,8 +261,8 @@ class RpcHttpClientTest {
             assertFalse(ex.retryable(), "rate limited is a local rejection");
             assertTrue(ex.getMessage().contains("Rate limit"));
         } finally {
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_RATE_LIMIT_ENABLED);
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_RATE_LIMIT_PER_SECOND);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RATE_LIMIT_ENABLED);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RATE_LIMIT_PER_SECOND);
         }
     }
 
@@ -271,9 +271,9 @@ class RpcHttpClientTest {
         // Full breaker lifecycle over the wire: failures open the circuit,
         // the OPEN window elapses, the next call is the half-open probe, and
         // a recovered service closes the circuit again.
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "0");
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD, "2");
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_CB_OPEN_WINDOW, "1");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "0");
+        System.setProperty(RpcModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD, "2");
+        System.setProperty(RpcModule.ConfigKeys.RPC_CB_OPEN_WINDOW, "1");
         try (AppRuntime app = FreewayApp.create(new FlippingModule(), new HttpModule()).add(CloudModule.class).add(new TestDiscoveryModule()).start()) {
             HttpServer server = app.get(HttpServer.class);
             app.get(ServiceRegistry.class).register(
@@ -301,9 +301,9 @@ class RpcHttpClientTest {
             assertTrue(client.call("flip", RpcRequest.get("/api/flip")).isSuccess(),
                 "after recovery the circuit stays closed and serves normally");
         } finally {
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS);
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD);
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_CB_OPEN_WINDOW);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_CB_OPEN_WINDOW);
             FlippingModule.fail.set(true);
         }
     }
@@ -345,9 +345,9 @@ class RpcHttpClientTest {
         // standard injection path (ResilienceModule binds one breaker):
         // exhausting the failure window on "failing" must leave "healthy"
         // fully servable.
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "0");
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD, "2");
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_CB_OPEN_WINDOW, "60");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "0");
+        System.setProperty(RpcModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD, "2");
+        System.setProperty(RpcModule.ConfigKeys.RPC_CB_OPEN_WINDOW, "60");
         try (AppRuntime app = FreewayApp.create(new TwoRouteModule(), new HttpModule()).add(CloudModule.class).add(new TestDiscoveryModule()).start()) {
             HttpServer server = app.get(HttpServer.class);
             ServiceRegistry registry = app.get(ServiceRegistry.class);
@@ -367,16 +367,16 @@ class RpcHttpClientTest {
             assertTrue(client.call("healthy", RpcRequest.get("/api/echo")).isSuccess(),
                 "a healthy service must not be rejected by another service's open circuit");
         } finally {
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS);
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD);
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_CB_OPEN_WINDOW);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_CB_OPEN_WINDOW);
         }
     }
 
     @Test
     void rateLimitIsPerService() {
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_RATE_LIMIT_ENABLED, "true");
-        System.setProperty(ResilienceModule.ConfigKeys.RPC_RATE_LIMIT_PER_SECOND, "1");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RATE_LIMIT_ENABLED, "true");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RATE_LIMIT_PER_SECOND, "1");
         try (AppRuntime app = FreewayApp.create(new TwoRouteModule(), new HttpModule()).add(CloudModule.class).add(new TestDiscoveryModule()).start()) {
             HttpServer server = app.get(HttpServer.class);
             ServiceRegistry registry = app.get(ServiceRegistry.class);
@@ -391,8 +391,8 @@ class RpcHttpClientTest {
             assertTrue(client.call("svc-b", RpcRequest.get("/api/echo")).isSuccess(),
                 "svc-b has its own limiter shard and is not throttled by svc-a");
         } finally {
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_RATE_LIMIT_ENABLED);
-            System.clearProperty(ResilienceModule.ConfigKeys.RPC_RATE_LIMIT_PER_SECOND);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RATE_LIMIT_ENABLED);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RATE_LIMIT_PER_SECOND);
         }
     }
 

@@ -1,4 +1,4 @@
-package com.jujin.freeway.cloud.member;
+package com.jujin.freeway.cloud.identity;
 
 import org.junit.jupiter.api.Test;
 

@@ -1,4 +1,4 @@
-package com.jujin.freeway.cloud;
+package com.jujin.freeway.boot.conformance;
 
 import java.io.IOException;
 import java.nio.file.Files;

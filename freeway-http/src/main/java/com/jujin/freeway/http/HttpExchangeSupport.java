@@ -24,6 +24,7 @@ import com.jujin.freeway.commons.util.Strings;
 import com.jujin.freeway.http.body.UnsupportedMediaTypeException;
 import com.jujin.freeway.http.internal.HeaderStore;
 import com.jujin.freeway.http.internal.HttpHeaders;
+import com.jujin.freeway.http.internal.ExchangeMetaImpl;
 import com.jujin.freeway.http.internal.LimitedInputStream;
 import com.jujin.freeway.http.internal.ResponseFraming;
 import com.jujin.freeway.http.sse.SseEmitter;

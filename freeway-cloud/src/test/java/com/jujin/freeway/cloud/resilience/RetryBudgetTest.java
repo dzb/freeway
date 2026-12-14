@@ -1,4 +1,5 @@
 package com.jujin.freeway.cloud.resilience;
+import com.jujin.freeway.cloud.rpc.RpcModule;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -47,7 +48,7 @@ class RetryBudgetTest {
 
     @Test
     void withDefaultsUsesTheConfigKeyDefault() {
-        assertEquals(ResilienceModule.ConfigKeys.RPC_RETRY_BUDGET_DEFAULT,
+        assertEquals(RpcModule.ConfigKeys.RPC_RETRY_BUDGET_DEFAULT,
             RetryBudgetDefault.withDefaults().availableTokens());
     }
 }

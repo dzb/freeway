@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
-import com.jujin.freeway.http.ExchangeMetaImpl;
+import com.jujin.freeway.http.internal.ExchangeMetaImpl;
 import com.jujin.freeway.http.RequestViewSupport;
 import com.jujin.freeway.http.internal.WebSocketCloseReason;
 

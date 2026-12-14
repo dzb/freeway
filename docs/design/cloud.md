@@ -100,21 +100,22 @@ the whole tree before bind.
 
 ```
 com.jujin.freeway.cloud
-├── CloudModule (contains nested ConfigKeys) / CloudKeys / CloudHookIds
+├── CloudModule / CloudKeys / CloudHookIds
 ├── annotation/   @Local backend marker
-├── context/      InvocationContext, TraceContext, PrincipalContext, Baggage,
-│                 ContextCodec, ContextModule
+├── identity/     HttpServiceDeclaration (+ nested ConfigKeys), NodeIdentity
+│                 (shared node identity for membership and the event mesh)
+├── context/      InvocationContext, TraceContext, TracePropagation,
+│                 PrincipalContext, Baggage, ContextCodec, ContextModule
 ├── discovery/    ServiceEndpoint, ServiceHealth, ServiceInstance, ServiceDiscovery,
 │                 ServiceRegistry, ReadinessAwareRegistry, ServiceDeclaration,
 │                 LoadBalancer(+Default), StaticDiscovery,
 │                 StaticModule
 ├── member/      MemberModule, MemberHook,
-│                 MemberState, MemberReadiness,
-│                 HttpServiceDeclaration, NodeIdentity, ReadinessGate
+│                 MemberState, MemberReadiness, ReadinessGate
 ├── rpc/          RpcHttpClient(+Default), RpcRequest/RpcResponse,
 │                 RpcException, TransportSecurity(+Default), RemoteCaller,
 │                 RemoteProxyFactory, Idempotent, RpcExport, RpcEndpoint,
-│                 RpcModule
+│                 RpcModule, ResilienceModule
 │   └── internal/ ResiliencePolicy, RotatingTlsMaterial,
 │                 RpcPaths, RpcTarget, Reloading*Manager
 ├── event/        EventMeshModule, PeerHub, PeerConnection, MeshEnvelope,
@@ -123,7 +124,7 @@ com.jujin.freeway.cloud
 │                 PeerAddress, TextMessageAssembler
 ├── http/         HttpClients (shared outbound client base)
 ├── observe/      Tracer(+Default), MetricsDefault, MetricsSnapshot, ObserveModule
-├── resilience/   CircuitBreaker/RateLimiter/Retryer(+Default), ResilienceModule
+├── resilience/   CircuitBreaker/RateLimiter/Retryer(+Default), ResilienceDefaults
 ├── health/       CloudHealthContributor, HealthModule (HealthResult is the shared HTTP value type)
 ├── secret/       SecretStore(+Default), SecretSymbolSource, SecretModule
 ├── storage/      ObjectStorage(+Default), ObjectMetadata/ObjectEntry/PutResult,
@@ -562,9 +563,9 @@ rateLimiter.tryAcquire()
 - Timeouts are **not** governed by resilience and always apply (`rpc.connect-timeout` /
   `rpc.request-timeout`).
 - Without `ResilienceModule` installed, the client degrades to built-in defaults (3 retries / backoff starting at 100ms
-  / threshold 5 / unlimited rate limiting), and the default values share one source with the configuration layer: the
-  `*_DEFAULT` constants in `ResilienceModule.ConfigKeys` / `RpcModule.ConfigKeys` —
-  one number, one source.
+  / threshold 5 / unlimited rate limiting), and the default values share one source with the configuration layer:
+  `ResilienceDefaults` supplies the numbers, `RpcModule.ConfigKeys` names and defaults the RPC keys — one number,
+  one source.
 - The `@Retry` / `@CircuitBreak` / `@RateLimit` annotations + `Advisor` weaving are **not delivered**
   (§8.2).
 
@@ -585,7 +586,7 @@ traffic.
   send`, and the attempt reports `onSuccess` / `onFailure(kind)` for the instance it chose. A `LoadBalancer` decorator was
   rejected: only the transport layer knows *why* a call failed, and the kind is what keeps business errors out of the
   accounting. The component is package-private in `com.jujin.freeway.cloud.rpc`; `RpcModule` builds it from
-  `ResilienceModule.ConfigKeys` (and honours `rpc.resilience=off`) and passes it through the package-visible client
+  `RpcModule.ConfigKeys` (and honours `rpc.resilience=off`) and passes it through the package-visible client
   constructor, so no public type or `Deps` arity changes.
 - **Only the instance's own wire failures count.** The classification reads `RpcException.Kind`: `CONNECT`, `TIMEOUT`
   *with a cause* (the send happened under the configured request timeout), `TRANSPORT` and `HTTP` with status ≥ 500

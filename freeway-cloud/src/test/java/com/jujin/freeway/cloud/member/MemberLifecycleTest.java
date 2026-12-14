@@ -1,6 +1,7 @@
 package com.jujin.freeway.cloud.member;
 
 import com.jujin.freeway.boot.AppRuntime;
+import com.jujin.freeway.cloud.identity.HttpServiceDeclaration;
 import com.jujin.freeway.boot.FreewayApp;
 import com.jujin.freeway.cloud.discovery.ServiceInstance;
 import com.jujin.freeway.cloud.discovery.TestDiscoveryModule;
@@ -30,14 +31,14 @@ class MemberLifecycleTest {
     @AfterEach
     void clearProperties() {
         System.clearProperty(HttpModule.ConfigKeys.SERVER_PORT);
-        System.clearProperty(MemberModule.ConfigKeys.MEMBER_SERVICE_ID);
-        System.clearProperty(MemberModule.ConfigKeys.MEMBER_SERVICE_HOST);
-        System.clearProperty(MemberModule.ConfigKeys.MEMBER_SERVICE_PORT);
+        System.clearProperty(HttpServiceDeclaration.ConfigKeys.MEMBER_SERVICE_ID);
+        System.clearProperty(HttpServiceDeclaration.ConfigKeys.MEMBER_SERVICE_HOST);
+        System.clearProperty(HttpServiceDeclaration.ConfigKeys.MEMBER_SERVICE_PORT);
     }
 
     @Test
     void autoRegistersTheHttpEndpointAndDeregistersOnStop() {
-        System.setProperty(MemberModule.ConfigKeys.MEMBER_SERVICE_ID, "lifecycle-svc");
+        System.setProperty(HttpServiceDeclaration.ConfigKeys.MEMBER_SERVICE_ID, "lifecycle-svc");
         TestDiscoveryModule fixture = new TestDiscoveryModule();
         int port;
         try (AppRuntime app = FreewayApp.create(new HttpModule(), new MemberModule(), fixture).start()) {
@@ -53,7 +54,7 @@ class MemberLifecycleTest {
 
     @Test
     void memberMetricsAreRecordedThroughTheModule() {
-        System.setProperty(MemberModule.ConfigKeys.MEMBER_SERVICE_ID, "metrics-svc");
+        System.setProperty(HttpServiceDeclaration.ConfigKeys.MEMBER_SERVICE_ID, "metrics-svc");
         TestDiscoveryModule fixture = new TestDiscoveryModule();
         MetricsDefault metrics;
         try (AppRuntime app =

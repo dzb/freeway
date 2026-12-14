@@ -8,6 +8,7 @@ url = "file:///home/dzb/Projects/freeway/vendor/freeway-boot/2.0.2/freeway-boot-
 sha256 = "21aff634e06e9536d6a69b6d0258227b2f3eb1aa032ba425881b8e31fe17be84"
 meta-sha256 = "3c7de0d9c23f63268b446d0521730242352f03d5cb561428b1e48837e3844770"
 depth = 1
+scope = "dev"
 [[artifacts]]
 id = "freeway-commons"
 version = "2.0.2"

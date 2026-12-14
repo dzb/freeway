@@ -22,6 +22,10 @@ jeno test                          # all modules in dependency order
 `jeno.toml` uses the named-repository contract (0.3.2+): `[repos.<name>]` plus
 `"<artifact>" = "<repo>:<version>"` in `[deps]`. The retired
 `[deps.cascade]` table is rejected by `ci/release-gate.sh`.
+Test-only dependencies belong in `[deps-dev]` (for example the `freeway-boot`
+test binding in `freeway-http`/`freeway-cloud` and H2 in `freeway-db`); they
+must never appear in `[deps]`, where they would leak into published
+descriptors and the runtime dependency graph.
 
 The Maven compatibility build remains available:
 
@@ -105,6 +109,9 @@ Boundary rules:
   type is `XDefault` even when it lives in `internal` (`JsonCodecDefault`,
   `PoolDefault`, `FlowEngineDefault`). If no, it is `XImpl`
   (`ContainerImpl`, `BindingImpl`, `HttpTransportImpl`, `PooledConnectionImpl`).
+  A launcher-selected default whose substitution point is the launcher API
+  rather than a container binding (`AppConfigDefault`, `AppRuntimeDefault`)
+  is still named `Default`.
 - **Short names remove package context, not meaning.** `cloud.rpc.RpcModule`,
   not `CloudRpcModule`; `FleetModule`, not `CloudFleetRegistryModule`. Abbreviate
   only unambiguous domain words (`ioc`, `db`, `http`, `rpc`, `fleet`), never
@@ -222,12 +229,16 @@ construction and `@SubModule`; `ModuleNode` is internal to `ioc.internal`;
   `PREFIX` only fences the namespace; `KnownKeys.of(ConfigKeys.class,
   ConfigKeys.PREFIX, ...)` must name every namespace. Identity strings (hook
   ids, route paths, contribution ids) stay out of `ConfigKeys`.
-- Current ownership: `CloudModule.ConfigKeys` owns application identity only;
-  `MemberModule.ConfigKeys`, `RpcModule.ConfigKeys`,
-  `ResilienceModule.ConfigKeys`, `EventMeshModule.ConfigKeys`,
+- Current ownership: `CloudKeys` owns the shared cloud namespace constants and
+  application identity (`freeway.app.name`); `HttpServiceDeclaration.ConfigKeys`
+  owns the shared node identity keys. `MemberModule.ConfigKeys`,
+  `RpcModule.ConfigKeys` (including the RPC resilience/ejection policy keys;
+  `ResilienceModule` owns no separate key table), `EventMeshModule.ConfigKeys`,
   `SecretModule.ConfigKeys`, `StorageModule.ConfigKeys`,
-  `ContextModule.ConfigKeys` and `LoadBalancer.ConfigKeys` own their own
-  keys. Fleet shared token keys live in ext `FleetKeys`; client-only Fleet
+  `ContextModule.ConfigKeys`, `StaticModule.ConfigKeys`, `DnsModule.ConfigKeys`
+  and `LoadBalancer.ConfigKeys` own their own keys. Shared identity tables are
+  contributed via `KnownKeys.of` by every feature module that reads them, so a
+  feature never imports the bundle for its vocabulary. Fleet shared token keys live in ext `FleetKeys`; client-only Fleet
   keys live in `FleetModule.ConfigKeys`; `FleetServerModule.ConfigKeys` owns
   `freeway.fleet.db.*`. `commons` is not a
   module: logging stays in package-private `LogKeys`, published via `LogConfig`.
@@ -273,6 +284,11 @@ JUnit 6.1.3. Tests use `*Test`, live beside their module, and cover failure mode
 on resource/lifecycle boundaries. A framework member with no in-repo caller is
 not dead: consumers live in ext or applications, so find the role before deleting
 it, and pin new contracts with tests rather than comments.
+Repository-wide conformance checks (documentation layout, key and failure
+catalogs, API surface budgets) live in `freeway-boot`'s
+`com.jujin.freeway.boot.conformance` test package; the one check that reads
+boot's package-private config parser stays beside it in `boot.internal`.
+Module-local tests stay beside their module.
 
 A test earns its place by failing against the shape it describes. If reverting the
 fix leaves it green, it is documenting implementation rather than contract; say

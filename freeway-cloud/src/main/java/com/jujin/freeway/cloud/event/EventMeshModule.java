@@ -1,9 +1,9 @@
 package com.jujin.freeway.cloud.event;
+import com.jujin.freeway.http.HttpModule;
 
 import com.jujin.freeway.cloud.CloudHookIds;
 import com.jujin.freeway.cloud.CloudKeys;
-import com.jujin.freeway.cloud.CloudModule;
-import com.jujin.freeway.cloud.member.MemberModule;
+import com.jujin.freeway.cloud.identity.HttpServiceDeclaration;
 import com.jujin.freeway.commons.json.JsonCodec;
 import com.jujin.freeway.http.websocket.WebSocketRoute;
 import com.jujin.freeway.ioc.Binder;
@@ -57,15 +57,14 @@ public final class EventMeshModule implements ModuleEx {
 
     @Override
     public void bind(Binder binder) {
-        // The mesh origin reuses the registration identity: HttpServiceDeclaration
-        // reads app.name / member.service-* from these two tables, so this
-        // module must declare them even when MemberModule is absent.
+        // The mesh origin reuses the shared HttpServiceDeclaration identity:
+        // its app.name and member.service-* tables stay outside MemberModule
+        // and this bundle, so the mesh declares them even when member is absent.
         binder.contribute(KnownKeys.class)
             .add(KnownKeys.of(ConfigKeys.class, CloudKeys.PREFIX,
                 CloudKeys.APP_PREFIX))
-            .add(KnownKeys.of(CloudModule.ConfigKeys.class, CloudKeys.PREFIX,
-                CloudKeys.APP_PREFIX))
-            .add(KnownKeys.of(MemberModule.ConfigKeys.class,
+            .add(KnownKeys.of(CloudKeys.class, CloudKeys.PREFIX, CloudKeys.APP_PREFIX))
+            .add(KnownKeys.of(HttpServiceDeclaration.ConfigKeys.class,
                 CloudKeys.PREFIX, CloudKeys.APP_PREFIX));
         var hub = new PeerHub();
 
@@ -92,7 +91,7 @@ public final class EventMeshModule implements ModuleEx {
             // rather than later as an unbound JsonCodec. A peer that dials
             // during the short window before wiring is closed with 1013 and
             // reconnects on its backoff — the mesh treats that as normal.
-            .after(CloudHookIds.HTTP_SERVER);
+            .after(HttpModule.SERVER_HOOK);
     }
     /** Keys read by the event mesh. */
     public static final class ConfigKeys {

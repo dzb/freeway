@@ -3,7 +3,7 @@ package com.jujin.freeway.cloud.rpc;
 import com.jujin.freeway.cloud.discovery.LoadBalancerDefault;
 import com.jujin.freeway.cloud.discovery.ServiceEndpoint;
 import com.jujin.freeway.cloud.discovery.ServiceInstance;
-import com.jujin.freeway.cloud.resilience.ResilienceModule;
+import com.jujin.freeway.cloud.rpc.ResilienceModule;
 import com.jujin.freeway.commons.coercion.CoercerDefault;
 import com.jujin.freeway.ioc.symbol.SymbolProvider;
 import com.jujin.freeway.ioc.symbol.SymbolSource;
@@ -369,24 +369,24 @@ class InstanceEjectionTest {
     @Test
     void outOfRangeValuesFailNamingTheKey() {
         assertThrows(IllegalArgumentException.class, () -> InstanceEjection.from(symbols(Map.of(
-            ResilienceModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD, "0")), null));
+            RpcModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD, "0")), null));
         assertThrows(IllegalArgumentException.class, () -> InstanceEjection.from(symbols(Map.of(
-            ResilienceModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW, "0")), null));
+            RpcModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW, "0")), null));
         assertThrows(IllegalArgumentException.class, () -> InstanceEjection.from(symbols(Map.of(
-            ResilienceModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW, "30",
-            ResilienceModule.ConfigKeys.RPC_EJECTION_MAX_WINDOW, "10")), null));
+            RpcModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW, "30",
+            RpcModule.ConfigKeys.RPC_EJECTION_MAX_WINDOW, "10")), null));
         assertThrows(IllegalArgumentException.class, () -> InstanceEjection.from(symbols(Map.of(
-            ResilienceModule.ConfigKeys.RPC_EJECTION_MAX_PERCENT, "101")), null));
+            RpcModule.ConfigKeys.RPC_EJECTION_MAX_PERCENT, "101")), null));
         assertThrows(IllegalArgumentException.class, () -> InstanceEjection.from(symbols(Map.of(
-            ResilienceModule.ConfigKeys.RPC_RESILIENCE, "sometimes")), null));
+            RpcModule.ConfigKeys.RPC_RESILIENCE, "sometimes")), null));
     }
 
     @Test
     void theAggregateKillSwitchWinsOverTheFineGrainedKeys() {
         var ejection = InstanceEjection.from(symbols(Map.of(
-            ResilienceModule.ConfigKeys.RPC_RESILIENCE,
-            ResilienceModule.ConfigKeys.RPC_RESILIENCE_OFF,
-            ResilienceModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD, "0")), null);
+            RpcModule.ConfigKeys.RPC_RESILIENCE,
+            RpcModule.ConfigKeys.RPC_RESILIENCE_OFF,
+            RpcModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD, "0")), null);
         var a = instance("a");
 
         fail(ejection, a, 10);

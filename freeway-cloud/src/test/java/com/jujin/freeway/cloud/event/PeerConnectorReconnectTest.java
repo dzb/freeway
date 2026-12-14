@@ -2,7 +2,7 @@ package com.jujin.freeway.cloud.event;
 
 import com.jujin.freeway.boot.AppRuntime;
 import com.jujin.freeway.boot.FreewayApp;
-import com.jujin.freeway.cloud.CloudModule.ConfigKeys;
+import com.jujin.freeway.cloud.CloudKeys;
 import com.jujin.freeway.cloud.event.internal.PeerAddress;
 import com.jujin.freeway.http.HttpModule;
 import com.jujin.freeway.http.HttpServer;

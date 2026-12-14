@@ -1,7 +1,7 @@
 package com.jujin.freeway.cloud.event;
 
 import com.jujin.freeway.cloud.context.InvocationContext;
-import com.jujin.freeway.cloud.context.internal.TraceCodec;
+import com.jujin.freeway.cloud.context.TracePropagation;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -10,7 +10,7 @@ import java.util.Map;
  * outbound envelopes and restores the inbound trace around local dispatch, so
  * an event crossing a JVM boundary does not break the causal chain.
  *
- * <p>Both directions reuse {@link TraceCodec} — the same encode/decode
+ * <p>Both directions reuse {@link TracePropagation} — the same encode/decode
  * the HTTP path uses — instead of re-implementing W3C parsing. The carrier
  * differs per transport (JSON frame extensions on the mesh, {@code ce-}
  * headers on Kafka), so this helper speaks plain header maps in both
@@ -28,10 +28,8 @@ import java.util.Map;
 public final class EventTrace {
 
     /** The distributed-tracing extension attributes (CloudEvents extension names). */
-    public static final String TRACEPARENT = "traceparent";
-    public static final String TRACESTATE = "tracestate";
-
-    private static final TraceCodec TRACE = new TraceCodec();
+    public static final String TRACEPARENT = TracePropagation.TRACEPARENT;
+    public static final String TRACESTATE = TracePropagation.TRACESTATE;
 
     private EventTrace() {}
 
@@ -42,7 +40,7 @@ public final class EventTrace {
      */
     public static Map<String, String> encodeCurrent() {
         Map<String, String> headers = new LinkedHashMap<>();
-        InvocationContext.current().ifPresent(ctx -> TRACE.encode(ctx, headers));
+        InvocationContext.current().ifPresent(ctx -> TracePropagation.encode(ctx, headers));
         return headers;
     }
 
@@ -54,7 +52,7 @@ public final class EventTrace {
      * (pooled poll threads outlive any single event).
      */
     public static void runWithTrace(Map<String, String> headers, Runnable work) {
-        InvocationContext extracted = TRACE.decode(headers);
+        InvocationContext extracted = TracePropagation.decode(headers);
         if (extracted.trace() == null) {
             work.run();
             return;

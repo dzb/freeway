@@ -1,4 +1,6 @@
-package com.jujin.freeway.http;
+package com.jujin.freeway.http.internal;
+
+import com.jujin.freeway.http.ExchangeMeta;
 
 import java.time.Instant;
 import java.util.HexFormat;
@@ -10,7 +12,7 @@ import java.util.concurrent.ThreadLocalRandom;
 /**
  * The default {@link ExchangeMeta} implementation: the per-exchange state
  * (correlation id, start time, principal, attributes) that
- * {@link HttpExchangeSupport} and WebSocket session supports embed, one
+ * {@link com.jujin.freeway.http.HttpExchangeSupport} and WebSocket session supports embed, one
  * instance per request (or per WebSocket connection lifetime). The exposed
  * state methods are specified by {@link ExchangeMeta}.
  */

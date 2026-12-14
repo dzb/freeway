@@ -2,11 +2,9 @@ package com.jujin.freeway.cloud.context.internal;
 
 import com.jujin.freeway.cloud.context.InvocationContext;
 import com.jujin.freeway.cloud.context.ContextCodec;
-import com.jujin.freeway.cloud.context.TraceContext;
+import com.jujin.freeway.cloud.context.TracePropagation;
 
 import java.util.Map;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * W3C Trace Context encoding: encodes the current trace as the
@@ -22,44 +20,16 @@ import org.slf4j.LoggerFactory;
  */
 public final class TraceCodec implements ContextCodec {
 
-    public static final String HEADER_TRACEPARENT = "traceparent";
-    public static final String HEADER_TRACESTATE = "tracestate";
-
-    private static final Logger LOG = LoggerFactory.getLogger(TraceCodec.class);
+    public static final String HEADER_TRACEPARENT = TracePropagation.TRACEPARENT;
+    public static final String HEADER_TRACESTATE = TracePropagation.TRACESTATE;
 
     @Override
     public void encode(InvocationContext ctx, Map<String, String> headers) {
-        TraceContext trace = ctx.trace();
-        if (trace != null) {
-            headers.put(HEADER_TRACEPARENT, trace.toTraceparent());
-            if (!trace.traceState().isEmpty()) {
-                headers.put(HEADER_TRACESTATE, trace.traceState());
-            }
-        }
+        TracePropagation.encode(ctx, headers);
     }
 
     @Override
     public InvocationContext decode(Map<String, String> headers) {
-        TraceContext trace = TraceContext.fromTraceparent(headers.get(HEADER_TRACEPARENT))
-            .map(t -> t.withTraceState(inboundTraceState(headers)))
-            .orElse(null);
-        // Unset baggage is null (not Baggage.empty()): the ContextFilter
-        // merges parts by "non-null wins", so a later codec's baggage
-        // must not be clobbered by an empty value here.
-        return InvocationContext.of(trace, null, null);
-    }
-
-    /** The inbound {@code tracestate}, or {@code ""} when absent or malformed. */
-    private static String inboundTraceState(Map<String, String> headers) {
-        String state = headers.get(HEADER_TRACESTATE);
-        if (state == null || state.isBlank()) {
-            return "";
-        }
-        String trimmed = state.trim();
-        if (!TraceContext.isValidTraceState(trimmed)) {
-            LOG.debug("Dropping malformed tracestate header ({} chars)", trimmed.length());
-            return "";
-        }
-        return trimmed;
+        return TracePropagation.decode(headers);
     }
 }

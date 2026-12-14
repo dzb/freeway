@@ -8,6 +8,7 @@ url = "https://repo.maven.apache.org/maven2/com/h2database/h2/2.5.250/h2-2.5.250
 sha256 = "82a80a2ac06901b03cdb233c663d21c4f49c884bf6d0cf85022729e8db9ab86f"
 meta-sha256 = "2255472c91077db93edf5d937ee3ead49954364164493a7b4eebd4fa55d0b51c"
 depth = 1
+scope = "dev"
 [[artifacts]]
 id = "freeway-commons"
 version = "2.0.2"

@@ -1,6 +1,6 @@
 package com.jujin.freeway.cloud.event;
 
-import com.jujin.freeway.cloud.CloudModule.ConfigKeys;
+import com.jujin.freeway.cloud.CloudKeys;
 import com.jujin.freeway.cloud.CloudModule;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;

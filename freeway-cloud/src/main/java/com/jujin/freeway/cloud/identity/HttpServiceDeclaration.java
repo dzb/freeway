@@ -1,6 +1,6 @@
-package com.jujin.freeway.cloud.member;
+package com.jujin.freeway.cloud.identity;
 
-import com.jujin.freeway.cloud.CloudModule;
+import com.jujin.freeway.cloud.CloudKeys;
 import com.jujin.freeway.cloud.discovery.ServiceDeclaration;
 import com.jujin.freeway.cloud.discovery.ServiceEndpoint;
 import com.jujin.freeway.cloud.discovery.ServiceInstance;
@@ -22,13 +22,19 @@ import org.slf4j.LoggerFactory;
  * chain: {@code freeway.cloud.member.service-id} →
  * {@code freeway.app.name} → {@code freeway-app}).
  *
+ * <p>This is the shared node-identity contract: membership registers the
+ * returned instance and the event mesh uses the same derivation for its
+ * origin, so a node cannot present two names. The identity keys live here
+ * with the declaration that reads them; {@code freeway.app.name} is the
+ * cross-cloud application identity in {@link CloudKeys}.</p>
+ *
  * <p>Returns {@code null} when no {@link HttpServer} is bound (HTTP module not
  * installed) — the registry hook skips it. Scheme and host default to
  * {@code auto} ({@link NodeIdentity}): the scheme follows the server's
  * transport, the host prefers {@code POD_IP} and then a routable local
  * address, so a container does not register a bind-all endpoint by omission.
  * The instance id defaults to a derived key and can be pinned via
- * {@code freeway.cloud.member.service-instance-id}.
+ * {@code freeway.cloud.member.service-instance-id}.</p>
  */
 public final class HttpServiceDeclaration implements ServiceDeclaration {
 
@@ -36,16 +42,16 @@ public final class HttpServiceDeclaration implements ServiceDeclaration {
 
     /** Malformed values fail with the key named; unset falls back to the live server port. */
     private static final SymbolSpec<Integer> SERVICE_PORT = SymbolSpec.of(
-        MemberModule.ConfigKeys.MEMBER_SERVICE_PORT, Integer.class, null, Integer::parseInt);
+        ConfigKeys.MEMBER_SERVICE_PORT, Integer.class, null, Integer::parseInt);
 
     /** Scheme/host defaults are the {@code auto} token; the derivation lives in
      *  {@link NodeIdentity}, shared with the event mesh. */
     private static final SymbolSpec<String> SERVICE_SCHEME = SymbolSpec.of(
-        MemberModule.ConfigKeys.MEMBER_SERVICE_SCHEME, String.class,
-        MemberModule.ConfigKeys.MEMBER_SERVICE_SCHEME_DEFAULT, Function.identity());
+        ConfigKeys.MEMBER_SERVICE_SCHEME, String.class,
+        ConfigKeys.MEMBER_SERVICE_SCHEME_DEFAULT, Function.identity());
     private static final SymbolSpec<String> SERVICE_HOST = SymbolSpec.of(
-        MemberModule.ConfigKeys.MEMBER_SERVICE_HOST, String.class,
-        MemberModule.ConfigKeys.MEMBER_SERVICE_HOST_DEFAULT, Function.identity());
+        ConfigKeys.MEMBER_SERVICE_HOST, String.class,
+        ConfigKeys.MEMBER_SERVICE_HOST_DEFAULT, Function.identity());
 
     /**
      * The instance this node registers — and the identity it presents to the
@@ -68,8 +74,8 @@ public final class HttpServiceDeclaration implements ServiceDeclaration {
             return null; // no HTTP module — nothing to register
         }
         SymbolSource symbols = container.get(SymbolSource.class);
-        String serviceId = symbols.resolve(MemberModule.ConfigKeys.MEMBER_SERVICE_ID,
-            symbols.resolve(CloudModule.ConfigKeys.APP_NAME, CloudModule.ConfigKeys.APP_NAME_DEFAULT));
+        String serviceId = symbols.resolve(ConfigKeys.MEMBER_SERVICE_ID,
+            symbols.resolve(CloudKeys.APP_NAME, CloudKeys.APP_NAME_DEFAULT));
         String scheme = NodeIdentity.scheme(
             symbols.resolve(SERVICE_SCHEME), server.isSecure(), serviceId);
         String host = NodeIdentity.host(
@@ -78,14 +84,30 @@ public final class HttpServiceDeclaration implements ServiceDeclaration {
         // resolve raw and fall back manually.
         Integer configuredPort = symbols.resolve(SERVICE_PORT);
         int port = configuredPort != null ? configuredPort : server.port();
-        String instanceId = symbols.resolve(MemberModule.ConfigKeys.MEMBER_SERVICE_INSTANCE_ID,
+        String instanceId = symbols.resolve(ConfigKeys.MEMBER_SERVICE_INSTANCE_ID,
             serviceId + "@" + host + ":" + port);
         if (NodeIdentity.isBindAll(host)) {
             LOG.warn("Registering unroutable host '{}' for service '{}' — peers cannot call it;"
                     + " set {} to the address other nodes should use (e.g. a Pod IP)",
-                host, serviceId, MemberModule.ConfigKeys.MEMBER_SERVICE_HOST);
+                host, serviceId, ConfigKeys.MEMBER_SERVICE_HOST);
         }
         return ServiceInstance.of(serviceId, instanceId,
             ServiceEndpoint.of(scheme, host, port), Map.of());
+    }
+
+    /** Node-identity keys shared by membership registration and the event mesh origin. */
+    public static final class ConfigKeys {
+        private ConfigKeys() {}
+
+        public static final String MEMBER_SERVICE_ID = "freeway.cloud.member.service-id";
+        public static final String MEMBER_SERVICE_HOST = "freeway.cloud.member.service-host";
+        public static final String MEMBER_SERVICE_HOST_AUTO = "auto";
+        public static final String MEMBER_SERVICE_HOST_DEFAULT = MEMBER_SERVICE_HOST_AUTO;
+        public static final String MEMBER_SERVICE_SCHEME = "freeway.cloud.member.service-scheme";
+        public static final String MEMBER_SERVICE_SCHEME_AUTO = "auto";
+        public static final String MEMBER_SERVICE_SCHEME_DEFAULT = MEMBER_SERVICE_SCHEME_AUTO;
+        public static final String MEMBER_SERVICE_PORT = "freeway.cloud.member.service-port";
+        public static final String MEMBER_SERVICE_INSTANCE_ID =
+            "freeway.cloud.member.service-instance-id";
     }
 }

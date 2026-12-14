@@ -5,7 +5,7 @@ import com.jujin.freeway.boot.AppRuntime;
 import com.jujin.freeway.boot.FreewayApp;
 import com.jujin.freeway.boot.internal.AppConfigDefault;
 import com.jujin.freeway.boot.internal.ConfigCascade;
-import com.jujin.freeway.cloud.CloudModule.ConfigKeys;
+import com.jujin.freeway.cloud.CloudKeys;
 import com.jujin.freeway.cloud.CloudModule;
 import com.jujin.freeway.http.HttpModule;
 import com.jujin.freeway.ioc.symbol.SymbolSource;

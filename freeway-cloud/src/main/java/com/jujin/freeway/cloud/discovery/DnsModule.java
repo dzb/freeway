@@ -1,4 +1,5 @@
 package com.jujin.freeway.cloud.discovery;
+import com.jujin.freeway.http.HttpModule;
 
 import com.jujin.freeway.cloud.CloudHookIds;
 import com.jujin.freeway.cloud.CloudKeys;
@@ -9,6 +10,8 @@ import com.jujin.freeway.ioc.Container;
 import com.jujin.freeway.ioc.ModuleEx;
 import com.jujin.freeway.ioc.OptionalBinding;
 import com.jujin.freeway.ioc.RuntimeHook;
+import com.jujin.freeway.ioc.annotation.Builtin;
+import com.jujin.freeway.ioc.annotation.Marker;
 import com.jujin.freeway.ioc.symbol.KnownKeys;
 import com.jujin.freeway.ioc.symbol.SymbolSource;
 import com.jujin.freeway.ioc.symbol.SymbolSpec;
@@ -41,6 +44,7 @@ import org.slf4j.LoggerFactory;
  * failure never does — a service with no ready pods, or a resolver that is not
  * up yet, is a runtime state.</p>
  */
+@Marker(Builtin.class)
 public final class DnsModule implements ModuleEx {
 
     private static final Logger LOG = LoggerFactory.getLogger(DnsModule.class);
@@ -111,7 +115,7 @@ public final class DnsModule implements ModuleEx {
         if (discovery == null) {
             b.contribute(RuntimeHook.class)
                 .add(CloudHookIds.DNS_DISCOVERY, new DnsConfigHook())
-                .beforeIfPresent(CloudHookIds.HTTP_SERVER);
+                .beforeIfPresent(HttpModule.SERVER_HOOK);
         }
     }
 

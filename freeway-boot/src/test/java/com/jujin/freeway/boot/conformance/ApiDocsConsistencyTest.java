@@ -1,4 +1,4 @@
-package com.jujin.freeway.boot.internal;
+package com.jujin.freeway.boot.conformance;
 
 import org.junit.jupiter.api.Test;
 

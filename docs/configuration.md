@@ -678,8 +678,9 @@ silently take effect, but warns once at startup.
 
 The keys in this section are declared by `StaticModule.ConfigKeys` (static
 services), `DnsModule.ConfigKeys` (DNS discovery), `MemberModule.ConfigKeys`
-(member identity and drain), `LoadBalancer.ConfigKeys` (local-zone), and
-`CloudModule.ConfigKeys` (`freeway.app.name`).
+(member lifecycle and backend selection), `HttpServiceDeclaration.ConfigKeys`
+(shared node identity), `LoadBalancer.ConfigKeys` (local-zone), and
+`CloudKeys` (`freeway.app.name`).
 
 The member keys previously used the `freeway.cloud.registry.*` prefix. They now
 use `freeway.cloud.member.*`; only the backend declaration

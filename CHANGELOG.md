@@ -15,6 +15,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `[deps.cascade]` table. The release publisher keeps immutable
   module/version directories, maintains per-module `index.jeno.toml` files
   for `jeno outdated`, and publishes the jeno repository to GitHub Pages.
+- **Cloud identity, resilience and trace ownership**: application identity
+  moved to `CloudKeys`, node identity and its keys moved to
+  `com.jujin.freeway.cloud.identity` (`HttpServiceDeclaration` and
+  `HttpServiceDeclaration.ConfigKeys`), `ResilienceModule` and the
+  `freeway.cloud.rpc.*` resilience/ejection keys moved to `cloud.rpc` /
+  `RpcModule.ConfigKeys`, and `TracePropagation` is the public W3C trace seam.
+  Feature modules no longer import the `CloudModule` bundle for identity or
+  vocabulary; `CloudModule` is composition only.
+- **Build and API governance**: test-only dependencies moved to jeno
+  `[deps-dev]` (they no longer leak into published descriptors), public API
+  budgets now cover every stable package (`api/public-surface.txt`), public
+  packages carry package-info, repo-wide conformance checks live in the boot
+  conformance test package, and `ExchangeMetaImpl` moved to `http.internal`.
+  `CloudHookIds.HTTP_SERVER` was removed in favor of the owning
+  `HttpModule.SERVER_HOOK` constant; framework modules now carry
+  `@Marker(Builtin.class)` consistently.
 
 ### Fixed
 

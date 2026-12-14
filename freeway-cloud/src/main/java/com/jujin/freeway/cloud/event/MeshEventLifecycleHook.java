@@ -3,7 +3,7 @@ package com.jujin.freeway.cloud.event;
 import com.jujin.freeway.cloud.discovery.ServiceDiscovery;
 import com.jujin.freeway.cloud.discovery.ServiceInstance;
 import com.jujin.freeway.cloud.event.internal.DiscoveryPeerSource;
-import com.jujin.freeway.cloud.member.HttpServiceDeclaration;
+import com.jujin.freeway.cloud.identity.HttpServiceDeclaration;
 import com.jujin.freeway.cloud.rpc.TransportSecurity;
 import com.jujin.freeway.commons.json.JsonCodec;
 import com.jujin.freeway.commons.metrics.Metrics;

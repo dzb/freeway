@@ -2,12 +2,13 @@ package com.jujin.freeway.cloud.member;
 
 import com.jujin.freeway.boot.AppRuntime;
 import com.jujin.freeway.boot.FreewayApp;
-import com.jujin.freeway.cloud.CloudModule.ConfigKeys;
+import com.jujin.freeway.cloud.CloudKeys;
 import com.jujin.freeway.cloud.CloudModule;
 import com.jujin.freeway.cloud.discovery.ServiceInstance;
 import com.jujin.freeway.cloud.discovery.TestDiscoveryModule;
 import com.jujin.freeway.cloud.event.EventMeshModule;
 import com.jujin.freeway.cloud.event.PeerHub;
+import com.jujin.freeway.cloud.identity.HttpServiceDeclaration;
 import com.jujin.freeway.http.HttpModule;
 
 import java.util.List;
@@ -37,14 +38,14 @@ class NodeIdentityFallbackTest {
     @AfterEach
     void clearProperties() {
         System.clearProperty(HttpModule.ConfigKeys.SERVER_PORT);
-        System.clearProperty(MemberModule.ConfigKeys.MEMBER_SERVICE_ID);
-        System.clearProperty(ConfigKeys.APP_NAME);
+        System.clearProperty(HttpServiceDeclaration.ConfigKeys.MEMBER_SERVICE_ID);
+        System.clearProperty(CloudKeys.APP_NAME);
         System.clearProperty(com.jujin.freeway.cloud.event.EventMeshModule.ConfigKeys.EVENT_ENABLED);
     }
 
     @Test
     void appNameOnlyKeepsMemberAndMeshIdentitiesInLockstep() {
-        System.setProperty(ConfigKeys.APP_NAME, "myapp");
+        System.setProperty(CloudKeys.APP_NAME, "myapp");
         try (AppRuntime app = appWithEvents()) {
             assertEquals("myapp", app.get(PeerHub.class).serviceId(),
                 "mesh origin must fall back to freeway.app.name");
@@ -55,8 +56,8 @@ class NodeIdentityFallbackTest {
 
     @Test
     void registryServiceIdOverridesAppNameForBothIdentities() {
-        System.setProperty(ConfigKeys.APP_NAME, "myapp");
-        System.setProperty(MemberModule.ConfigKeys.MEMBER_SERVICE_ID, "custom");
+        System.setProperty(CloudKeys.APP_NAME, "myapp");
+        System.setProperty(HttpServiceDeclaration.ConfigKeys.MEMBER_SERVICE_ID, "custom");
         try (AppRuntime app = appWithEvents()) {
             assertEquals("custom", app.get(PeerHub.class).serviceId(),
                 "explicit member service-id must win for the mesh origin");
