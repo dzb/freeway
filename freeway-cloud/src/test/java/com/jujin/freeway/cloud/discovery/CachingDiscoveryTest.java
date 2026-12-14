@@ -243,4 +243,31 @@ class CachingDiscoveryTest {
         assertThrows(IllegalStateException.class, () -> cache.instances("svc"),
             "with nothing to fall back to, the failure must be the answer");
     }
+
+    @Test
+    void theServiceCacheIsBoundedAndFailedLookupsRetainNoState() throws Exception {
+        Backend backend = new Backend();
+        CachingDiscovery cache = caching(backend, Duration.ofSeconds(5));
+        for (int i = 0; i < CachingDiscovery.MAX_CACHED_SERVICES + 50; i++) {
+            cache.instances("svc-" + i);
+        }
+        var byService = CachingDiscovery.class.getDeclaredField("byService");
+        byService.setAccessible(true);
+        java.util.Map<?, ?> cached = (java.util.Map<?, ?>) byService.get(cache);
+        assertTrue(cached.size() <= CachingDiscovery.MAX_CACHED_SERVICES,
+            "the cache must stay bounded by its cap, got " + cached.size());
+
+        Backend failing = new Backend();
+        failing.failure = new IllegalStateException("registry down");
+        CachingDiscovery failureCache = caching(failing, Duration.ofSeconds(5));
+        for (int i = 0; i < 100; i++) {
+            int id = i;
+            assertThrows(IllegalStateException.class,
+                () -> failureCache.instances("missing-" + id));
+        }
+        java.util.Map<?, ?> retained =
+            (java.util.Map<?, ?>) byService.get(failureCache);
+        assertTrue(retained.isEmpty(),
+            "failed lookups must not retain per-service cache state: " + retained.size());
+    }
 }

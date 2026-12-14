@@ -1,12 +1,10 @@
 package com.jujin.freeway.cloud;
 
-import com.jujin.freeway.http.HttpModule;
-
 /**
  * Central {@code RuntimeHook} names for {@code freeway-cloud}, following the
- * {@code HttpModule.SERVER_HOOK} convention. Hook ordering is a cross-module
- * contract: cloud hooks reference the HTTP server hook by constant, never by
- * a scattered string literal.
+ * hook-id convention of the owning module. The HTTP server hook is referenced
+ * through its owner's {@code HttpModule.SERVER_HOOK} constant directly; this
+ * table owns only cloud's own hook ids.
  */
 public final class CloudHookIds {
     private CloudHookIds() {}
@@ -46,6 +44,4 @@ public final class CloudHookIds {
      *  the port the node actually serves on). */
     public static final String EVENT = "freeway.cloud.event";
 
-    /** The HTTP server hook from freeway-http, referenced for ordering. */
-    public static final String HTTP_SERVER = HttpModule.SERVER_HOOK;
 }

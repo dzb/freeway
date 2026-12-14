@@ -13,7 +13,7 @@ import com.jujin.freeway.db.Query;
 import com.jujin.freeway.db.SqlException;
 import com.jujin.freeway.db.Transactional;
 import com.jujin.freeway.db.dialect.Dialect;
-import com.jujin.freeway.db.util.SqlTextParser;
+import com.jujin.freeway.db.SqlTextParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -38,7 +38,9 @@ public final class DatabaseImpl implements Database {
 
     /**
      * Threads currently inside a transaction on this Database. Added when
-     * {@code transaction()} starts and removed in its {@code finally}.
+     * {@code transaction()} starts; removed right after commit (before
+     * post-commit deferred handlers drain) or in its {@code finally} when the
+     * transaction failed.
      * ScopedValue does not propagate to child threads, so this set is
      * what lets the borrow guard reject DB calls that would otherwise
      * silently borrow an independent pooled connection and run outside the
@@ -163,6 +165,7 @@ public final class DatabaseImpl implements Database {
         }
         OwnedTransaction owned = OwnedTransaction.begin(this, isolation);
         activeTxThreads.add(Thread.currentThread());
+        boolean[] committed = {false};
         try {
             TxBinding binding = new TxBinding(owned.connection());
             Defer.within(() -> {
@@ -180,14 +183,23 @@ public final class DatabaseImpl implements Database {
                 } catch (SQLException e) {
                     throw new RuntimeException("Commit failed", e);
                 }
+                committed[0] = true;
+                // The transaction is settled before post-commit deferred
+                // actions drain: handlers must observe inTransaction() == false,
+                // the connection is back in the pool, and neither another thread
+                // nor a handler's own DB work is blocked by the finished transaction.
+                activeTxThreads.remove(Thread.currentThread());
+                owned.close();
                 LOG.trace("Transaction committed");
             });
         } catch (Throwable e) {
             // Catch Throwable, not just Exception: an Error thrown by work
             // (e.g. AssertionError) must still roll back — the restore in
             // close() would otherwise silently COMMIT the failed transaction.
-            LOG.debug("Transaction rolled back", e);
-            owned.rollbackQuietly();
+            if (!committed[0]) {
+                LOG.debug("Transaction rolled back", e);
+                owned.rollbackQuietly();
+            }
             if (e instanceof RuntimeException re) throw re;
             if (e instanceof Error err) throw err;
             throw new RuntimeException(e);
@@ -269,27 +281,38 @@ public final class DatabaseImpl implements Database {
     }
 
     /**
-     * Guards against DB calls made on a different thread while a transaction
-     * is active on this Database. ScopedValue does not propagate to child
-     * threads, so a child thread's query/execute would otherwise borrow an
-     * independent pooled connection and run outside the transaction —
-     * silently breaking atomicity (and surfacing as a misleading "pool
-     * exhausted" error when maxSize = 1). Called at the pool-borrow entry
-     * points for unbound work; work bound to a transaction already goes
-     * through {@link #checkBound} on the transaction thread.
+     * Guards unbound work (a Query/BatchQuery created outside a transaction)
+     * against running while a transaction is active on this Database. A Query
+     * created outside the transaction captured no binding, so consuming it
+     * inside {@code transaction(...)} would borrow an independent pooled
+     * connection and silently run outside the transaction (or fail with a
+     * misleading "pool exhausted" error when maxSize = 1). Another thread's
+     * call is likewise rejected because ScopedValue does not propagate to
+     * child threads. Called at the pool-borrow entry points for unbound work;
+     * work bound to a transaction already goes through {@link #checkBound}.
      */
-    void checkNoForeignTransaction() {
+    void checkUnboundOutsideTransaction() {
         Thread current = Thread.currentThread();
-        if (!activeTxThreads.isEmpty() && !activeTxThreads.contains(current)) {
+        if (activeTxThreads.isEmpty()) {
+            return;
+        }
+        if (activeTxThreads.contains(current)) {
             throw new SqlException(
-                "Another thread holds an active transaction on this Database, "
-                    + "and DB calls from other threads are rejected while it runs "
-                    + "(ScopedValue does not propagate; the call would borrow an "
-                    + "independent pooled connection and run outside the transaction). "
-                    + "Run DB work on the transaction thread, or use a separate "
-                    + "Database instance (e.g. via DatabaseCatalog) for concurrent work"
+                "This Query/BatchQuery was created outside a transaction and "
+                    + "cannot be consumed inside db.transaction(...) — it would "
+                    + "borrow an independent pooled connection and run outside "
+                    + "the transaction. Create it inside the transaction, or "
+                    + "consume it outside."
             );
         }
+        throw new SqlException(
+            "Another thread holds an active transaction on this Database, "
+                + "and DB calls from other threads are rejected while it runs "
+                + "(ScopedValue does not propagate; the call would borrow an "
+                + "independent pooled connection and run outside the transaction). "
+                + "Run DB work on the transaction thread, or use a separate "
+                + "Database instance (e.g. via DatabaseCatalog) for concurrent work"
+        );
     }
 
 }

@@ -71,6 +71,17 @@ class RoutePrecedenceTest {
     }
 
     @Test
+    void exactHeadRouteBeatsTheGetExactCacheFallback() {
+        RouteHandler head = ctx -> ctx.sendText(200, "head");
+        RouteIndex index = new RouteIndex(List.of(
+            Route.get("/users/me", LITERAL),
+            Route.head("/users/{id}", head)));
+
+        assertSame(head, index.match("HEAD", "/users/me").handler(),
+            "an explicit HEAD route must win even when the GET route is cached");
+    }
+
+    @Test
     void duplicateShapesAreRefusedNotOrderedAway() {
         assertTrue(assertThrows(IllegalStateException.class, () ->
                 new RouteIndex(List.of(

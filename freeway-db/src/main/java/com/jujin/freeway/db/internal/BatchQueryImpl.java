@@ -1,7 +1,7 @@
 package com.jujin.freeway.db.internal;
 
 import com.jujin.freeway.db.PooledConnection;
-import com.jujin.freeway.db.util.SqlTextParser;
+import com.jujin.freeway.db.SqlTextParser;
 
 import com.jujin.freeway.db.BatchQuery;
 import com.jujin.freeway.db.ExecuteResult;
@@ -72,9 +72,11 @@ final class BatchQueryImpl implements BatchQuery {
             // restore, no release — those belong to whoever opened it.
             return executeBatch(boundBinding.conn());
         }
-        // No transaction binding on this thread — if a transaction is active
-        // on another thread, borrowing here would silently run outside it.
-        db.checkNoForeignTransaction();
+        // No transaction binding on this thread — unbound work may not borrow
+        // an independent connection while a transaction is active on this
+        // Database (another thread's transaction, or this thread's own when
+        // the BatchQuery was created before transaction()).
+        db.checkUnboundOutsideTransaction();
         try (OwnedTransaction owned = OwnedTransaction.begin(db, null)) {
             boolean committed = false;
             try {

@@ -370,6 +370,27 @@ class HttpServerOperationalTest {
     }
 
     @Test
+    void unsupportedExpectationInLaterHeaderLineGets417() throws Exception {
+        int port = freePort();
+        var server = HttpServer.create(TestHttp.engine(),
+            TestServerConfig.loopback(port), HttpPipeline.of(Route.get("/", ctx -> ctx.sendText(200, "ok"))));
+        server.start();
+        try (Socket socket = new Socket("127.0.0.1", port)) {
+            socket.setSoTimeout(3000);
+            socket.getOutputStream().write(
+                ("GET / HTTP/1.1\r\nHost: localhost\r\n"
+                    + "Expect: 100-continue\r\n"
+                    + "Expect: something-else\r\n\r\n")
+                    .getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().flush();
+            assertTrue(readStatusLine(socket).contains("417"),
+                "an unsupported Expect value on a later field line must be answered 417");
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
     void headerWithoutColonGets400() throws Exception {
         int port = freePort();
         var server = HttpServer.create(TestHttp.engine(),

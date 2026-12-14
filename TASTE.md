@@ -131,17 +131,15 @@ and transport only executes:
         void writeResponse(ResponsePlan plan) throws IOException;
     }
 
-    record ResponsePlan(ResponseHead head, ResponseBody body) {
-        boolean gzip(); // read from the head's Content-Encoding only
-    }
+    record ResponsePlan(ResponseHead head, ResponseBody body, boolean gzip) {}
 
     sealed interface ResponseBody
         permits Empty, Bytes, Stream, File, Channel {}
 
 - support selects the body, decides the encoding, and writes the known length.
 - transport executes gzip, framing, HEAD, file/channel, and closes resources.
-- gzip has exactly one declaration: the head's Content-Encoding; there is no
-  second `boolean gzip`.
+- gzip has exactly one decision: support sets the plan's `gzip` flag once
+  (never inferred from a handler-settable header); the transport executes it.
 - HEAD/204/304 do not read the body source; the type and the call order together
   make that fact true.
 

@@ -332,4 +332,29 @@ class EventBusDispatchTest {
             () -> bus.publishEvent(new PostCreatedEvent(new Post("x"))));
         assertTrue(log.isEmpty());
     }
+
+    @Test
+    void hierarchyMatchesKeepModuleContributionAndRuntimeSubscriptionOrder() {
+        List<String> moduleLog = new ArrayList<>();
+        List<String> runtimeLog = new ArrayList<>();
+        try (Container container = Freeway.create(binder -> {
+            binder.contribute(EventSubscriber.class)
+                .add("parent", EventSubscriber.ofEvent(
+                    PostCreatedEvent.class, e -> moduleLog.add("parent")));
+            binder.contribute(EventSubscriber.class)
+                .add("child", EventSubscriber.ofEvent(
+                    SpecialPostCreatedEvent.class, e -> moduleLog.add("child")));
+        })) {
+            EventBus bus = container.get(EventBus.class);
+            bus.subscribeEvent(PostCreatedEvent.class, e -> runtimeLog.add("parent"));
+            bus.subscribeEvent(SpecialPostCreatedEvent.class, e -> runtimeLog.add("child"));
+
+            bus.publishEvent(new SpecialPostCreatedEvent(new Post("x")));
+
+            assertEquals(List.of("parent", "child"), moduleLog,
+                "a supertype module subscriber must not jump behind a later direct subscriber");
+            assertEquals(List.of("parent", "child"), runtimeLog,
+                "runtime subscriptions must keep subscription order across matched types");
+        }
+    }
 }

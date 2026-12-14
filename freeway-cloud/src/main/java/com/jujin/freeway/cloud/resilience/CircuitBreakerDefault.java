@@ -107,7 +107,15 @@ public final class CircuitBreakerDefault implements CircuitBreaker {
         // circuit that settled (probe failure → OPEN) from admitting a call.
         synchronized (probeLock) {
             if (state != State.HALF_OPEN) {
-                admittedProbeEpoch.remove();
+                // Do not discard the current thread's probe epoch merely
+                // because this call was rejected: a reentrant allowRequest()
+                // from the probe-owning thread would otherwise make the real
+                // probe's outcome look stale and wedge the circuit in
+                // HALF_OPEN. Only a superseded epoch is safe to drop.
+                Long admitted = admittedProbeEpoch.get();
+                if (admitted != null && admitted != probeEpoch) {
+                    admittedProbeEpoch.remove();
+                }
                 return false;
             }
             if (System.nanoTime() - probeStartedAtNanos > openWindow.toNanos()) {

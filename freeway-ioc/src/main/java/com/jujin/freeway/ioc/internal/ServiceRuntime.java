@@ -68,7 +68,7 @@ final class ServiceRuntime {
             if (container.isClosed()) {
                 throw new IllegalStateException("Container is closed");
             }
-            return binding.isAdvised() ? proxy(binding) : binding.directInstance();
+            return binding.isAdvised() ? proxy(binding) : prototypeInstance(binding);
         }
         if (!binding.isProxiable()) {
             // A concrete class: its singleton target (or the open thread
@@ -160,15 +160,42 @@ final class ServiceRuntime {
         // the container closed first, and no process-wide side set is needed.
         return withCycleGuard(key, () -> binding.type().cast(ScopedCache.computeIfAbsent(scoped,
             binding::directInstance, v -> {
-            Lifecycle.invokePreDestroy(v);
+            Throwable failure = null;
+            try {
+                Lifecycle.invokePreDestroy(v);
+            } catch (Throwable ex) {
+                failure = ex;
+            }
             if (v instanceof AutoCloseable c) {
                 try {
                     c.close();
-                } catch (Exception e) {
-                    LOG.warn("Failed to close resource: {}", v.getClass().getName(), e);
+                } catch (Throwable ex) {
+                    if (failure == null) {
+                        failure = ex;
+                    } else {
+                        failure.addSuppressed(ex);
+                    }
                 }
             }
+            if (failure != null) {
+                LOG.warn(
+                    "Failed to destroy scoped service: {}",
+                    v.getClass().getName(),
+                    failure
+                );
+            }
         })));
+    }
+
+    /**
+     * Constructs one PROTOTYPE target under the same per-thread cycle guard as
+     * the singleton and boundary paths. A prototype is not cached, so without
+     * this entry its constructor cycle would recurse until StackOverflowError
+     * instead of reporting the realization path.
+     */
+    private <T> T prototypeInstance(BindingImpl<T> binding) {
+        ServiceKey key = new ServiceKey(binding.type(), binding.id());
+        return withCycleGuard(key, binding::directInstance);
     }
 
     /**
@@ -259,7 +286,7 @@ final class ServiceRuntime {
     private <T> T proxy(BindingImpl<T> binding) {
         boolean perProxyTarget = binding.scope() == Scope.PROTOTYPE;
         Supplier<T> target = perProxyTarget
-            ? binding::directInstance
+            ? () -> prototypeInstance(binding)
             : () -> realize(binding);
         return ServiceProxy.create(
             binding.type(),

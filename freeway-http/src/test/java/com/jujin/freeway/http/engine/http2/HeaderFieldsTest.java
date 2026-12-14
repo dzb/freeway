@@ -35,4 +35,19 @@ class HeaderFieldsTest {
         fields.add(new Http2HeaderField(":path", "/"));
         assertThrows(Exception.class, fields::validate);
     }
+
+    @Test
+    void trailersRejectPseudoHeaders() throws Exception {
+        var fields = new HeaderFields();
+        fields.add(new Http2HeaderField(":method", "GET"));
+        fields.add(new Http2HeaderField("x-trailer", "v"));
+        assertThrows(Http2Exception.class, fields::validateTrailers);
+    }
+
+    @Test
+    void trailersAcceptRegularHeaders() throws Exception {
+        var fields = new HeaderFields();
+        fields.add(new Http2HeaderField("x-trailer", "v"));
+        assertDoesNotThrow(fields::validateTrailers);
+    }
 }

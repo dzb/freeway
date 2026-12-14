@@ -267,4 +267,55 @@ class ObserveTest {
             "timer suffix collision must fail fast");
         rollback.counter("foo_count").increment(); // must not be blocked by the failed timer
     }
+
+    @Test
+    void prometheusFamilyCollisionsAreRejectedEvenWhenLabelsDiffer() {
+        // A histogram family declaration (`# TYPE x histogram`) occupies `x`;
+        // so does a counter/gauge sample `x`. Labels must not hide the clash.
+        MetricsDefault counter = new MetricsDefault();
+        counter.counter("x").increment();
+        assertThrows(IllegalArgumentException.class, () -> counter.histogram("x"),
+            "histogram family x must not coexist with counter x");
+
+        MetricsDefault histogram = new MetricsDefault();
+        histogram.histogram("h").record(Duration.ofMillis(1));
+        assertThrows(IllegalArgumentException.class, () -> histogram.counter("h"),
+            "a plain series must not occupy a histogram family name");
+        assertThrows(IllegalArgumentException.class, () -> histogram.counter("h_count"),
+            "a plain series must not occupy a histogram sample name");
+        assertThrows(IllegalArgumentException.class, () -> histogram.counter("h_bucket"),
+            "a plain series must not occupy a histogram bucket name");
+        assertThrows(IllegalArgumentException.class, () -> histogram.counter("h_sum"),
+            "a plain series must not occupy a histogram sum name");
+        assertThrows(IllegalArgumentException.class, () -> histogram.timer("h"),
+            "a timer's _count family must not collide with histogram h's _count sample");
+
+        MetricsDefault labeled = new MetricsDefault();
+        labeled.counter("a.b", Map.of("route", "/a")).increment();
+        assertThrows(IllegalArgumentException.class,
+            () -> labeled.gauge("a_b", Map.of("route", "/b"), () -> 1),
+            "sanitized family names collide across kinds even with different labels");
+
+        MetricsDefault timer = new MetricsDefault();
+        timer.timer("lat").record(Duration.ofMillis(1));
+        assertThrows(IllegalArgumentException.class, () -> timer.histogram("lat"),
+            "histogram lat's _count sample collides with timer lat's _count family");
+    }
+
+    @Test
+    void labelNamesRenderingIdenticallyInOneSeriesAreRejected() {
+        MetricsDefault reg = new MetricsDefault();
+        assertThrows(IllegalArgumentException.class,
+            () -> reg.counter("hits", Map.of("a-b", "1", "a_b", "2")),
+            "two label names sanitizing to the same Prometheus name must fail fast");
+    }
+
+    @Test
+    void differentLabelMapsRenderingTheSameSeriesAreRejected() {
+        MetricsDefault reg = new MetricsDefault();
+        reg.counter("hits", Map.of("a-b", "1")).increment();
+        assertThrows(IllegalArgumentException.class,
+            () -> reg.counter("hits", Map.of("a_b", "1")).increment(),
+            "two raw label maps that render one series must fail fast");
+    }
 }

@@ -50,4 +50,16 @@ class ErrorResponsesTest {
         assertTrue(ctx.responseBody().contains("\"error\":\"Internal Server Error\""),
             ctx.responseBody());
     }
+
+    @Test
+    void errorDoesNotInheritHandlerSetContentType() throws Exception {
+        TestExchange ctx = new TestExchange();
+        ctx.setHeader("Content-Type", "text/plain");
+
+        ErrorResponses.notFound().write(ctx);
+
+        assertTrue(ctx.responseHeader("Content-Type").startsWith("application/json"),
+            "the JSON error body must be labelled as JSON, got "
+                + ctx.responseHeader("Content-Type"));
+    }
 }

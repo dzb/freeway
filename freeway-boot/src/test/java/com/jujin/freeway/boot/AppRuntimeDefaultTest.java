@@ -180,10 +180,10 @@ class AppRuntimeDefaultTest {
         assertDoesNotThrow(app::start);
 
         assertEquals(
-            List.of("first:start", "closer:start", "first:stop", "closer:stop"),
+            List.of("first:start", "closer:start", "closer:stop", "first:stop"),
             events,
-            "the nested close stops the fully-started hooks; the closing hook is "
-                + "stopped once its own start() returns; later hooks must not start");
+            "the nested close stops the closing hook first, then earlier hooks in "
+                + "reverse order, while the container is still open; later hooks must not start");
         assertEquals(AppState.STOPPED, app.state());
     }
 

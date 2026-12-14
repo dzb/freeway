@@ -30,6 +30,23 @@ class ContainerCloseTest {
     }
 
     @Test
+    void closeFromAWorkerJoinedByAPreDestroyCallbackDoesNotBlock() throws Exception {
+        workerDone = new CountDownLatch(1);
+        callbackSawWorkerDone = false;
+        containerRef = Freeway.create(binder ->
+            binder.bind(CloseWorkerTrigger.class).to(CloseWorkerTrigger.class));
+        CloseWorkerTrigger.target = containerRef;
+        containerRef.get(CloseWorkerTrigger.class);
+
+        containerRef.close();
+
+        assertTrue(callbackSawWorkerDone,
+            "a worker calling close() while the outer close is draining must not "
+                + "block on a monitor the outer close holds across callbacks");
+        assertTrue(workerDone.await(2, TimeUnit.SECONDS));
+    }
+
+    @Test
     void closedContainerRejectsAllLookups() {
         Container container = Freeway.create(
             binder -> binder.bind(Greeter.class).to(GreeterImpl.class));
@@ -295,6 +312,8 @@ class ContainerCloseTest {
     private static CountDownLatch raceEntered;
     private static CountDownLatch raceRelease;
     private static int raceDestroyed;
+    private static CountDownLatch workerDone;
+    private static volatile boolean callbackSawWorkerDone;
 
     interface Greeter {
         String greet();
@@ -379,6 +398,24 @@ class ContainerCloseTest {
         @PreDestroy
         void cleanup() {
             preDestroyFailureObserved = true;
+        }
+    }
+
+    static class CloseWorkerTrigger {
+        static volatile Container target;
+
+        @PreDestroy
+        void cleanup() {
+            Thread worker = new Thread(() -> {
+                target.close();
+                workerDone.countDown();
+            }, "close-worker");
+            worker.start();
+            try {
+                callbackSawWorkerDone = workerDone.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 

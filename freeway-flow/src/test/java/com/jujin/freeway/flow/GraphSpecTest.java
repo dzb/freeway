@@ -524,4 +524,140 @@ class GraphSpecTest {
         assertTrue(failure.getMessage().contains("Multiple START nodes"), failure.getMessage());
     }
 
+    @Test
+    void startAndEndNodesRejectTaskWhenAndData() {
+        IllegalStateException task = assertThrows(IllegalStateException.class,
+            () -> GraphSpec.create("g", s -> {
+                s.entry("s");
+                s.addStart("s").task("@init").linkTo("e");
+                s.addEnd("e");
+            }).create());
+        assertTrue(task.getMessage().contains("START") && task.getMessage().contains("task"),
+            task.getMessage());
+
+        IllegalStateException when = assertThrows(IllegalStateException.class,
+            () -> GraphSpec.create("g", s -> {
+                s.entry("s");
+                s.addStart("s").when("x > 0").linkTo("e");
+                s.addEnd("e");
+            }).create());
+        assertTrue(when.getMessage().contains("when"), when.getMessage());
+
+        IllegalStateException data = assertThrows(IllegalStateException.class,
+            () -> GraphSpec.create("g", s -> {
+                s.entry("s");
+                s.addStart("s").linkTo("e");
+                s.addEnd("e").data(Map.of("k", "v"));
+            }).create());
+        assertTrue(data.getMessage().contains("END") && data.getMessage().contains("data"),
+            data.getMessage());
+    }
+
+    @Test
+    void linksIntoStartAndOutOfEndAreRejected() {
+        IllegalStateException intoStart = assertThrows(IllegalStateException.class,
+            () -> GraphSpec.create("g", s -> {
+                s.entry("s0");
+                s.addStart("s0").linkTo("a");
+                s.addActivity("a").task("@t").linkTo("s");
+                s.addStart("s").linkTo("e");
+                s.addEnd("e");
+            }).create());
+        assertTrue(intoStart.getMessage().contains("START")
+                && intoStart.getMessage().contains("incoming"),
+            intoStart.getMessage());
+
+        IllegalStateException outOfEnd = assertThrows(IllegalStateException.class,
+            () -> GraphSpec.create("g", s -> {
+                s.entry("s");
+                s.addStart("s").linkTo("e");
+                s.addEnd("e").linkTo("a");
+                s.addActivity("a").task("@t").linkTo("e2");
+                s.addEnd("e2");
+            }).create());
+        assertTrue(outOfEnd.getMessage().contains("END")
+                && outOfEnd.getMessage().contains("outgoing"),
+            outOfEnd.getMessage());
+    }
+
+    @Test
+    void entryJoinWithMultipleIncomingLinksIsRejected() {
+        for (NodeType type : List.of(NodeType.INCLUSIVE, NodeType.PARALLEL)) {
+            IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> GraphSpec.create("entry_join", s -> {
+                    s.entry("j");
+                    s.addNode("j", type).task("@noop").linkTo("e");
+                    s.addActivity("a").linkTo("j");
+                    s.addActivity("b").linkTo("j");
+                    s.addEnd("e");
+                }).create());
+            assertTrue(ex.getMessage().contains("'j'") && ex.getMessage().contains("join")
+                    && ex.getMessage().contains("incoming"),
+                ex.getMessage());
+        }
+    }
+
+    @Test
+    void loopMetadataIsValidatedAtBuild() {
+        IllegalStateException nonLoop = assertThrows(IllegalStateException.class,
+            () -> GraphSpec.create("g", s -> {
+                s.entry("s");
+                s.addStart("s").linkTo("a");
+                s.addActivity("a").putMetadata("$for", "item").linkTo("e");
+                s.addEnd("e");
+            }).create());
+        assertTrue(nonLoop.getMessage().contains("LOOP-only"), nonLoop.getMessage());
+
+        IllegalStateException missingIn = assertThrows(IllegalStateException.class,
+            () -> GraphSpec.create("g", s -> {
+                s.entry("l");
+                s.addLoop("l").putMetadata("$for", "item").linkTo("e");
+                s.addEnd("e");
+            }).create());
+        assertTrue(missingIn.getMessage().contains("$in"), missingIn.getMessage());
+
+        IllegalStateException blankFor = assertThrows(IllegalStateException.class,
+            () -> GraphSpec.create("g", s -> {
+                s.entry("l");
+                s.addLoop("l").putMetadata("$for", "  ")
+                    .putMetadata("$in", List.of(1)).linkTo("e");
+                s.addEnd("e");
+            }).create());
+        assertTrue(blankFor.getMessage().contains("$for"), blankFor.getMessage());
+
+        IllegalStateException inWithoutFor = assertThrows(IllegalStateException.class,
+            () -> GraphSpec.create("g", s -> {
+                s.entry("l");
+                s.addLoop("l").putMetadata("$in", List.of(1)).linkTo("e");
+                s.addEnd("e");
+            }).create());
+        assertTrue(inWithoutFor.getMessage().contains("$for"), inWithoutFor.getMessage());
+
+        IllegalStateException malformedRange = assertThrows(IllegalStateException.class,
+            () -> GraphSpec.create("g", s -> {
+                s.entry("l");
+                s.addLoop("l").putMetadata("$for", "item")
+                    .putMetadata("$in", "a...b").linkTo("e");
+                s.addEnd("e");
+            }).create());
+        assertTrue(malformedRange.getMessage().contains("range"),
+            malformedRange.getMessage());
+
+        IllegalStateException malformedIn = assertThrows(IllegalStateException.class,
+            () -> GraphSpec.create("g", s -> {
+                s.entry("l");
+                s.addLoop("l").putMetadata("$for", "item")
+                    .putMetadata("$in", 5).linkTo("e");
+                s.addEnd("e");
+            }).create());
+        assertTrue(malformedIn.getMessage().contains("$in"), malformedIn.getMessage());
+
+        GraphSpec.create("ok", s -> {
+            s.entry("l");
+            s.addLoop("l").putMetadata("$for", "item")
+                .putMetadata("$in", "1...3").linkTo("e");
+            s.addEnd("e");
+        }).create();
+    }
+
 }

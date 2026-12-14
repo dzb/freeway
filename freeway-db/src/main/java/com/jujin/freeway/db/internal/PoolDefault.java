@@ -107,11 +107,13 @@ public final class PoolDefault implements Pool {
             }
             PooledConnectionImpl conn = idle.pollFirst();
             if (conn != null) {
-                // A freshly returned connection skips the full health check,
-                // but must still not be closed at the JDBC level.
+                // A freshly returned connection skips the network health
+                // check, but maxLifetime and physical closure still apply —
+                // they are local checks and an expired connection must never
+                // be handed out just because it was returned moments ago.
                 if (
-                    (conn.isFresh(FRESH_IDLE_THRESHOLD) && !isClosed(conn)) ||
-                    isValid(conn)
+                    isAlive(conn) &&
+                    (conn.isFresh(FRESH_IDLE_THRESHOLD) || healthCheck(conn))
                 ) {
                     handOut(conn, waitStart);
                     success = true;
@@ -515,7 +517,15 @@ public final class PoolDefault implements Pool {
     }
 
     private int healthCheckTimeoutSeconds() {
-        return (int) Math.max(1, (config.healthCheckTimeout().toMillis() + 999) / 1000);
+        return timeoutSeconds(config.healthCheckTimeout());
+    }
+
+    private int connectionTimeoutSeconds() {
+        return timeoutSeconds(config.connectionTimeout());
+    }
+
+    private static int timeoutSeconds(Duration timeout) {
+        return (int) Math.max(1, (timeout.toMillis() + 999) / 1000);
     }
 
     private PooledConnectionImpl createConnection() {
@@ -525,9 +535,11 @@ public final class PoolDefault implements Pool {
             // driver's default (login timeout 0 = infinite). A dial that
             // outlives connectionTimeout would hold its pool permit the whole
             // time and stall every queued borrower behind the fair semaphore.
-            // DriverManager.setLoginTimeout is process-global — acceptable,
-            // since a hung connect is pathological in every case.
-            DriverManager.setLoginTimeout(healthCheckTimeoutSeconds());
+            // DriverManager.setLoginTimeout is process-global (JDBC has no
+            // portable per-connection login timeout), so pools share the last
+            // value written here; callers that need a per-pool bound can put
+            // a driver-specific login/socket timeout in the JDBC URL/properties.
+            DriverManager.setLoginTimeout(connectionTimeoutSeconds());
             Properties properties = new Properties();
             properties.setProperty("user", config.username());
             properties.setProperty("password", config.password());
@@ -559,10 +571,6 @@ public final class PoolDefault implements Pool {
         }
     }
 
-    private boolean isValid(PooledConnectionImpl conn) {
-        return isAlive(conn) && healthCheck(conn);
-    }
-
     private boolean isAlive(PooledConnectionImpl conn) {
         // maxIdleTime deliberately does NOT apply here: lastReturned is only
         // refreshed on release, so a connection legitimately borrowed longer
@@ -581,14 +589,6 @@ public final class PoolDefault implements Pool {
             return !conn.connection().isClosed();
         } catch (SQLException e) {
             return false;
-        }
-    }
-
-    private boolean isClosed(PooledConnectionImpl pooled) {
-        try {
-            return pooled.connection().isClosed();
-        } catch (SQLException e) {
-            return true;
         }
     }
 

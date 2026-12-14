@@ -23,9 +23,9 @@
  *       behaviour) with {@link HttpExchange}/{@link HttpExchangeSupport} and
  *       the exchange faces {@link HttpRequest}, {@link HttpResponse},
  *       {@link RequestView} (the read-only projection shared with a
- *       WebSocket session), {@link ExchangeMeta} and its
- *       {@link ExchangeMetaImpl} (per-exchange state, constructed
- *       directly rather than looked up). During handle this half is the only
+ *       WebSocket session), {@link ExchangeMeta} and its internal
+ *       implementation (per-exchange state, constructed directly rather than
+ *       looked up). During handle this half is the only
  *       crossing between a pipeline and a transport.</li>
  *   <li><strong>The TLS contract</strong> — {@link SslConfig} (key material
  *       resolution the engines share) and {@link SslContexts} (context
@@ -43,5 +43,10 @@
  * {@code body}, {@code websocket}, {@code sse}, {@code staticfile},
  * {@code event}) are the application-facing DSL: they lean on this
  * vocabulary but never on {@code engine}.</p>
+ *
+ * <p>The deliberate dependency cycles between this contract package and the
+ * feature packages are recorded in {@code docs/design/http-package-boundaries.md};
+ * moving {@code HttpModule} alone would not make this package a pure contract
+ * surface.</p>
  */
 package com.jujin.freeway.http;

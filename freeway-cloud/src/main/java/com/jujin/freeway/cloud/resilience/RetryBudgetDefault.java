@@ -15,9 +15,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class RetryBudgetDefault implements RetryBudget {
 
-    /** Library default, shared with the config layer via {@link ConfigKeys}. */
-    public static final int DEFAULT_CAPACITY = 20;
-
     private final int capacity;
     private final AtomicInteger tokens;
 
@@ -30,9 +27,9 @@ public final class RetryBudgetDefault implements RetryBudget {
         this.tokens = new AtomicInteger(capacity);
     }
 
-    /** The framework default: {@link #DEFAULT_CAPACITY} tokens per service. */
+    /** The framework default tokens-per-service from the config key table. */
     public static RetryBudgetDefault withDefaults() {
-        return new RetryBudgetDefault(ResilienceModule.ConfigKeys.RPC_RETRY_BUDGET_DEFAULT);
+        return new RetryBudgetDefault(ResilienceDefaults.RETRY_BUDGET_DEFAULT);
     }
 
     @Override

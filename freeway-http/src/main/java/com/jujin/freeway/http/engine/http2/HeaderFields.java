@@ -84,6 +84,18 @@ final class HeaderFields {
             throw new Http2Exception(Http2ErrorCode.PROTOCOL_ERROR);
     }
 
+    /** Validates a trailing header block (RFC 9113 §8.1.2.2): field-level
+     *  rules already ran in {@link #add}, and pseudo-header fields are
+     *  forbidden in trailers. */
+    public void validateTrailers() throws IOException {
+        for (var field : fields) {
+            if (field.isPseudoHeader()) {
+                throw new Http2Exception(Http2ErrorCode.PROTOCOL_ERROR,
+                    "Pseudo-header in trailing header block: " + field.name);
+            }
+        }
+    }
+
     /** Rejects :path values that do not match HTTP/1.1 origin-form rules:
      *  must start with "/" ("*" only for OPTIONS), no authority-form
      *  ("//host/...") or absolute-form ("scheme://..."), no whitespace or

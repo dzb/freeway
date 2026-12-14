@@ -45,6 +45,9 @@ class JULEnhancerCapabilitiesTest {
         "freeway.log.file.cap.logger",
         "freeway.log.file.cap.level",
         "freeway.log.file.cap.flush-interval",
+        "freeway.log.file.audit.path",
+        "freeway.log.file.audit.logger",
+        "freeway.log.file.audit.flush-interval",
         "freeway.log.file.ws.path",
         "freeway.log.file.ws.logger",
         "freeway.log.file.ws.flush-interval");
@@ -79,6 +82,59 @@ class JULEnhancerCapabilitiesTest {
                 .orElseThrow(() -> new AssertionError("console handler expected"));
             assertInstanceOf(SimpleFormatter.class, console.getFormatter(),
                 "format=simple is the opt-out: JUL's own formatter stays");
+        } finally {
+            removeAll(root);
+            for (Handler handler : saved) {
+                root.addHandler(handler);
+            }
+        }
+    }
+
+    @Test
+    void simpleFormatAppliesToDefaultAndNamedFileHandlers(@TempDir Path tempDir)
+            throws IOException {
+        Logger root = Logger.getLogger("");
+        Handler[] saved = root.getHandlers();
+        Path defaultLog = tempDir.resolve("simple-default.log");
+        Path namedLog = tempDir.resolve("simple-named.log");
+        try {
+            removeAll(root);
+            System.setProperty("freeway.log.format", "simple");
+            System.setProperty("freeway.log.file", defaultLog.toString());
+            System.setProperty("freeway.log.file.flush-interval", "0");
+            System.setProperty("freeway.log.files", "audit");
+            System.setProperty("freeway.log.file.audit.path", namedLog.toString());
+            System.setProperty("freeway.log.file.audit.logger", "com.example.audit");
+            System.setProperty("freeway.log.file.audit.flush-interval", "0");
+            JULEnhancer.configure();
+
+            Handler defaultFile = Arrays.stream(root.getHandlers())
+                .filter(JULFileHandler.class::isInstance)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("default file handler expected"));
+            assertInstanceOf(SimpleFormatter.class, defaultFile.getFormatter(),
+                "format=simple must replace the default file handler's formatter");
+
+            Handler namedFile = Arrays.stream(
+                    Logger.getLogger("com.example.audit").getHandlers())
+                .filter(JULFileHandler.class::isInstance)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("named file handler expected"));
+            assertInstanceOf(SimpleFormatter.class, namedFile.getFormatter(),
+                "format=simple must replace the named file handler's formatter");
+
+            // A late re-attachment recreates the handler; the opt-out must
+            // still apply to the fresh one.
+            Logger audit = Logger.getLogger("com.example.audit");
+            audit.removeHandler(namedFile);
+            namedFile.close();
+            JULEnhancer.applyNamedFileConfigs();
+            Handler reattached = Arrays.stream(audit.getHandlers())
+                .filter(JULFileHandler.class::isInstance)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("reattached named file handler expected"));
+            assertInstanceOf(SimpleFormatter.class, reattached.getFormatter(),
+                "late re-attachment must keep format=simple on the named file");
         } finally {
             removeAll(root);
             for (Handler handler : saved) {

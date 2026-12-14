@@ -2,14 +2,16 @@ package com.jujin.freeway.cloud.event;
 
 import com.jujin.freeway.boot.AppRuntime;
 import com.jujin.freeway.boot.FreewayApp;
-import com.jujin.freeway.cloud.CloudModule.ConfigKeys;
+import com.jujin.freeway.cloud.CloudKeys;
 import com.jujin.freeway.cloud.event.internal.PeerAddress;
 import com.jujin.freeway.http.HttpModule;
 import com.jujin.freeway.http.HttpServer;
 import com.jujin.freeway.ioc.ModuleEx;
 
+import java.lang.reflect.Field;
 import java.net.ServerSocket;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -156,6 +158,31 @@ class PeerConnectorReconnectTest {
             int attempts = connector.backoffAttempts(PeerAddress.parse(peer));
             assertTrue(attempts <= 10,
                 "re-dials must be paced, got " + attempts + " attempts in ~2s");
+        } finally {
+            connector.close();
+        }
+    }
+
+    @Test
+    void aSynchronousConnectFailureDoesNotLeakASessionHandler() throws Exception {
+        PeerConnector connector = new PeerConnector(new PeerHub(),
+            PeerConnector.Options.defaults().withBackoff(20, 50));
+        try {
+            String badPeer = "bad host:8080";
+            connector.start(List.of(badPeer));
+            PeerAddress peer = PeerAddress.parse(badPeer);
+            long deadline = System.currentTimeMillis() + 5000;
+            while (System.currentTimeMillis() < deadline
+                    && connector.backoffAttempts(peer) < 2) {
+                Thread.sleep(10);
+            }
+            assertTrue(connector.backoffAttempts(peer) >= 2,
+                "the malformed peer must be retried and advance its backoff");
+
+            Field sessions = PeerConnector.class.getDeclaredField("sessions");
+            sessions.setAccessible(true);
+            assertTrue(((Set<?>) sessions.get(connector)).isEmpty(),
+                "a connect that fails before buildAsync must not leave its handler in sessions");
         } finally {
             connector.close();
         }

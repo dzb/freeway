@@ -92,9 +92,10 @@ public final class ScopedCache {
     /**
      * Inside a cache window, returns the cached value for {@code key},
      * creating it via {@code factory} on first access. Outside a window —
-     * including other threads, since {@link ScopedValue} does not propagate —
-     * creates and returns without caching and without cleanup registration;
-     * the caller owns the value and its lifecycle.
+     * including other threads, since {@link ScopedValue} does not propagate;
+     * use {@link ScopeSession#wrap} for a worker that should see the submitting
+     * window — creates and returns without caching and without cleanup
+     * registration; the caller owns the value and its lifecycle.
      */
     @SuppressWarnings("unchecked")
     public static <V> V computeIfAbsent(Object key, Supplier<V> factory) {

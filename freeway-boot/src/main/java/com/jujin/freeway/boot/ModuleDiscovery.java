@@ -3,8 +3,10 @@ package com.jujin.freeway.boot;
 import com.jujin.freeway.ioc.ModuleDeclaration;
 import com.jujin.freeway.ioc.ModuleEx;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
@@ -37,22 +39,59 @@ final class ModuleDiscovery {
      */
     static List<ModuleDeclaration> fill(
             List<ModuleDeclaration> declarations, ClassLoader loader) {
-        Set<Class<?>> known = declaredClasses(declarations);
-        List<ModuleDeclaration> discovered = new ArrayList<>();
+        Set<Class<?>> declared = declaredClasses(declarations);
+        List<ModuleDeclaration> candidates = new ArrayList<>();
         try {
             for (ModuleEx module : ServiceLoader.load(ModuleEx.class, loader)) {
                 ModuleDeclaration declaration = ModuleDeclaration.of(module);
-                if (!known.add(declaration.type())) {
+                if (declared.contains(declaration.type())) {
                     LOG.debug("Ignoring discovered module already declared: {}",
                         declaration.name());
                     continue;
                 }
-                discovered.add(declaration);
+                candidates.add(declaration);
             }
         } catch (ServiceConfigurationError ex) {
             throw new IllegalStateException(
                 "Failed to load a ServiceLoader-discovered ModuleEx provider (classloader: "
                     + loader + ")", ex);
+        }
+
+        // A discovered bundle may declare another discovered provider through
+        // @SubModule. Resolve the whole candidate set before deciding: the
+        // bundle supplies its submodule regardless of which class the
+        // ServiceLoader listed first.
+        Map<Class<?>, Set<Class<?>>> bundles = new HashMap<>();
+        List<ModuleDeclaration> eligible = new ArrayList<>();
+        for (ModuleDeclaration candidate : candidates) {
+            Set<Class<?>> submodules = submodules(candidate);
+            if (containsAny(submodules, declared)) {
+                LOG.debug("Ignoring discovered bundle whose submodule is already declared: {}",
+                    candidate.name());
+                continue;
+            }
+            bundles.put(candidate.type(), submodules);
+            eligible.add(candidate);
+        }
+        Set<Class<?>> suppliedByBundles = new HashSet<>();
+        bundles.forEach((type, submodules) -> {
+            for (Class<?> submodule : submodules) {
+                if (!submodule.equals(type)) {
+                    suppliedByBundles.add(submodule);
+                }
+            }
+        });
+        List<ModuleDeclaration> discovered = new ArrayList<>();
+        Set<Class<?>> added = new HashSet<>();
+        for (ModuleDeclaration candidate : eligible) {
+            if (suppliedByBundles.contains(candidate.type())) {
+                LOG.debug("Ignoring discovered module supplied by a discovered bundle: {}",
+                    candidate.name());
+                continue;
+            }
+            if (added.add(candidate.type())) {
+                discovered.add(candidate);
+            }
         }
         if (discovered.isEmpty()) {
             return declarations;
@@ -83,6 +122,32 @@ final class ModuleDiscovery {
             collectBundles(declaration.type(), known);
         }
         return known;
+    }
+
+    private static Set<Class<?>> submodules(ModuleDeclaration declaration) {
+        Set<Class<?>> found = new HashSet<>();
+        collectSubmodules(declaration, found);
+        return found;
+    }
+
+    private static void collectSubmodules(ModuleDeclaration declaration, Set<Class<?>> found) {
+        if (!declaration.hasStableType()) {
+            return;
+        }
+        for (Class<? extends ModuleEx> submodule : declaration.submodules()) {
+            if (found.add(submodule)) {
+                collectSubmodules(ModuleDeclaration.of(submodule), found);
+            }
+        }
+    }
+
+    private static boolean containsAny(Set<Class<?>> classes, Set<Class<?>> candidates) {
+        for (Class<?> type : classes) {
+            if (candidates.contains(type)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void collectBundles(Class<? extends ModuleEx> type, Set<Class<?>> known) {

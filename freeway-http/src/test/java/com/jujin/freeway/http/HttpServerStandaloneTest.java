@@ -1,5 +1,9 @@
 package com.jujin.freeway.http;
 
+import java.io.InputStream;
+import java.net.URL;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.file.Path;
@@ -17,6 +21,7 @@ import com.jujin.freeway.http.filter.CorsFilter;
 import com.jujin.freeway.http.filter.HealthFilter;
 import com.jujin.freeway.http.filter.HttpFilter;
 import com.jujin.freeway.http.route.Route;
+import com.jujin.freeway.http.staticfile.StaticResourceMount;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -147,6 +152,92 @@ class HttpServerStandaloneTest {
                     + "continuing the chain");
         } finally {
             server.stop();
+        }
+    }
+
+    @Test
+    void vanishingStaticAssetAfterProbeFallsThroughToRoute() throws Exception {
+        var loader = new VanishingResourceClassLoader("assets/app.js");
+        var original = Thread.currentThread().getContextClassLoader();
+        StaticResourceMount mount;
+        Thread.currentThread().setContextClassLoader(loader);
+        try {
+            mount = StaticResourceMount.classpath("/assets", "assets")
+                .withRouteFallback(true);
+        } finally {
+            Thread.currentThread().setContextClassLoader(original);
+        }
+
+        var capturing = new CapturingEngine();
+        var server = HttpServer.create(capturing, loopback(),
+            HttpPipeline.of(Route.get("/assets/app.js",
+                ctx -> ctx.sendText(200, "route")))
+                .withStaticFiles(mount));
+        server.start();
+        try {
+            var ctx = new TestExchange("GET", "/assets/app.js");
+            capturing.handler.handle(ctx);
+
+            assertEquals(200, ctx.status());
+            assertEquals("route", ctx.responseBody(),
+                "a serve() miss after hasResource() must continue to the route chain");
+        } finally {
+            server.stop();
+        }
+    }
+
+    /** Captures the compiled exchange handler so dispatch can be driven without a socket. */
+    private static final class CapturingEngine implements HttpEngine {
+        ExchangeHandler handler;
+
+        @Override
+        public HttpServerHandle start(HttpServerConfig config, ExchangeHandler handler) {
+            this.handler = handler;
+            return new HttpServerHandle() {
+                @Override public String host() { return "127.0.0.1"; }
+                @Override public int port() { return 1; }
+                @Override public void close() {}
+            };
+        }
+
+        @Override
+        public boolean isSecure() {
+            return false;
+        }
+    }
+
+    /** A classpath resource that disappears after its metadata probe. */
+    private static final class VanishingResourceClassLoader extends ClassLoader {
+        private final String resourceName;
+        private final AtomicInteger calls = new AtomicInteger();
+
+        VanishingResourceClassLoader(String resourceName) {
+            this.resourceName = resourceName;
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public URL getResource(String name) {
+            if (!resourceName.equals(name) || calls.getAndIncrement() != 0) {
+                return null;
+            }
+            try {
+                return new URL(null, "memory:/" + name, new URLStreamHandler() {
+                    @Override
+                    protected URLConnection openConnection(URL url) {
+                        return new URLConnection(url) {
+                            @Override public void connect() {}
+                            @Override public long getContentLengthLong() { return 5; }
+                            @Override public long getLastModified() { return 0; }
+                            @Override public InputStream getInputStream() {
+                                return InputStream.nullInputStream();
+                            }
+                        };
+                    }
+                });
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
         }
     }
 }

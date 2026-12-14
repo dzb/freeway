@@ -67,6 +67,9 @@ public record ErrorResponse(
         for (Map.Entry<String, String> header : headers.entrySet()) {
             response.setHeader(header.getKey(), header.getValue());
         }
+        // The error body is always JSON: a handler's Content-Type from the
+        // failed response must not relabel it.
+        response.setHeader("Content-Type", MediaTypes.JSON_UTF8);
         response.sendJson(status, body());
     }
 }

@@ -72,6 +72,7 @@ public final class SseEmitter implements AutoCloseable {
 
     /** Writes a single SSE event to the output stream with full event metadata. */
     public void send(SseEvent event) throws IOException {
+        if (closed) return;
         Objects.requireNonNull(event, "event");
         validateField(event.id(), "id");
         validateField(event.event(), "event");

@@ -72,6 +72,24 @@ class OverrideFileTierTest {
     }
 
     @Test
+    void profileVariantOverrideIsNotANamedDuplicate(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("application.properties"), "app.name=base\n");
+        Files.writeString(dir.resolve("application-dev.properties"), "app.name=variant\n");
+        List<String> warnings = captureWarnings(() -> {
+            AppConfigDefault config = new AppConfigDefault(
+                new ConfigCascade.Sources(Map.of(), Map.of(), Map.of(), List.of("dev")),
+                ConfigFilePlan.full(dir, List.of("dev")));
+            try {
+                assertEquals("variant", fileValue(config, "app.name"));
+            } finally {
+                config.close();
+            }
+        });
+        assertTrue(warnings.stream().noneMatch(w -> w.contains("app.name")),
+            "the profile variant intentionally overrides its base: " + warnings);
+    }
+
+    @Test
     void aLogKeyInAnOverrideFileIsNamedAsHavingNoEffect(@TempDir Path dir) throws Exception {
         // The working-directory files are invisible to logging: it reads -D,
         // the environment and the classpath baseline before this tier exists.
@@ -220,6 +238,9 @@ class OverrideFileTierTest {
     void unreadableOverrideFileFailsInsteadOfDroppingItsKeys(@TempDir Path dir) throws Exception {
         Assumptions.assumeFalse("root".equals(System.getProperty("user.name")),
             "root reads a file with no permissions");
+        Assumptions.assumeTrue(
+            dir.getFileSystem().supportedFileAttributeViews().contains("posix"),
+            "test needs POSIX file permissions");
         Path file = Files.writeString(
             dir.resolve("application.properties"), "app.name=demo\n");
         Files.setPosixFilePermissions(file, Set.of());

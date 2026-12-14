@@ -120,20 +120,29 @@ public final class WebSocketConnection implements WebSocketTransport {
 
     @Override
     public void close(int code, String reason) throws IOException {
-        synchronized (writeLock) {
-            if (!open) return;
-            var closePayload = buildClosePayload(code, reason);
-            closeCode = code;
-            closeReason = reason == null ? "" : reason;
-            open = false;
-            WebSocketReadLoop.writeFrame(out,
-                new WebSocketFrame(OpCode.Close, true, closePayload));
-        }
-        // Wake the blocking read loop so a server-initiated close does not
-        // leave the session thread parked until the peer responds.
+        boolean initiated = false;
         try {
-            in.close();
-        } catch (IOException ignored) {}
+            synchronized (writeLock) {
+                if (!open) return;
+                var closePayload = buildClosePayload(code, reason);
+                closeCode = code;
+                closeReason = reason == null ? "" : reason;
+                open = false;
+                initiated = true;
+                WebSocketReadLoop.writeFrame(out,
+                    new WebSocketFrame(OpCode.Close, true, closePayload));
+            }
+        } finally {
+            if (initiated) {
+                // Wake the blocking read loop so a server-initiated close does
+                // not leave the session thread parked until the peer responds.
+                // Must run even when the close-frame write failed: otherwise a
+                // read loop with no socket timeout would park forever.
+                try {
+                    in.close();
+                } catch (IOException ignored) {}
+            }
+        }
     }
 
     // --- package-private, used by the read loop ---

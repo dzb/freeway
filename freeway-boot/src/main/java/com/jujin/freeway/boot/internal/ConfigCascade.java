@@ -156,9 +156,18 @@ public final class ConfigCascade {
      * @param origin where the value came from — part of the message
      */
     static void warnAboutBootstrapKeys(String origin, Map<String, String> values) {
+        warnAboutBootstrapKeys(origin, values, null);
+    }
+
+    static void warnAboutBootstrapKeys(
+        String origin, Map<String, String> values, java.util.Set<String> warned
+    ) {
         for (String key : BOOTSTRAP_ONLY_KEYS) {
             String value = values.get(key);
             if (value != null) {
+                if (warned != null && !warned.add(origin + "\u0000" + key)) {
+                    continue;
+                }
                 LOG.warn(
                     "{} is bootstrap-only (-D{} or {}) — ignoring \"{}\" from {}",
                     key, key, EnvKeys.name(key), value, origin);

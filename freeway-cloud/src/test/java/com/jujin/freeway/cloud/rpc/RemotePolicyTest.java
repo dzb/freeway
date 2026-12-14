@@ -23,6 +23,14 @@ class RemotePolicyTest {
         int call();
     }
 
+    interface BasePolicyApi {
+        int inherited();
+    }
+
+    @RemotePolicy(timeoutMillis = 77, maxAttempts = 1)
+    interface InheritedPolicyApi extends BasePolicyApi {
+    }
+
     @Test
     void methodAnnotationOverridesTheFactoryBounds() {
         RecordingClient http = new RecordingClient();
@@ -46,6 +54,19 @@ class RemotePolicyTest {
             .build(TypedApi.class);
 
         assertEquals(1, api.call());
+        assertEquals(1, http.maxAttempts);
+        assertEquals(Duration.ofMillis(77), http.deadline);
+    }
+
+    @Test
+    void interfaceAnnotationAppliesToMethodsInheritedFromSuperinterfaces() {
+        RecordingClient http = new RecordingClient();
+        InheritedPolicyApi api = RemoteProxyFactory.of(new RemoteCaller(http, new JsonCodecDefault()))
+            .withServiceId("svc")
+            .withMapping("m")
+            .build(InheritedPolicyApi.class);
+
+        assertEquals(1, api.inherited());
         assertEquals(1, http.maxAttempts);
         assertEquals(Duration.ofMillis(77), http.deadline);
     }

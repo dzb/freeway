@@ -6,6 +6,7 @@ import com.jujin.freeway.db.PoolStats;
 import com.jujin.freeway.db.PoolConfig;
 import com.jujin.freeway.db.SqlException;
 import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.Driver;
@@ -13,6 +14,7 @@ import java.sql.DriverManager;
 import java.sql.DriverPropertyInfo;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -25,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -108,6 +111,118 @@ class PoolDefaultTest {
             pool.release(second);
         } finally {
             pool.close();
+        }
+    }
+
+    @Test
+    void freshIdleConnectionPastMaxLifetimeIsReplaced() throws Exception {
+        var config = new PoolConfig(
+            "jdbc:h2:mem:pool_fresh_expired;DB_CLOSE_DELAY=-1", "sa", "",
+            1, 0,
+            Duration.ofSeconds(5),
+            Duration.ofHours(1),   // maxLifetime
+            Duration.ofMinutes(5), // maxIdleTime
+            Duration.ofHours(1),   // keep the cleaner asleep for this test
+            null,
+            Duration.ofSeconds(3),
+            PoolConfig.DEFAULT_QUERY_TIMEOUT
+        );
+        PoolDefault pool = new PoolDefault(config);
+        try {
+            PooledConnection first = pool.borrow();
+            Connection physical = first.connection();
+            PooledConnectionImpl pooled = ((PoolDefault.Handle) first).pooled;
+            pool.release(first); // idle and fresh (lastReturned is now)
+            Field createdAt = PooledConnectionImpl.class.getDeclaredField("createdAt");
+            createdAt.setAccessible(true);
+            createdAt.set(pooled, Instant.now().minus(Duration.ofHours(2)));
+
+            PooledConnection second = pool.borrow();
+            try {
+                assertNotSame(physical, second.connection(),
+                    "a fresh idle connection past maxLifetime must be replaced, not reused");
+            } finally {
+                pool.release(second);
+            }
+            assertEquals(1, pool.stats().total());
+        } finally {
+            pool.close();
+        }
+    }
+
+    @Test
+    void loginTimeoutUsesConnectionTimeout() throws Exception {
+        AtomicInteger observedLoginTimeout = new AtomicInteger(-1);
+        Driver driver = new Driver() {
+            @Override
+            public Connection connect(String url, Properties info) {
+                if (!acceptsURL(url)) {
+                    return null;
+                }
+                observedLoginTimeout.set(DriverManager.getLoginTimeout());
+                return connectionProxy(new AtomicInteger());
+            }
+
+            @Override
+            public boolean acceptsURL(String url) {
+                return url != null && url.startsWith("jdbc:freeway-login:");
+            }
+
+            @Override
+            public DriverPropertyInfo[] getPropertyInfo(String url, Properties info) {
+                return new DriverPropertyInfo[0];
+            }
+
+            @Override
+            public int getMajorVersion() {
+                return 1;
+            }
+
+            @Override
+            public int getMinorVersion() {
+                return 0;
+            }
+
+            @Override
+            public boolean jdbcCompliant() {
+                return false;
+            }
+
+            @Override
+            public Logger getParentLogger() {
+                return Logger.getLogger("test");
+            }
+        };
+
+        int previousLoginTimeout = DriverManager.getLoginTimeout();
+        DriverManager.registerDriver(driver);
+        try {
+            var config = new PoolConfig(
+                "jdbc:freeway-login:test", "sa", "",
+                1, 0,
+                Duration.ofSeconds(2), // connectionTimeout
+                Duration.ofMinutes(30),
+                Duration.ofMinutes(5),
+                Duration.ofHours(1),
+                null,
+                Duration.ofSeconds(1), // healthCheckTimeout — must not set the dial bound
+                PoolConfig.DEFAULT_QUERY_TIMEOUT
+            );
+            PoolDefault pool = new PoolDefault(config);
+            try {
+                PooledConnection conn = pool.borrow();
+                try {
+                    assertEquals(2, observedLoginTimeout.get(),
+                        "DriverManager login timeout must derive from connectionTimeout, not healthCheckTimeout");
+                } finally {
+                    pool.release(conn);
+                }
+            } finally {
+                pool.close();
+            }
+        } finally {
+            DriverManager.deregisterDriver(driver);
+            DriverManager.setLoginTimeout(previousLoginTimeout);
         }
     }
 

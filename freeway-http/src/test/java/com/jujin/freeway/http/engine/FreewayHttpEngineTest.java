@@ -44,6 +44,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
@@ -1280,6 +1282,95 @@ class FreewayHttpEngineTest {
                 "TLS protocol must be negotiated: " + resp.body());
         } finally {
             server.stop();
+        }
+    }
+
+    @Test
+    void tlsPriPrefaceKeepsTlsStateAndH2cUpgradeIsRejected(@TempDir Path tempDir)
+            throws Exception {
+        Path keystore = generateKeyStore(tempDir);
+        var secureSeen = new AtomicInteger();
+        var sessionSeen = new AtomicInteger();
+        var engine = new FreewayHttpEngine(
+            FreewayHttpEngine.Deps.defaults(new JsonCodecDefault(), new CoercerDefault()),
+            FreewayHttpEngine.Options.defaults().withSsl(serverSslContext(keystore), false));
+        var handle = engine.start(TestServerConfig.loopback(), ctx -> {
+            if (ctx.isSecure()) secureSeen.set(1);
+            if (ctx.sslSession() != null) sessionSeen.set(1);
+            ctx.sendText(200, "ok");
+        });
+        try {
+            // A TLS connection that switches to HTTP/2 via the PRI preface
+            // (instead of ALPN) must keep its TLS identity.
+            byte[] preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+                .getBytes(StandardCharsets.US_ASCII);
+            try (SSLSocket ssl = (SSLSocket) trustAllSslContext().getSocketFactory()
+                    .createSocket("127.0.0.1", handle.port())) {
+                ssl.setSoTimeout(5000);
+                SSLParameters params = ssl.getSSLParameters();
+                params.setApplicationProtocols(new String[]{"http/1.1"});
+                ssl.setSSLParameters(params);
+                ssl.startHandshake();
+                var out = ssl.getOutputStream();
+                out.write(preface);
+                out.flush();
+
+                byte[] settingsHeader = new byte[9];
+                TestRawHttp.readFully(ssl.getInputStream(), settingsHeader);
+                int settingsLen = ((settingsHeader[0] & 0xff) << 16)
+                    | ((settingsHeader[1] & 0xff) << 8)
+                    | (settingsHeader[2] & 0xff);
+                TestRawHttp.readFully(ssl.getInputStream(), new byte[settingsLen]);
+
+                // GET / with :scheme https; END_HEADERS | END_STREAM.
+                byte[] block = new byte[] {
+                    (byte) 0x82, (byte) 0x84, (byte) 0x87,
+                    (byte) 0x41, 0x09, 'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't'
+                };
+                out.write(new byte[] {
+                    (byte) ((block.length >> 16) & 0xff),
+                    (byte) ((block.length >> 8) & 0xff),
+                    (byte) (block.length & 0xff),
+                    0x1, 0x5,
+                    0, 0, 0, 1
+                });
+                out.write(block);
+                out.flush();
+
+                assertTrue(TestRawHttp.waitForStatus200(
+                        ssl.getInputStream(), 1, 5000),
+                    "TLS PRI connection must serve HTTP/2 stream 1");
+                assertEquals(1, secureSeen.get(),
+                    "HTTP/2 over a TLS PRI connection must report isSecure() == true");
+                assertEquals(1, sessionSeen.get(),
+                    "HTTP/2 over a TLS PRI connection must expose the TLS session");
+            }
+
+            // h2c upgrade is cleartext-only: over TLS the request must stay
+            // HTTP/1.1 instead of switching protocols.
+            try (SSLSocket ssl = (SSLSocket) trustAllSslContext().getSocketFactory()
+                    .createSocket("127.0.0.1", handle.port())) {
+                ssl.setSoTimeout(5000);
+                SSLParameters params = ssl.getSSLParameters();
+                params.setApplicationProtocols(new String[]{"http/1.1"});
+                ssl.setSSLParameters(params);
+                ssl.startHandshake();
+                ssl.getOutputStream().write(
+                    ("GET /plain HTTP/1.1\r\nHost: localhost\r\n"
+                        + "Connection: Upgrade, HTTP2-Settings\r\n"
+                        + "Upgrade: h2c\r\n"
+                        + "HTTP2-Settings: AAMAAABk\r\n\r\n")
+                        .getBytes(StandardCharsets.US_ASCII));
+                ssl.getOutputStream().flush();
+                String response = readHttpResponse(ssl);
+                assertEquals(200, TestRawHttp.statusOf(response),
+                    "h2c upgrade over TLS must be rejected and served as HTTP/1.1: "
+                        + response);
+                assertFalse(response.startsWith("HTTP/1.1 101"),
+                    "a TLS connection must not be switched to h2c: " + response);
+            }
+        } finally {
+            handle.close();
         }
     }
 

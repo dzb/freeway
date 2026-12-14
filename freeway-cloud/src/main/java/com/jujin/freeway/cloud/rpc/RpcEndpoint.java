@@ -90,9 +90,12 @@ public final class RpcEndpoint {
             return;
         }
 
+        // Read the body outside the decode boundary: BodyTooLargeException is a
+        // RuntimeException raised by the HTTP size limiter and must reach the
+        // server's error mapper (413), not become a malformed-argument 400.
+        byte[] rawBody = ctx.body();
         Object[] args;
         try {
-            byte[] rawBody = ctx.body();
             args = decodeArgs(new String(rawBody, StandardCharsets.UTF_8),
                 entry.method(), codec);
         } catch (RuntimeException e) {

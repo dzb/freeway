@@ -11,7 +11,9 @@ url = "../vendor"
 
 [deps]
 "org.slf4j:slf4j-api" = "2.0.18"
-"com.h2database:h2" = "2.5.250"
 
 "freeway-commons" = "cascade:2.0.3"
 "freeway-ioc" = "cascade:2.0.3"
+
+[deps-dev]
+"com.h2database:h2" = "2.5.250"

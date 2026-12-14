@@ -477,6 +477,20 @@ class ConfigCascadeTest {
     }
 
     @Test
+    void bootstrapKeyNoticeIsDedupedPerOriginOnReload() {
+        var warned = new java.util.HashSet<String>();
+        List<String> warnings = captureWarnings(() -> {
+            ConfigCascade.warnAboutBootstrapKeys(
+                "application.properties", Map.of("freeway.env.prefix", "APP_"), warned);
+            ConfigCascade.warnAboutBootstrapKeys(
+                "application.properties", Map.of("freeway.env.prefix", "APP_"), warned);
+        });
+        assertEquals(1, warnings.stream()
+            .filter(w -> w.contains("freeway.env.prefix"))
+            .count());
+    }
+
+    @Test
     void multipleProfilesParseInOrder() {
         ConfigCascade.Sources sources = ConfigCascade.loadLayers(
             Thread.currentThread().getContextClassLoader(),

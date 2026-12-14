@@ -41,6 +41,8 @@ final class ReadinessGate implements AutoCloseable {
 
     /** How often a warming dependency is re-asked. */
     private static final Duration RETRY = Duration.ofSeconds(1);
+    /** Bound on waiting for a closing gate thread before deregistration proceeds. */
+    private static final long CLOSE_JOIN_MILLIS = 2_000;
 
     private final List<CloudHealthContributor> checks;
     private final ReadinessAwareRegistry registry;
@@ -54,9 +56,9 @@ final class ReadinessGate implements AutoCloseable {
 
     private ReadinessGate(List<CloudHealthContributor> checks, ReadinessAwareRegistry registry,
                           List<ServiceInstance> instances, MemberState state, Duration retry) {
-        this.checks = checks;
+        this.checks = List.copyOf(checks);
         this.registry = registry;
-        this.instances = instances;
+        this.instances = List.copyOf(instances);
         this.state = state;
         this.retry = retry;
     }
@@ -70,8 +72,13 @@ final class ReadinessGate implements AutoCloseable {
      */
     static ReadinessGate arm(Container container, ReadinessAwareRegistry registry,
                              List<ServiceInstance> instances, MemberState state) {
-        List<CloudHealthContributor> checks =
-            container.extension(CloudHealthContributor.class).all();
+        return arm(container.extension(CloudHealthContributor.class).all(),
+            registry, instances, state);
+    }
+
+    static ReadinessGate arm(List<CloudHealthContributor> checks,
+                             ReadinessAwareRegistry registry,
+                             List<ServiceInstance> instances, MemberState state) {
         if (checks.isEmpty() || instances.isEmpty()) {
             return null;
         }
@@ -98,34 +105,62 @@ final class ReadinessGate implements AutoCloseable {
         return allHealthy();
     }
 
+    /** Whether a waiting gate thread is still running. */
+    boolean isWaiting() {
+        Thread thread = runner;
+        return !closed.get() && thread != null && thread.isAlive();
+    }
+
     void start() {
         if (closed.get()) {
             return;
         }
-        runner = Thread.ofVirtual().name("cloud-registry-readiness").start(this::await);
+        Thread thread = Thread.ofVirtual().name("cloud-registry-readiness").unstarted(this::await);
+        runner = thread;
+        thread.start();
     }
 
     private void await() {
-        while (!closed.get() && !Thread.currentThread().isInterrupted()) {
-            if (allHealthy()) {
-                for (ServiceInstance instance : instances) {
-                    registry.markReady(instance, true);
+        try {
+            while (!closed.get() && !Thread.currentThread().isInterrupted()) {
+                if (allHealthy()) {
+                    // close() may have won while the (possibly slow) checks ran:
+                    // a closed gate must never flip readiness after stop() began
+                    // deregistering the instance.
+                    if (closed.get() || Thread.currentThread().isInterrupted()) {
+                        return;
+                    }
+                    for (ServiceInstance instance : instances) {
+                        if (closed.get() || Thread.currentThread().isInterrupted()) {
+                            return;
+                        }
+                        registry.markReady(instance, true);
+                    }
+                    LOG.info("Readiness gate passed — {} instance(s) published as ready",
+                        instances.size());
+                    return;
                 }
-                LOG.info("Readiness gate passed — {} instance(s) published as ready",
-                    instances.size());
-                return;
+                try {
+                    Thread.sleep(retry.toMillis());
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
             }
-            try {
-                Thread.sleep(retry.toMillis());
-            } catch (InterruptedException stopped) {
-                Thread.currentThread().interrupt();
-                return;
+        } finally {
+            if (runner == Thread.currentThread()) {
+                runner = null;
             }
         }
     }
 
     /** Every contributor must answer healthy; a throwing check is a failed one. */
     private boolean allHealthy() {
+        return allHealthy(checks, state);
+    }
+
+    /** The same check used by the heartbeat when it must choose a health to publish. */
+    static boolean allHealthy(List<CloudHealthContributor> checks, MemberState state) {
         boolean healthy = true;
         for (CloudHealthContributor check : checks) {
             try {
@@ -148,9 +183,14 @@ final class ReadinessGate implements AutoCloseable {
     public void close() {
         closed.set(true);
         Thread thread = runner;
-        if (thread != null) {
+        runner = null;
+        if (thread != null && thread != Thread.currentThread()) {
             thread.interrupt();
-            runner = null;
+            try {
+                thread.join(CLOSE_JOIN_MILLIS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 }

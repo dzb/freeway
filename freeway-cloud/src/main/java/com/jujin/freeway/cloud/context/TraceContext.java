@@ -1,7 +1,6 @@
 package com.jujin.freeway.cloud.context;
 
 import java.util.HexFormat;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -31,13 +30,17 @@ public record TraceContext(
     private static final int MAX_TRACE_STATE_CHARS = 512;
 
     public TraceContext {
-        requireHex(traceId, 32, "traceId");
-        requireHex(spanId, 16, "spanId");
+        requireLowerHex(traceId, 32, "traceId");
+        requireLowerHex(spanId, 16, "spanId");
         if (parentSpanId != null) {
-            requireHex(parentSpanId, 16, "parentSpanId");
+            requireLowerHex(parentSpanId, 16, "parentSpanId");
         }
-        requireHex(flags, 2, "flags");
-        flags = flags.toLowerCase(Locale.ROOT);
+        requireLowerHex(flags, 2, "flags");
+        requireNonZero(traceId, "traceId");
+        requireNonZero(spanId, "spanId");
+        if (parentSpanId != null) {
+            requireNonZero(parentSpanId, "parentSpanId");
+        }
         traceState = traceState == null ? "" : traceState.trim();
         if (!isValidTraceState(traceState)) {
             throw new IllegalArgumentException(
@@ -58,13 +61,13 @@ public record TraceContext(
 
     /** Creates a root context with a fresh traceId and spanId. */
     public static TraceContext root() {
-        return new TraceContext(randomHex(32), randomHex(16), null, DEFAULT_FLAGS, "");
+        return new TraceContext(nonZeroRandomHex(32), nonZeroRandomHex(16), null, DEFAULT_FLAGS, "");
     }
 
     /** Creates a child span of this context: same traceId/flags/traceState,
      *  new spanId, this spanId as the parent. */
     public TraceContext child() {
-        return new TraceContext(traceId, randomHex(16), spanId, flags, traceState);
+        return new TraceContext(traceId, nonZeroRandomHex(16), spanId, flags, traceState);
     }
 
     /** The same span with vendor state attached (W3C {@code tracestate}). */
@@ -108,27 +111,49 @@ public record TraceContext(
             return Optional.empty();
         }
         try {
-            requireHex(parts[1], 32, "traceId");
-            requireHex(parts[2], 16, "spanId");
-            requireHex(parts[3], 2, "flags");
+            // Constructing validates lowercase, non-zero IDs and flags; an
+            // invalid wire value is treated as absent (lenient extraction).
+            return Optional.of(new TraceContext(parts[1], parts[2], null, parts[3], ""));
         } catch (IllegalArgumentException e) {
             return Optional.empty();
         }
-        return Optional.of(new TraceContext(parts[1].toLowerCase(Locale.ROOT),
-            parts[2].toLowerCase(Locale.ROOT), null, parts[3].toLowerCase(Locale.ROOT), ""));
     }
 
-    private static void requireHex(String value, int length, String name) {
+    private static void requireLowerHex(String value, int length, String name) {
         if (value == null || value.length() != length) {
             throw new IllegalArgumentException(
                 name + " must be " + length + " hex chars, got: " + value);
         }
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
-                throw new IllegalArgumentException(name + " contains non-hex char: " + c);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+                throw new IllegalArgumentException(
+                    name + " must be lowercase hex, got non-lowercase-hex char: " + c);
             }
         }
+    }
+
+    private static void requireNonZero(String value, String name) {
+        if (isAllZero(value)) {
+            throw new IllegalArgumentException(name + " must not be all zero");
+        }
+    }
+
+    private static boolean isAllZero(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (value.charAt(i) != '0') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String nonZeroRandomHex(int chars) {
+        String value;
+        do {
+            value = randomHex(chars);
+        } while (isAllZero(value));
+        return value;
     }
 
     private static String randomHex(int chars) {

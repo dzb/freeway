@@ -108,8 +108,13 @@ public final class MultipartForm {
         List<Part> parts = new ArrayList<>();
         cursor += boundaryMarker.length();
         cursor = skipLineBreak(raw, cursor);
-        while (cursor >= 0 && cursor < raw.length()) {
-            if (raw.startsWith("--", cursor)) break;
+        while (true) {
+            if (raw.startsWith("--", cursor)) {
+                break;
+            }
+            if (cursor >= raw.length()) {
+                throw new IOException("Multipart form missing closing boundary");
+            }
             Separator headersSeparator = findHeadersSeparator(raw, cursor);
             if (headersSeparator == null) {
                 throw new IOException("Invalid multipart section");
@@ -127,7 +132,9 @@ public final class MultipartForm {
             String content = raw.substring(contentStart, nextBoundary.index());
             parts.add(parsePart(headerBlock, content));
             cursor = nextBoundary.nextIndex() + boundaryMarker.length();
-            if (raw.startsWith("--", cursor)) break;
+            if (raw.startsWith("--", cursor)) {
+                break;
+            }
             cursor = skipLineBreak(raw, cursor);
         }
         return parts;
@@ -268,10 +275,17 @@ public final class MultipartForm {
     private static List<String> splitSemicolons(String input) {
         List<String> tokens = new ArrayList<>();
         boolean inQuote = false;
+        boolean escaped = false;
         int start = 0;
         for (int i = 0; i < input.length(); i++) {
             char c = input.charAt(i);
-            if (c == '"') inQuote = !inQuote;
+            if (escaped) {
+                escaped = false;
+            }
+            else if (c == '\\' && inQuote) {
+                escaped = true;
+            }
+            else if (c == '"') inQuote = !inQuote;
             else if (c == ';' && !inQuote) {
                 tokens.add(input.substring(start, i));
                 start = i + 1;

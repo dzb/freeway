@@ -9,6 +9,8 @@ import com.jujin.freeway.boot.event.AppLifecycleEvent;
 
 import com.jujin.freeway.ioc.Container;
 import com.jujin.freeway.ioc.event.EventBus;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,11 +27,28 @@ public final class AppRuntimeDefault implements AppRuntime {
     private final HookLifecycle hooks;
     private volatile AppState state = AppState.CREATED;
     private boolean shutdownAttempted;
+    private final List<Runnable> closeActions = new ArrayList<>();
 
     public AppRuntimeDefault(Container container, AppConfig config) {
         this.container = Objects.requireNonNull(container, "container");
         this.config = Objects.requireNonNull(config, "config");
         this.hooks = new HookLifecycle(container);
+    }
+
+    /**
+     * Registers a cleanup action that runs once after this runtime has run its
+     * first close, whether that close succeeded or failed. When the runtime is
+     * already closed the action runs immediately. The launcher uses this to
+     * release its JVM shutdown hook instead of pinning a closed application
+     * until JVM exit.
+     */
+    public synchronized void onClosed(Runnable action) {
+        Objects.requireNonNull(action, "action");
+        if (shutdownAttempted) {
+            action.run();
+        } else {
+            closeActions.add(action);
+        }
     }
 
     @Override
@@ -186,12 +205,27 @@ public final class AppRuntimeDefault implements AppRuntime {
             LOG.error("Error closing container", ex);
         }
         LOG.info("Application stopped");
-        if (failure != null) {
-            state = AppState.FAILED;
-            LOG.error("Application shutdown failed", failure);
-            throw failure;
+        try {
+            if (failure != null) {
+                state = AppState.FAILED;
+                LOG.error("Application shutdown failed", failure);
+                throw failure;
+            }
+            state = AppState.STOPPED;
+        } finally {
+            runCloseActions();
         }
-        state = AppState.STOPPED;
+    }
+
+    private void runCloseActions() {
+        for (Runnable action : closeActions) {
+            try {
+                action.run();
+            } catch (RuntimeException ex) {
+                LOG.warn("Application close action failed", ex);
+            }
+        }
+        closeActions.clear();
     }
 
     /**

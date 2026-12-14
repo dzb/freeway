@@ -334,6 +334,27 @@ class AppConfigDefaultTest {
         }
     }
 
+    @Test
+    void baseFileActivationKeyStaysStartupStaticAcrossReload() throws Exception {
+        Path base = dir.resolve("application.properties");
+        Files.writeString(base, "freeway.profile=dev\n" + HOT_KEY + "=v1\n");
+        AppConfigDefault config = new AppConfigDefault(
+            new ConfigCascade.Sources(Map.of(), Map.of(), Map.of(), List.of("dev")),
+            ConfigFilePlan.full(dir, List.of("dev")));
+        try {
+            assertEquals("dev", value(config, "freeway.profile"));
+            replaceAtomically(base, "freeway.profile=prod\n" + HOT_KEY + "=v2\n");
+            await(() -> "v2".equals(value(config, HOT_KEY)),
+                "the reload must still apply non-activation keys");
+            assertEquals("dev", value(config, "freeway.profile"),
+                "a reloaded base file must not change the resolved activation key");
+            assertEquals(List.of("dev"), config.profiles(),
+                "the active profile set stays startup-static");
+        } finally {
+            config.close();
+        }
+    }
+
     /** Writes a sibling temp file, then atomically replaces the watched file. */
     private static void replaceAtomically(Path file, String content) throws IOException {
         Path tmp = Files.createTempFile(file.getParent(), file.getFileName().toString(), ".tmp");

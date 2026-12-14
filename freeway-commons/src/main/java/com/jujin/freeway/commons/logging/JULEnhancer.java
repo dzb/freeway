@@ -17,10 +17,12 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.logging.ConsoleHandler;
 import java.util.logging.FileHandler;
+import java.util.logging.Filter;
 import java.util.logging.Formatter;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogManager;
+import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import java.util.logging.SimpleFormatter;
 
@@ -89,10 +91,11 @@ final class JULEnhancer {
             // Clear any stale named file configs from a previous failed
             // configure() run — prevents duplicates on retry.
             namedFileConfigs.clear();
+            simpleFormat = "simple".equalsIgnoreCase(formatMode(fileConfig));
             configureLevels(fileConfig);
             configureConsole(fileConfig);
-            installFormatters(fileConfig);
             activateFileLogging(fileConfig);
+            installFormatters();
             configured = true;
         } catch (RuntimeException e) {
             logEarly("SEVERE: Failed to configure JUL logging: " + e);
@@ -177,8 +180,13 @@ final class JULEnhancer {
      * pinned by a test rather than left to a log line.
      */
     static String renamedFileNotice() {
-        if (openStream(RENAMED_LOG_PROPERTIES) == null) {
-            return null;
+        try (InputStream stream = openStream(RENAMED_LOG_PROPERTIES)) {
+            if (stream == null) {
+                return null;
+            }
+        } catch (IOException ignored) {
+            // The file was found; its contents are irrelevant to the notice,
+            // so a close failure must not hide it.
         }
         return RENAMED_LOG_PROPERTIES + " is on the classpath but is no longer read:"
             + " the logging configuration file was renamed to " + LOG_PROPERTIES
@@ -475,9 +483,18 @@ final class JULEnhancer {
 
     // ── formatter installation ──────────────────────────────────
 
-    private static void installFormatters(Properties fileConfig) {
-        if ("simple".equalsIgnoreCase(formatMode(fileConfig))) {
-            // Opt out: leave JUL's native SimpleFormatter in place.
+    private static void installFormatters() {
+        if (simpleFormat) {
+            // Opt out: leave JUL's native SimpleFormatter in place. Freeway's
+            // file handlers are created with the Freeway file formatter by
+            // their constructor, so the opt-out must replace it there too —
+            // format=simple applies to the console and every file.
+            SimpleFormatter simple = new SimpleFormatter();
+            for (Handler h : freewayHandlers) {
+                if (h instanceof JULFileHandler) {
+                    h.setFormatter(simple);
+                }
+            }
             return;
         }
         // Auto (default): install Freeway's JUL formatters on handlers the
@@ -552,7 +569,7 @@ final class JULEnhancer {
 
     static synchronized void resetForTest() {
         configured = false;
-        namedFilesApplied = false;
+        simpleFormat = false;
         namedFileConfigs.clear();
         fileHandlersByPath.clear();
         freewayHandlers.clear();
@@ -579,7 +596,7 @@ final class JULEnhancer {
     // ── named file config persistence ───────────────────────────
 
     private static final List<NamedFileConfig> namedFileConfigs = new ArrayList<>();
-    private static boolean namedFilesApplied;
+    private static boolean simpleFormat;
 
     /**
      * Handlers created by Freeway itself. Formatter installation only touches
@@ -658,8 +675,6 @@ final class JULEnhancer {
      * started to ensure named loggers have their file handlers present.
      */
     static synchronized void applyNamedFileConfigs() {
-        if (namedFilesApplied) return;
-        namedFilesApplied = true;
         for (NamedFileConfig cfg : namedFileConfigs) {
             attachNamedFile(cfg);
         }
@@ -689,11 +704,15 @@ final class JULEnhancer {
             // runtime is up; without this check the second pass would add a
             // second handler writing to the same file — doubling records and
             // giving the two handlers independent rotation states on one
-            // file (records lost into archives). Skip when already present.
+            // file (records lost into archives). Skip when an open handler is
+            // already present; a closed handler left attached is replaced.
             for (Handler h : target.getHandlers()) {
                 if (h instanceof JULFileHandler fh
                         && fh.basePath().normalize().equals(configuredPath)) {
-                    return;
+                    if (!fh.isClosed()) {
+                        return;
+                    }
+                    target.removeHandler(h);
                 }
             }
 
@@ -705,14 +724,22 @@ final class JULEnhancer {
             JULFileHandler handler = obtainFileHandler(
                 cfg.path, cfg.maxSize(), cfg.maxHistory(),
                 cfg.compress(), cfg.flushIntervalMs(), cfg.rotate());
+            if (simpleFormat) {
+                // format=simple was chosen at configure time; a handler
+                // recreated by late re-attachment must keep the same opt-out.
+                handler.setFormatter(new SimpleFormatter());
+            }
             freewayHandlers.add(handler);
             if (cfg.level != null) {
-                handler.setLevel(cfg.level);
+                // Per-file level filtering belongs to the logger that owns the
+                // named file, not to the shared handler: narrowing the handler
+                // would also narrow the default file or another logger aliasing
+                // the same path.
+                levelFilterFor(handler).addMinimum(cfg.loggerName, cfg.level);
                 // The logger filters before its handlers: a file configured for
-                // FINE must widen the logger too, or the handler never sees a
-                // record the global level suppressed. Only ever widen.
-                var current = target.getLevel();
-                if (current == null || current.intValue() > cfg.level.intValue()) {
+                // FINE must widen its logger when FINE records are suppressed.
+                // Never narrow a logger (or a level it inherits).
+                if (cfg.level.intValue() < effectiveLevel(target)) {
                     target.setLevel(cfg.level);
                 }
             }
@@ -726,6 +753,79 @@ final class JULEnhancer {
                 "Failed to attach named log file '"
                     + cfg.path + "': " + e.getMessage()
             );
+        }
+    }
+
+    /** Installs (once) the per-logger level filter on a Freeway file handler. */
+    private static LoggerLevelFilter levelFilterFor(JULFileHandler handler) {
+        Filter current = handler.getFilter();
+        if (current instanceof LoggerLevelFilter filter) {
+            return filter;
+        }
+        LoggerLevelFilter filter = new LoggerLevelFilter(current);
+        handler.setFilter(filter);
+        return filter;
+    }
+
+    /** Effective logger level: explicit level, else nearest parent, else JUL's implicit INFO. */
+    private static int effectiveLevel(Logger logger) {
+        for (Logger current = logger; current != null; current = current.getParent()) {
+            Level level = current.getLevel();
+            if (level != null) {
+                return level.intValue();
+            }
+        }
+        return Level.INFO.intValue();
+    }
+
+    /**
+     * Per-logger minimum levels for one shared file handler. A record is
+     * accepted when its own logger (or nearest configured ancestor) has no
+     * minimum or the record is at least that level; the handler's own level
+     * stays broad for every other logger.
+     */
+    private static final class LoggerLevelFilter implements Filter {
+        private final Filter delegate;
+        /** Logger name ({@code ""} = root) to the minimum level for its records. */
+        private final Map<String, Level> minimums = new ConcurrentHashMap<>();
+
+        private LoggerLevelFilter(Filter delegate) {
+            this.delegate = delegate;
+        }
+
+        void addMinimum(String loggerName, Level minimum) {
+            String name = loggerName == null ? "" : loggerName;
+            minimums.merge(name, minimum,
+                (existing, added) ->
+                    existing.intValue() <= added.intValue() ? existing : added);
+        }
+
+        @Override
+        public boolean isLoggable(LogRecord record) {
+            if (delegate != null && !delegate.isLoggable(record)) {
+                return false;
+            }
+            Level minimum = minimumFor(record.getLoggerName());
+            return minimum == null
+                || record.getLevel().intValue() >= minimum.intValue();
+        }
+
+        private Level minimumFor(String loggerName) {
+            if (minimums.isEmpty()) {
+                return null;
+            }
+            String name = loggerName == null ? "" : loggerName;
+            while (true) {
+                Level minimum = minimums.get(name);
+                if (minimum != null) {
+                    return minimum;
+                }
+                if (name.isEmpty()) {
+                    return null;
+                }
+                int dot = name.lastIndexOf('.');
+                name = dot < 0 ? "" : name.substring(0, dot);
+            }
         }
     }
 

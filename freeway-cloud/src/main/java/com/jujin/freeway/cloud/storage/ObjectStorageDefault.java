@@ -2,8 +2,12 @@ package com.jujin.freeway.cloud.storage;
 
 import com.jujin.freeway.commons.util.Digests;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
@@ -21,10 +25,12 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Path safety (mirrors the freeway-http staticfile regression bar):
  * bucket/key are validated against traversal ({@code ..}, absolute paths,
- * separators in buckets); reads verify the resolved real path stays inside
- * the mount root; writes go through a temp file and an atomic replace, so a
- * symlink planted at the target (or between check and write) is replaced as
- * a link, never followed.
+ * separators in buckets, empty normalized keys); a bucket must be a real
+ * directory directly under the root; reads verify the resolved real path
+ * stays inside the bucket; writes validate every existing ancestor before
+ * creating new directories and go through a temp file and an atomic replace,
+ * so a symlink planted at the target (or between check and write) is replaced
+ * as a link, never followed. Intermediate directories may not be symlinks.
  *
  * <p>{@code presignedUrl} has no meaning on a local file system — empty.
  * Domain event ({@link com.jujin.freeway.cloud.storage.ObjectStoredEvent} /
@@ -50,15 +56,21 @@ public final class ObjectStorageDefault implements ObjectStorage {
 
     @Override
     public Optional<byte[]> find(String bucket, String key) throws StorageException {
-        Path target = resolve(bucket, key);
-        if (!Files.isRegularFile(target)) {
-            return Optional.empty();
-        }
-        // Symlink defense: the resolved real path must stay inside the root.
+        String safeBucket = requireBucket(bucket);
+        Path relative = requireKey(key);
         try {
+            Path bucketReal = existingBucket(safeBucket);
+            if (bucketReal == null) {
+                return Optional.empty();
+            }
+            Path target = bucketReal.resolve(relative).normalize();
+            if (!Files.isRegularFile(target)) {
+                return Optional.empty();
+            }
+            // Symlink defense: the resolved real path must stay inside the bucket.
             Path real = target.toRealPath();
-            if (!real.startsWith(root.toRealPath())) {
-                throw new StorageException("object path escapes storage root: " + bucket + "/" + key);
+            if (!real.startsWith(bucketReal)) {
+                throw new StorageException("object path escapes storage bucket: " + bucket + "/" + key);
             }
             return Optional.of(Files.readAllBytes(real));
         } catch (IOException e) {
@@ -77,23 +89,32 @@ public final class ObjectStorageDefault implements ObjectStorage {
     @Override
     public PutResult put(String bucket, String key, byte[] data, ObjectMetadata metadata) throws StorageException {
         java.util.Objects.requireNonNull(data, "data");
-        Path target = resolve(bucket, key);
+        String safeBucket = requireBucket(bucket);
+        Path relative = requireKey(key);
         try {
-            Path parent = target.getParent();
-            if (!Files.isDirectory(parent)) {
-                Files.createDirectories(parent);
+            Path bucketReal = ensureBucket(safeBucket);
+            // Validate every existing ancestor before creating a missing one:
+            // a symlinked bucket/subdirectory must never let
+            // createDirectory/createDirectories touch a path outside the bucket.
+            Path parent = bucketReal;
+            int nameCount = relative.getNameCount();
+            for (int i = 0; i < nameCount - 1; i++) {
+                Path dir = parent.resolve(relative.getName(i));
+                ensureDirectory(dir, bucket, key);
+                parent = dir;
             }
-            // A symlinked intermediate directory (root/bucket -> /etc) must
-            // not steer the write out of the mount root.
-            Path rootReal = root.toRealPath();
-            if (!parent.toRealPath().startsWith(rootReal)) {
+            Path fileName = relative.getFileName();
+            Path parentReal = parent.toRealPath();
+            if (fileName == null
+                    || !parentReal.startsWith(bucketReal)) {
                 throw new StorageException(
-                    "Path escapes storage root: " + bucket + "/" + key);
+                    "Path escapes storage bucket: " + bucket + "/" + key);
             }
+            Path target = parentReal.resolve(fileName).normalize();
             // Write-then-rename: the final move is atomic within the bucket
             // and replaces whatever sits at the target (including a symlink
             // planted after the check above) without following it.
-            Path temp = Files.createTempFile(parent, ".upload-", ".tmp");
+            Path temp = Files.createTempFile(parentReal, ".upload-", ".tmp");
             try {
                 Files.write(temp, data);
                 try {
@@ -122,21 +143,26 @@ public final class ObjectStorageDefault implements ObjectStorage {
 
     @Override
     public void delete(String bucket, String key) throws StorageException {
-        Path target = resolve(bucket, key);
+        String safeBucket = requireBucket(bucket);
+        Path relative = requireKey(key);
         boolean deleted = false;
         try {
-            Path parent = target.getParent();
-            if (Files.isDirectory(parent)
-                    && !parent.toRealPath().startsWith(root.toRealPath())) {
-                throw new StorageException(
-                    "Path escapes storage root: " + bucket + "/" + key);
-            }
-            // A symlink is removed as a link (never followed); a regular file
-            // is removed directly. Anything else — absent key, directory —
-            // stays untouched, so no event is emitted for it.
-            if (Files.isSymbolicLink(target) || Files.isRegularFile(target)) {
-                Files.delete(target);
-                deleted = true;
+            Path bucketReal = existingBucket(safeBucket);
+            if (bucketReal != null) {
+                Path target = bucketReal.resolve(relative).normalize();
+                Path parent = target.getParent();
+                if (Files.isDirectory(parent)
+                        && !parent.toRealPath().startsWith(bucketReal)) {
+                    throw new StorageException(
+                        "Path escapes storage bucket: " + bucket + "/" + key);
+                }
+                // A symlink is removed as a link (never followed); a regular
+                // file is removed directly. Anything else — absent key,
+                // directory — stays untouched, so no event is emitted for it.
+                if (Files.isSymbolicLink(target) || Files.isRegularFile(target)) {
+                    Files.delete(target);
+                    deleted = true;
+                }
             }
         } catch (IOException e) {
             throw new StorageException("Failed to delete " + bucket + "/" + key, e);
@@ -149,34 +175,34 @@ public final class ObjectStorageDefault implements ObjectStorage {
     @Override
     public List<ObjectEntry> list(String bucket, String prefix) throws StorageException {
         String safeBucket = requireBucket(bucket);
-        Path dir = root.resolve(safeBucket).normalize();
         String safePrefix = prefix == null ? "" : prefix;
-        if (!Files.isDirectory(dir)) {
-            return List.of();
-        }
         try {
-            Path rootReal = root.toRealPath();
-            try (Stream<Path> stream = Files.walk(dir)) {
+            Path bucketReal = existingBucket(safeBucket);
+            if (bucketReal == null) {
+                return List.of();
+            }
+            try (Stream<Path> stream = Files.walk(bucketReal)) {
                 return stream
                     .filter(Files::isRegularFile)
-                    // A symlinked file pointing outside the root is skipped:
-                    // get() would refuse it, so listing it would leak names.
-                    .filter(path -> insideRoot(path, rootReal))
-                    .map(path -> dir.relativize(path).toString().replace(dir.getFileSystem().getSeparator(), "/"))
+                    // A symlinked file pointing outside the bucket is skipped:
+                    // find() would refuse it, so listing it would leak names.
+                    .filter(path -> insideBucket(path, bucketReal))
+                    .map(path -> bucketReal.relativize(path).toString().replace(bucketReal.getFileSystem().getSeparator(), "/"))
                     .filter(relative -> relative.startsWith(safePrefix))
-                    .map(relative -> entry(dir, relative))
+                    .map(relative -> entry(bucketReal, relative))
                     .sorted(Comparator.comparing(ObjectEntry::key))
                     .toList();
             }
-        } catch (IOException e) {
-            throw new StorageException("Failed to list " + bucket + "/" + safePrefix, e);
+        } catch (IOException | UncheckedIOException e) {
+            Throwable cause = e instanceof UncheckedIOException unchecked ? unchecked.getCause() : e;
+            throw new StorageException("Failed to list " + bucket + "/" + safePrefix, cause);
         }
     }
 
-    /** True when the entry's real path stays inside the mount root. */
-    private boolean insideRoot(Path path, Path rootReal) {
+    /** True when the entry's real path stays inside the bucket. */
+    private boolean insideBucket(Path path, Path bucketReal) {
         try {
-            return path.toRealPath().startsWith(rootReal);
+            return path.toRealPath().startsWith(bucketReal);
         } catch (IOException inaccessible) {
             return false; // vanished or unreadable mid-walk — not listable
         }
@@ -194,28 +220,94 @@ public final class ObjectStorageDefault implements ObjectStorage {
         }
     }
 
-    private Path resolve(String bucket, String key) {
-        String safeBucket = requireBucket(bucket);
+    /** Validates and normalizes a bucket directory directly under the root (no symlink). */
+    private Path existingBucket(String safeBucket) throws IOException {
+        Path bucketDir = root.resolve(safeBucket).normalize();
+        if (!Files.exists(bucketDir, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
+        if (Files.isSymbolicLink(bucketDir)) {
+            throw new StorageException("bucket is a symlink: " + safeBucket);
+        }
+        if (!Files.isDirectory(bucketDir, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
+        Path rootReal = root.toRealPath();
+        Path bucketReal = bucketDir.toRealPath();
+        if (!bucketReal.startsWith(rootReal) || !rootReal.equals(bucketReal.getParent())) {
+            throw new StorageException("bucket escapes storage root: " + safeBucket);
+        }
+        return bucketReal;
+    }
+
+    /** Creates and verifies the bucket directory under the real root. */
+    private Path ensureBucket(String safeBucket) throws IOException {
+        Files.createDirectories(root);
+        Path rootReal = root.toRealPath();
+        Path bucketDir = rootReal.resolve(safeBucket).normalize();
+        if (Files.exists(bucketDir, LinkOption.NOFOLLOW_LINKS)) {
+            requireRealDirectory(bucketDir, "bucket is not a directory inside the storage root: " + safeBucket);
+        } else {
+            try {
+                Files.createDirectory(bucketDir);
+            } catch (FileAlreadyExistsException raced) {
+                requireRealDirectory(bucketDir, "bucket is not a directory inside the storage root: " + safeBucket);
+            }
+        }
+        Path bucketReal = bucketDir.toRealPath();
+        if (!bucketReal.startsWith(rootReal) || !rootReal.equals(bucketReal.getParent())) {
+            throw new StorageException("bucket escapes storage root: " + safeBucket);
+        }
+        return bucketReal;
+    }
+
+    private static void requireRealDirectory(Path dir, String message) {
+        if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            throw new StorageException(message);
+        }
+    }
+
+    /** Creates a missing key intermediate directory without following a symlink. */
+    private static void ensureDirectory(Path dir, String bucket, String key) throws IOException {
+        if (Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+            requireRealDirectory(dir, "Path escapes storage bucket: " + bucket + "/" + key);
+            return;
+        }
+        try {
+            Files.createDirectory(dir);
+        } catch (FileAlreadyExistsException raced) {
+            requireRealDirectory(dir, "Path escapes storage bucket: " + bucket + "/" + key);
+        }
+    }
+
+    private static Path requireKey(String key) {
         if (key == null || key.isBlank()) {
             throw new StorageException("key must not be blank");
         }
         // A key with bytes the filesystem forbids (NUL, invalid UTF-16 for
         // the platform) must fail as a StorageException like every other
         // invalid key — not leak an InvalidPathException past the contract.
-        Path relative;
         try {
-            relative = Path.of(key).normalize();
-        } catch (java.nio.file.InvalidPathException e) {
+            Path relative = Path.of(key).normalize();
+            // Root component, not isAbsolute(): on Windows "/abs" parses as the
+            // root-relative "\abs" — isAbsolute() is false, yet resolving it
+            // discards the base path entirely ("D:/abs", "D:/evil" for
+            // "/../evil"), which escapes the mount root.
+            if (relative.getRoot() != null || relative.startsWith("..")) {
+                throw new StorageException("key escapes storage root: " + key);
+            }
+            // "." / "a/.." normalize to the empty path and would target the
+            // bucket directory itself instead of an object.
+            if (relative.toString().isEmpty()
+                    || relative.getNameCount() == 0
+                    || relative.getFileName() == null
+                    || relative.equals(Path.of("."))) {
+                throw new StorageException("key must name an object: " + key);
+            }
+            return relative;
+        } catch (InvalidPathException e) {
             throw new StorageException("key is not a valid path: " + key, e);
         }
-        // Root component, not isAbsolute(): on Windows "/abs" parses as the
-        // root-relative "\abs" — isAbsolute() is false, yet resolving it
-        // discards the base path entirely ("D:/abs", "D:/evil" for
-        // "/../evil"), which escapes the mount root.
-        if (relative.getRoot() != null || relative.startsWith("..")) {
-            throw new StorageException("key escapes storage root: " + key);
-        }
-        return root.resolve(safeBucket).resolve(relative).normalize();
     }
 
     private static String requireBucket(String bucket) {
@@ -225,6 +317,14 @@ public final class ObjectStorageDefault implements ObjectStorage {
                 // letting keys bypass bucket isolation.
                 || bucket.equals(".")) {
             throw new StorageException("invalid bucket name: " + bucket);
+        }
+        try {
+            Path bucketPath = Path.of(bucket);
+            if (bucketPath.getRoot() != null || bucketPath.getNameCount() != 1) {
+                throw new StorageException("invalid bucket name: " + bucket);
+            }
+        } catch (InvalidPathException e) {
+            throw new StorageException("invalid bucket name: " + bucket, e);
         }
         return bucket;
     }

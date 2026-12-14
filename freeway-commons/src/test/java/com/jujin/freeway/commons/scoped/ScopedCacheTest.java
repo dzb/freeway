@@ -10,6 +10,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -35,6 +39,28 @@ class ScopedCacheTest {
         ScopedCache.computeIfAbsent("k", count::incrementAndGet);
         ScopedCache.computeIfAbsent("k", count::incrementAndGet);
         assertEquals(2, count.get());
+    }
+
+    @Test
+    void wrappedExecutorKeepsTheCacheWindowOnTheWorker() throws Exception {
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            var wrapped = ScopeSession.wrap(pool);
+            ScopedCache.within(() -> {
+                Object main = ScopedCache.computeIfAbsent("shared", Object::new);
+                FutureTask<Object> task = new FutureTask<>(
+                    () -> ScopedCache.computeIfAbsent("shared", Object::new));
+                wrapped.execute(task);
+                try {
+                    assertSame(main, task.get(5, TimeUnit.SECONDS),
+                        "the worker must reuse the submitting cache window");
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+            });
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     @Test

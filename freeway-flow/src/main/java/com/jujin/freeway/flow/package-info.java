@@ -1,7 +1,8 @@
 /**
  * Freeway's in-JVM graph orchestration engine: evaluate a DAG of tasks with
  * gateways, forks and loops, with conditions written as a small expression
- * language and tasks referenced against the container.
+ * language and tasks referenced through a handler resolver (the container
+ * when assembled by {@link com.jujin.freeway.flow.FlowModule}).
  *
  * <p>The graph schema (the {@code version: 3} JSON document shape parsed by
  * {@link com.jujin.freeway.flow.GraphSpec}) is freeway-native: closed node
@@ -32,8 +33,9 @@
  *   <li>{@link com.jujin.freeway.flow.FlowContext} — the run's data map,
  *       event bus and stop signal</li>
  *   <li>{@link com.jujin.freeway.flow.FlowDriverDefault} — resolves the task
- *       vocabulary: inline handlers, {@code @name} (container), and
- *       {@code #graphId} (sub-graph); nodes may also carry {@code data}</li>
+ *       vocabulary: inline handlers, {@code @name} (through its
+ *       {@code HandlerResolver}), and {@code #graphId} (sub-graph); nodes may
+ *       also carry {@code data}</li>
  *   <li>{@link com.jujin.freeway.flow.FlowModule} — the IoC assembly</li>
  * </ul>
  *

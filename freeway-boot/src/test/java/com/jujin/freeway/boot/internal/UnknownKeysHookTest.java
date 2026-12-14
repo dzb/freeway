@@ -78,6 +78,19 @@ class UnknownKeysHookTest {
     }
 
     @Test
+    void envPrefixTypoIsNamedByBootsVocabulary() {
+        try (Container container = Freeway.create(
+            new BootModule(AppConfigDefault.of(
+                Map.of("freeway.env.preifx", "APP_"), List.of())))) {
+            List<String> notices = UnknownKeysHook.notices(container);
+
+            assertEquals(1, notices.size(), notices.toString());
+            assertTrue(notices.get(0).contains("freeway.env.preifx"));
+            assertTrue(notices.get(0).contains("freeway.env.prefix"));
+        }
+    }
+
+    @Test
     void fixedLogKeysSuggestAFixWhileDynamicOnesStaySilent() {
         // Logging is the infrastructure modules' only configuration: its fixed keys are declared
         // (logical typo -> fix), while freeway.log.file.<name>.* is dynamic and cannot be listed —

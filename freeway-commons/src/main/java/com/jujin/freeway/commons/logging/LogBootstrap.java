@@ -388,11 +388,10 @@ public final class LogBootstrap {
      * runtime. JUL's {@link java.util.logging.LogManager} may clear handlers
      * during its lazy initialization; this method re-attaches them.
      *
-     * <p>Applies the configured named-file loggers exactly once per JVM:
-     * a guard flag makes subsequent calls no-ops (re-attachment after a
-     * {@code LogManager.reset()} is not performed). Files whose handler is
-     * already attached to the target logger (same absolute path) are skipped
-     * within that single pass, so no duplicate handlers are created.
+     * <p>Safe to call any number of times. A file whose open handler is
+     * already attached to the target logger (same absolute path) is skipped,
+     * so no duplicate handlers are created; a handler cleared or closed by a
+     * {@code LogManager.reset()} is recreated on the next call.
      */
     public static void applyNamedFileLoggers() {
         JULEnhancer.applyNamedFileConfigs();

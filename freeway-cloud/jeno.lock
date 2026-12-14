@@ -8,6 +8,7 @@ url = "file:../vendor/freeway-boot/2.0.3/freeway-boot-2.0.3.jar"
 sha256 = "30685427e8ab63caadfd2005e2c51704a0989a199150afbec5440de99b48150c"
 meta-sha256 = "95f6196c1b08395b23e8dec570675419ddaad3e4caae2a4bf875d1ae5ae122f1"
 depth = 1
+scope = "dev"
 [[artifacts]]
 id = "freeway-commons"
 version = "2.0.3"

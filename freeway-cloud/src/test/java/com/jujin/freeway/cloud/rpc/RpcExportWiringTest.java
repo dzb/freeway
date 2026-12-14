@@ -3,7 +3,7 @@ package com.jujin.freeway.cloud.rpc;
 import com.jujin.freeway.boot.AppRuntime;
 import com.jujin.freeway.boot.FreewayApp;
 import com.jujin.freeway.cloud.CloudHookIds;
-import com.jujin.freeway.cloud.CloudModule.ConfigKeys;
+import com.jujin.freeway.cloud.CloudKeys;
 import com.jujin.freeway.cloud.CloudModule;
 import com.jujin.freeway.cloud.discovery.ServiceEndpoint;
 import com.jujin.freeway.cloud.discovery.ServiceInstance;
@@ -19,6 +19,10 @@ import com.jujin.freeway.ioc.ModuleEx;
 import com.jujin.freeway.ioc.RuntimeHook;
 import com.jujin.freeway.ioc.annotation.Inject;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Map;
 
@@ -130,6 +134,7 @@ class RpcExportWiringTest {
         }
         System.clearProperty(HttpModule.ConfigKeys.SERVER_PORT);
         System.clearProperty(RpcModule.ConfigKeys.RPC_REQUEST_TIMEOUT);
+        System.clearProperty(HttpModule.ConfigKeys.MAX_BODY_SIZE);
     }
 
     private AppRuntime run(ModuleEx... modules) {
@@ -190,6 +195,41 @@ class RpcExportWiringTest {
             caller.invoke("target", "order", "charge", List.of("9"), String.class));
         assertEquals(404, ex.status(),
             "an undeclared mapping must not become reachable by accident");
+    }
+
+    @Test
+    void unknownMappingWithNoExportsAnswersNotFoundInsteadOfMissingCodec500() throws Exception {
+        app = run();
+
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            HttpResponse<String> response = client.send(
+                HttpRequest.newBuilder(URI.create(
+                        "http://127.0.0.1:" + app.get(HttpServer.class).port()
+                            + "/rpc/user/greet"))
+                    .header("X-RPC-Version", RemoteCaller.VERSION)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("[]"))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString());
+            assertEquals(404, response.statusCode(),
+                "an undeclared mapping answers 404 even when the server exports nothing: "
+                    + response.body());
+        }
+    }
+
+    @Test
+    void oversizedRequestBodyMapsToPayloadTooLargeNotMalformedArguments() {
+        System.setProperty(HttpModule.ConfigKeys.MAX_BODY_SIZE, "64");
+        app = run(new UserExports());
+        pointDiscoveryAt(app, "target");
+
+        RpcException failure = assertThrows(RpcException.class, () ->
+            app.get(RemoteCaller.class).invoke("target", "user", "greet",
+                List.of("x".repeat(200)), String.class));
+
+        assertEquals(413, failure.status(),
+            "BodyTooLargeException must reach the HTTP error mapper as 413, got: "
+                + failure.getMessage());
     }
 
     @Test

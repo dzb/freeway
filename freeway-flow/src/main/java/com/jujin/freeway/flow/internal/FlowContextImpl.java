@@ -250,6 +250,7 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
             else root.put(key, value);
             return;
         }
+        requireOpen(frame, key);
         Layer top = frame.layer();
         if (!top.bases.containsKey(key)) {
             // A recorded null baseline is a baseline: containsKey keeps a later
@@ -259,13 +260,25 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
         top.writes.put(key, stored);
     }
 
+    /** A settled layer (committed or discarded) must not receive late writes. */
+    private static void requireOpen(BranchFrame frame, String key) {
+        for (BranchFrame current = frame; current != null; current = current.parent()) {
+            if (current.layer().settled) {
+                throw new IllegalStateException(
+                    "Branch scope already ended: writing '" + key
+                        + "' would land in a layer that has already committed or closed"
+                        + " and would never be seen — captured or wrapped work must finish"
+                        + " before the branch commits or closes");
+            }
+        }
+    }
+
     private BranchFrame currentFrame() {
         for (Binding binding = binding(); binding != null; binding = binding.outer()) {
             if (binding.owner() == this) return binding.frame();
         }
         return null;
     }
-
     private Object valueAt(BranchFrame frame, String key) {
         for (; frame != null; frame = frame.parent()) {
             Layer layer = frame.layer();

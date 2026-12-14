@@ -147,6 +147,7 @@ final class ContributionStore {
             @Override
             @SuppressWarnings("unchecked")
             public Ordering addDeferred(Class<? extends V> implClass) {
+                requireComposable("addDeferred(Class)");
                 // Canonical id: snake_case_simple_name@package — unique and
                 // readable, no dependency on Class.forName. Construction is
                 // the factory form below: same deferred phase, one body.
@@ -184,6 +185,7 @@ final class ContributionStore {
             @Override
             @SuppressWarnings("unchecked")
             public Ordering addDeferred(String id, Function<Container, ? extends V> factory) {
+                requireComposable("addDeferred(id, factory)");
                 Objects.requireNonNull(factory, "factory");
                 boolean[] applied = {false};
                 OrderingSupport ordering = deferredOrdering(applied);
@@ -198,10 +200,29 @@ final class ContributionStore {
                     ordering.applyTo(real);
                     applied[0] = true;
                 };
-                defer(entryType, construct, publish, null);
+                Consumer<Object> initialize = instance ->
+                    container.initialize(instance, null);
+                defer(entryType, construct, publish, initialize);
                 return ordering;
             }
         };
+    }
+
+    /**
+     * A late deferred add must fail before it touches {@code pending}: an entry
+     * that can never be drained would both drop the value and permanently trip
+     * the extension read gate for its entry type.
+     */
+    private void requireComposable(String op) {
+        if (composed) {
+            throw new IllegalStateException(
+                "Contribution " + op + " is rejected after composition: the store "
+                    + "is sealed — contributions are accepted only during composition "
+                    + "(module bind), before the container is built. A late "
+                    + "contribution would be silently dropped and poison the extension "
+                    + "read gate"
+            );
+        }
     }
 
     private void defer(Class<?> entryType, Supplier<Object> construct,

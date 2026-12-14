@@ -1,6 +1,6 @@
 package com.jujin.freeway.cloud.event;
 
-import com.jujin.freeway.cloud.CloudModule.ConfigKeys;
+import com.jujin.freeway.cloud.CloudKeys;
 import com.jujin.freeway.cloud.CloudModule;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -140,6 +140,15 @@ class MeshEventBusTest extends MeshTestSupport {
         assertEquals(List.of("10.0.0.1:8080"), fed.get(1),
             "every snapshot is handed over whole — the connector diffs it, the bus does not");
         assertEquals(2, fed.size(), "one call per snapshot; the bus adds no state of its own");
+    }
+
+    @Test
+    void blankTopicIsRejectedBeforeItCanBreakAPeerSession() {
+        MeshEventBus mesh = new MeshEventBus(new PeerHub(), new JsonCodecDefault(), List.of());
+
+        assertThrows(IllegalArgumentException.class, () -> mesh.publish("   ", "payload"));
+        assertEquals(0, mesh.stats().published(),
+            "a rejected publish must not reach the wire or count as published");
     }
 
     @Test

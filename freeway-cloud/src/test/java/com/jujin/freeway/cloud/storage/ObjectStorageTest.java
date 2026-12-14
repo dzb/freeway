@@ -173,4 +173,63 @@ class ObjectStorageTest {
         assertEquals(List.of("owned.txt"), entries.stream().map(ObjectEntry::key).toList(),
             "an out-of-root symlink must not appear in listings");
     }
+
+    @Test
+    void symlinkedBucketCannotCreateDirectoriesOutsideRoot() throws Exception {
+        ObjectStorageDefault storage = new ObjectStorageDefault(dir);
+        Path outside = Files.createTempDirectory(dir.getParent(), "freeway-storage-outside-");
+        Files.createSymbolicLink(dir.resolve("assets"), outside);
+
+        assertThrows(StorageException.class,
+            () -> storage.put("assets", "nested/file.txt", new byte[]{1}, null));
+        assertFalse(Files.exists(outside.resolve("nested")),
+            "validating before creating directories must not create directories outside the root");
+        assertThrows(StorageException.class, () -> storage.find("assets", "file.txt"));
+        assertThrows(StorageException.class, () -> storage.list("assets", ""));
+    }
+
+    @Test
+    void symlinkInsideBucketCannotReachAnotherBucket() throws Exception {
+        ObjectStorageDefault storage = new ObjectStorageDefault(dir);
+        Path other = dir.resolve("other");
+        Files.createDirectories(other);
+        Files.writeString(other.resolve("secret.txt"), "secret");
+        Path bucket = dir.resolve("assets");
+        Files.createDirectories(bucket);
+        Files.createSymbolicLink(bucket.resolve("link.txt"), other.resolve("secret.txt"));
+        Files.createSymbolicLink(bucket.resolve("nested"), other);
+
+        assertThrows(StorageException.class, () -> storage.find("assets", "link.txt"),
+            "a symlink into another bucket must not be readable through this bucket");
+        assertThrows(StorageException.class,
+            () -> storage.put("assets", "nested/owned.txt", new byte[]{1}, null),
+            "a symlinked intermediate directory must not redirect a write");
+        assertFalse(Files.exists(other.resolve("owned.txt")),
+            "the write must not land in another bucket");
+        assertTrue(storage.list("assets", "").isEmpty(),
+            "a symlink into another bucket must not be listed");
+    }
+
+    @Test
+    void keysNormalizingToEmptyAreRejected() {
+        ObjectStorageDefault storage = new ObjectStorageDefault(dir);
+        for (String key : List.of(".", "./", "a/..")) {
+            assertThrows(StorageException.class,
+                () -> storage.put("assets", key, new byte[]{1}, null));
+            assertThrows(StorageException.class, () -> storage.find("assets", key));
+            assertThrows(StorageException.class, () -> storage.delete("assets", key));
+        }
+        assertFalse(Files.exists(dir.resolve("assets")),
+            "an empty-normalized key must not create a file at the bucket path");
+    }
+
+    @Test
+    void invalidBucketFailsAsStorageException() {
+        ObjectStorageDefault storage = new ObjectStorageDefault(dir);
+        String invalid = "bad\u0000bucket";
+        assertThrows(StorageException.class, () -> storage.find(invalid, "k"));
+        assertThrows(StorageException.class, () -> storage.put(invalid, "k", new byte[]{1}, null));
+        assertThrows(StorageException.class, () -> storage.delete(invalid, "k"));
+        assertThrows(StorageException.class, () -> storage.list(invalid, ""));
+    }
 }

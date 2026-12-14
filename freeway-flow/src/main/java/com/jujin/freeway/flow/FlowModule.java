@@ -3,6 +3,7 @@ package com.jujin.freeway.flow;
 import com.jujin.freeway.ioc.Binder;
 import com.jujin.freeway.commons.util.ContextCarrier;
 import com.jujin.freeway.ioc.Container;
+import com.jujin.freeway.ioc.MissingBindingException;
 import com.jujin.freeway.ioc.ModuleEx;
 import com.jujin.freeway.ioc.Scope;
 import com.jujin.freeway.ioc.annotation.Builtin;
@@ -16,12 +17,14 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Freeway IoC adapter for the Flow engine: assembles the engine from
- * container contributions, then the engine itself runs IoC-free.
+ * container contributions. This module is the only flow class that touches
+ * IoC; the engine and {@link FlowDriverDefault} stay container-free.
  *
  * <ul>
  *   <li>{@link FlowEngine} is a singleton; its driver map is built from the
  *       contributed {@link FlowDriver}s over a built-in {@code "default"}
- *       that resolves against this container</li>
+ *       whose {@link FlowDriverDefault.HandlerResolver} resolves against this
+ *       container</li>
  *   <li>graph tasks and conditions reference container handlers as
  *       {@code @name} — resolved through {@code container.get(type, name)},
  *       so any {@link TaskHandler}/{@link ConditionHandler} bound or
@@ -48,7 +51,14 @@ public final class FlowModule implements ModuleEx {
         binder.bind(FlowEngine.class)
             .to(container -> {
                 Map<String, FlowDriver> driverMap = new HashMap<>();
-                driverMap.put("default", new FlowDriverDefault(container, null));
+                driverMap.put("default", new FlowDriverDefault((type, id, kind) -> {
+                    try {
+                        return container.get(type, id);
+                    } catch (MissingBindingException e) {
+                        throw new IllegalStateException(
+                            FlowDriverDefault.missingHandlerMessage(type, id, kind), e);
+                    }
+                }, null));
                 Map<String, FlowDriver> contributed =
                     container.extension(FlowDriver.class).asMap();
                 if (contributed.containsKey("default")) {

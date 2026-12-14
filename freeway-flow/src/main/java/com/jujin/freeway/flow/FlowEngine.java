@@ -17,9 +17,10 @@ import java.util.Map;
  * engine.run("graphId", FlowContext.of());
  * }</pre>
  *
- * <p>The engine is IoC-free: {@code FlowModule} assembles the driver map and
- * the interceptor list from container contributions and hands them to
- * {@link #create(Map, List)}. Nothing here can be mutated after
+ * <p>Only {@code FlowModule} touches IoC: it assembles the driver map and the
+ * interceptor list from container contributions and supplies the default
+ * driver's {@link FlowDriverDefault.HandlerResolver}. The engine and the
+ * default driver are container-free. Nothing here can be mutated after
  * construction — what an execution runs is decided once, at startup.</p>
  */
 public interface FlowEngine {
@@ -27,8 +28,8 @@ public interface FlowEngine {
     /**
      * Creates an engine with only the built-in default driver. Suitable for
      * standalone use where {@code @beanName} resolution is not needed (the
-     * default driver has no container). For IoC-based applications, let
-     * {@code FlowModule} build the engine.
+     * default driver has no {@link FlowDriverDefault.HandlerResolver}). For
+     * container-backed applications, let {@code FlowModule} build the engine.
      */
     static FlowEngine create() {
         return new FlowEngineDefault(Map.of("default", FlowDriverDefault.instance()), List.of());

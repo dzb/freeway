@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -291,6 +292,34 @@ class WebSocketReadLoopTest {
         var session = new WebSocketConnection(new ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream());
         assertThrows(IllegalArgumentException.class, () -> session.close(1005, "bad"));
         assertTrue(session.isOpen());
+    }
+
+    @Test
+    void closeStillClosesInputWhenCloseFrameWriteFails() {
+        var inClosed = new AtomicBoolean();
+        var in = new ByteArrayInputStream(new byte[0]) {
+            @Override
+            public void close() {
+                inClosed.set(true);
+            }
+        };
+        var out = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("write failed");
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) throws IOException {
+                throw new IOException("write failed");
+            }
+        };
+        var session = new WebSocketConnection(in, out);
+
+        assertThrows(IOException.class, () -> session.close(1000, "bye"));
+        assertTrue(inClosed.get(),
+            "a failed close-frame write must still close the input to wake the read loop");
+        assertFalse(session.isOpen());
     }
 
     private static byte[] maskedFrame(int opcode, boolean fin, byte[] payload) {

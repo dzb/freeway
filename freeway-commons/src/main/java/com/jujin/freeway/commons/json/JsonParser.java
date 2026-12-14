@@ -323,7 +323,7 @@ final class JsonParser {
             }
             int value = 0;
             for (int i = 0; i < 4; i++) {
-                int digit = Character.digit(text.charAt(index + i), 16);
+                int digit = hexValue(text.charAt(index + i));
                 if (digit < 0) {
                     throw error("Invalid unicode escape");
                 }
@@ -331,6 +331,13 @@ final class JsonParser {
             }
             index += 4;
             return (char) value;
+        }
+
+        private static int hexValue(char c) {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
         }
 
         private Object parseLiteral() {

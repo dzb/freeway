@@ -14,4 +14,6 @@ url = "../vendor"
 
 "freeway-commons" = "cascade:2.0.3"
 "freeway-ioc" = "cascade:2.0.3"
+
+[deps-dev]
 "freeway-boot" = "cascade:2.0.3"

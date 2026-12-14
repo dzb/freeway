@@ -246,12 +246,12 @@ final class TomlParser {
             if (peekIs('.')) {
                 throw error("dotted keys are not supported in this TOML subset");
             }
-            expect('=');
-            skipHorizontal();
-            Object value = parseValue();
             if (table.containsKey(key)) {
                 throw new TomlParseException(keyLine, keyColumn, "duplicate key '" + key + "'");
             }
+            expect('=');
+            skipHorizontal();
+            Object value = parseValue();
             table.put(key, value);
             expectLineEnd();
             return table;

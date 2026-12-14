@@ -1,7 +1,6 @@
 package com.jujin.freeway.cloud.rpc;
 
 import com.jujin.freeway.cloud.discovery.ServiceInstance;
-import com.jujin.freeway.cloud.resilience.ResilienceModule;
 import com.jujin.freeway.commons.metrics.Metrics;
 import com.jujin.freeway.ioc.symbol.SymbolSource;
 import com.jujin.freeway.ioc.symbol.SymbolSpec;
@@ -70,19 +69,19 @@ final class InstanceEjection {
     private static final int IDLE_WINDOWS = 10;
 
     private static final SymbolSpec<Boolean> ENABLED = SymbolSpec.of(
-        ResilienceModule.ConfigKeys.RPC_EJECTION_ENABLED, Boolean.class, true);
+        RpcModule.ConfigKeys.RPC_EJECTION_ENABLED, Boolean.class, true);
     private static final SymbolSpec<Integer> FAILURE_THRESHOLD = SymbolSpec.of(
-        ResilienceModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD, Integer.class,
-        ResilienceModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD_DEFAULT, Integer::parseInt);
+        RpcModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD, Integer.class,
+        RpcModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD_DEFAULT, Integer::parseInt);
     private static final SymbolSpec<Long> BASE_WINDOW = SymbolSpec.of(
-        ResilienceModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW, Long.class,
-        ResilienceModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW_DEFAULT, Long::parseLong);
+        RpcModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW, Long.class,
+        RpcModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW_DEFAULT, Long::parseLong);
     private static final SymbolSpec<Long> MAX_WINDOW = SymbolSpec.of(
-        ResilienceModule.ConfigKeys.RPC_EJECTION_MAX_WINDOW, Long.class,
-        ResilienceModule.ConfigKeys.RPC_EJECTION_MAX_WINDOW_DEFAULT, Long::parseLong);
+        RpcModule.ConfigKeys.RPC_EJECTION_MAX_WINDOW, Long.class,
+        RpcModule.ConfigKeys.RPC_EJECTION_MAX_WINDOW_DEFAULT, Long::parseLong);
     private static final SymbolSpec<Integer> MAX_PERCENT = SymbolSpec.of(
-        ResilienceModule.ConfigKeys.RPC_EJECTION_MAX_PERCENT, Integer.class,
-        ResilienceModule.ConfigKeys.RPC_EJECTION_MAX_PERCENT_DEFAULT, Integer::parseInt);
+        RpcModule.ConfigKeys.RPC_EJECTION_MAX_PERCENT, Integer.class,
+        RpcModule.ConfigKeys.RPC_EJECTION_MAX_PERCENT_DEFAULT, Integer::parseInt);
 
     private final boolean enabled;
     private final int failureThreshold;
@@ -116,7 +115,7 @@ final class InstanceEjection {
 
     /** Reads the {@code freeway.cloud.rpc.ejection.*} keys; {@code rpc.resilience=off} wins. */
     static InstanceEjection from(SymbolSource symbols, Metrics metrics) {
-        if (ResilienceModule.resilienceDisabled(symbols)) {
+        if (RpcModule.resilienceDisabled(symbols)) {
             return disabled();
         }
         Settings settings = settings(symbols);
@@ -128,7 +127,7 @@ final class InstanceEjection {
 
     /** Parses and validates the keys without building state (startup check). */
     static void validate(SymbolSource symbols) {
-        if (!ResilienceModule.resilienceDisabled(symbols)) {
+        if (!RpcModule.resilienceDisabled(symbols)) {
             settings(symbols);
         }
     }
@@ -137,10 +136,10 @@ final class InstanceEjection {
     static InstanceEjection defaults(Metrics metrics) {
         return new InstanceEjection(
             true,
-            ResilienceModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD_DEFAULT,
-            Duration.ofSeconds(ResilienceModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW_DEFAULT),
-            Duration.ofSeconds(ResilienceModule.ConfigKeys.RPC_EJECTION_MAX_WINDOW_DEFAULT),
-            ResilienceModule.ConfigKeys.RPC_EJECTION_MAX_PERCENT_DEFAULT,
+            RpcModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD_DEFAULT,
+            Duration.ofSeconds(RpcModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW_DEFAULT),
+            Duration.ofSeconds(RpcModule.ConfigKeys.RPC_EJECTION_MAX_WINDOW_DEFAULT),
+            RpcModule.ConfigKeys.RPC_EJECTION_MAX_PERCENT_DEFAULT,
             metrics, System::nanoTime);
     }
 
@@ -162,29 +161,29 @@ final class InstanceEjection {
         int percent = symbols.resolve(MAX_PERCENT);
         if (threshold < 1) {
             throw new IllegalArgumentException(
-                ResilienceModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD
+                RpcModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD
                     + " must be at least 1: " + threshold);
         }
         if (baseSeconds < 1) {
             throw new IllegalArgumentException(
-                ResilienceModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW
+                RpcModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW
                     + " must be at least 1s: " + baseSeconds);
         }
         if (maxSeconds < baseSeconds) {
             throw new IllegalArgumentException(
-                ResilienceModule.ConfigKeys.RPC_EJECTION_MAX_WINDOW
-                    + " must not be shorter than " + ResilienceModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW
+                RpcModule.ConfigKeys.RPC_EJECTION_MAX_WINDOW
+                    + " must not be shorter than " + RpcModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW
                     + ": max=" + maxSeconds + "s base=" + baseSeconds + "s");
         }
         if (percent < 1 || percent > 100) {
             throw new IllegalArgumentException(
-                ResilienceModule.ConfigKeys.RPC_EJECTION_MAX_PERCENT
+                RpcModule.ConfigKeys.RPC_EJECTION_MAX_PERCENT
                     + " must be between 1 and 100: " + percent);
         }
         return new Settings(
             enabled, threshold,
-            secondsToNanos(ResilienceModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW, baseSeconds),
-            secondsToNanos(ResilienceModule.ConfigKeys.RPC_EJECTION_MAX_WINDOW, maxSeconds),
+            secondsToNanos(RpcModule.ConfigKeys.RPC_EJECTION_BASE_WINDOW, baseSeconds),
+            secondsToNanos(RpcModule.ConfigKeys.RPC_EJECTION_MAX_WINDOW, maxSeconds),
             percent);
     }
 

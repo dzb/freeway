@@ -7,6 +7,7 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -38,6 +39,23 @@ class HttpExchangeSupportTest {
             "one response, one body write");
         assertEquals("hello", ctx.responseBody());
         assertTrue(ctx.isCommitted());
+    }
+
+    @Test
+    void handlerSetContentEncodingIsNotDoubleCompressed() throws Exception {
+        var ctx = exchange("GET", "/")
+            .requestHeader("accept-encoding", "gzip");
+        byte[] alreadyCompressed = Compression.gzip(
+            "hello".getBytes(StandardCharsets.UTF_8));
+        ctx.setHeader("Content-Encoding", "gzip");
+        ctx.setHeader("Content-Type", "text/plain");
+        ctx.body(alreadyCompressed);
+
+        assertArrayEquals(alreadyCompressed, ctx.responseBodyBytes(),
+            "a handler-supplied gzip body must reach the transport unchanged");
+        assertEquals("gzip", ctx.responseHeader("Content-Encoding"));
+        assertEquals(Integer.toString(alreadyCompressed.length),
+            ctx.responseHeader("Content-Length"));
     }
 
     @Test
@@ -132,6 +150,33 @@ class HttpExchangeSupportTest {
             "SSE must not advertise a Content-Length");
         assertNull(ctx.responseHeader("Connection"),
             "Connection is the transport's decision (HTTP/1.1 closes, HTTP/2 drops it)");
+    }
+
+    @Test
+    void sseWritesOnlyTheHeadForHeadAndBodylessStatuses() throws Exception {
+        var head = exchange("HEAD", "/events");
+        var headEmitter = head.sse();
+        headEmitter.send("ignored");
+        headEmitter.close();
+        assertFalse(head.responseHead().sendsBodyBytes());
+        assertEquals("", head.responseBody(), "HEAD must not write SSE event bytes");
+        assertEquals(MediaTypes.EVENT_STREAM_UTF8,
+            head.responseHeader("Content-Type"));
+        assertNull(head.transport().sse(),
+            "HEAD must not open a streaming SSE body");
+
+        for (int status : new int[] {204, 205, 304}) {
+            var ctx = exchange("GET", "/events");
+            ctx.setStatus(status);
+            var emitter = ctx.sse();
+            emitter.send("ignored");
+            emitter.close();
+            assertFalse(ctx.responseHead().sendsBodyBytes());
+            assertEquals("", ctx.responseBody(),
+                "status " + status + " must not write SSE event bytes");
+            assertNull(ctx.transport().sse(),
+                "status " + status + " must not open a streaming SSE body");
+        }
     }
 
     @Test

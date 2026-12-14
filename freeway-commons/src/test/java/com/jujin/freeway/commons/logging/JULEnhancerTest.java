@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -101,6 +102,65 @@ class JULEnhancerTest {
             assertEquals(5, Files.readString(logFile).lines().count(),
                 "Records must be written exactly once, not doubled");
         } finally {
+            for (String key : keys) {
+                System.clearProperty(key);
+            }
+            JULEnhancer.resetForTest();
+        }
+    }
+
+    @Test
+    void applyNamedFileConfigsReattachesClearedHandler(@TempDir Path tempDir)
+            throws IOException {
+        String[] keys = {
+            "freeway.log.file",
+            "freeway.log.files",
+            "freeway.log.file.reattach.path",
+            "freeway.log.file.reattach.logger",
+            "freeway.log.file.reattach.level",
+            "freeway.log.file.reattach.flush-interval"
+        };
+        Path logFile = tempDir.resolve("reattach.log");
+        String loggerName = "com.example.reattach";
+        Logger target = Logger.getLogger(loggerName);
+        target.setLevel(null);
+        System.setProperty("freeway.log.file", "off");
+        System.setProperty("freeway.log.files", "reattach");
+        System.setProperty("freeway.log.file.reattach.path", logFile.toString());
+        System.setProperty("freeway.log.file.reattach.logger", loggerName);
+        System.setProperty("freeway.log.file.reattach.level", "WARNING");
+        System.setProperty("freeway.log.file.reattach.flush-interval", "0");
+        try {
+            JULEnhancer.resetForTest();
+            JULEnhancer.configure();
+            JULFileHandler original = firstFileHandler(target);
+            assertNotNull(original);
+
+            // Simulate a LogManager.reset() clearing the logger: the handler is
+            // detached and closed.
+            target.removeHandler(original);
+            original.close();
+            assertTrue(original.isClosed());
+            assertEquals(0, countFileHandlers(target));
+
+            JULEnhancer.applyNamedFileConfigs();
+            JULFileHandler reattached = firstFileHandler(target);
+            assertNotNull(reattached,
+                "late re-attachment must restore a cleared named-file handler");
+            assertNotSame(original, reattached);
+            assertEquals(1, countFileHandlers(target));
+
+            target.info("reattach-info");
+            target.warning("reattach-warn");
+            String content = Files.readString(logFile);
+            assertFalse(content.contains("reattach-info"), content);
+            assertTrue(content.contains("reattach-warn"), content);
+
+            JULEnhancer.applyNamedFileConfigs();
+            assertEquals(1, countFileHandlers(target),
+                "repeated re-attachment must not duplicate the handler");
+        } finally {
+            target.setLevel(null);
             for (String key : keys) {
                 System.clearProperty(key);
             }
@@ -272,6 +332,175 @@ class JULEnhancerTest {
             assertSame(firstFileHandler(root), firstFileHandler(a),
                 "default and named file on the same path must share one handler");
         } finally {
+            for (String key : keys) {
+                System.clearProperty(key);
+            }
+            JULEnhancer.resetForTest();
+        }
+    }
+
+    @Test
+    void namedFileLevelDoesNotNarrowInheritedFinerRootLevel(@TempDir Path tempDir)
+            throws IOException {
+        String[] keys = {
+            "freeway.log.level",
+            "freeway.log.file",
+            "freeway.log.files",
+            "freeway.log.file.inherit.path",
+            "freeway.log.file.inherit.logger",
+            "freeway.log.file.inherit.level",
+            "freeway.log.file.inherit.flush-interval"
+        };
+        Path logFile = tempDir.resolve("inherit.log");
+        String loggerName = "com.example.inherit.level";
+        Logger root = Logger.getLogger("");
+        Level previousRoot = root.getLevel();
+        Logger target = Logger.getLogger(loggerName);
+        target.setLevel(null);
+        System.setProperty("freeway.log.level", "FINE");
+        System.setProperty("freeway.log.file", "off");
+        System.setProperty("freeway.log.files", "inherit");
+        System.setProperty("freeway.log.file.inherit.path", logFile.toString());
+        System.setProperty("freeway.log.file.inherit.logger", loggerName);
+        System.setProperty("freeway.log.file.inherit.level", "WARNING");
+        System.setProperty("freeway.log.file.inherit.flush-interval", "0");
+        try {
+            JULEnhancer.resetForTest();
+            JULEnhancer.configure();
+
+            Logger logger = Logger.getLogger(loggerName);
+            assertNull(logger.getLevel(),
+                "a coarser named-file level must not narrow a logger inheriting FINE");
+            JULFileHandler handler = firstFileHandler(logger);
+            assertNotNull(handler);
+            assertEquals(Level.ALL, handler.getLevel(),
+                "the shared handler's level must stay broad; filtering is per logger");
+
+            logger.info("inherit-info");
+            logger.warning("inherit-warn");
+            String content = Files.readString(logFile);
+            assertFalse(content.contains("inherit-info"), content);
+            assertTrue(content.contains("inherit-warn"), content);
+        } finally {
+            target.setLevel(null);
+            root.setLevel(previousRoot);
+            for (String key : keys) {
+                System.clearProperty(key);
+            }
+            JULEnhancer.resetForTest();
+        }
+    }
+
+    @Test
+    void namedFileLevelDoesNotNarrowSharedDefaultHandler(@TempDir Path tempDir)
+            throws IOException {
+        String[] keys = {
+            "freeway.log.file",
+            "freeway.log.file.flush-interval",
+            "freeway.log.files",
+            "freeway.log.file.a.path",
+            "freeway.log.file.a.logger",
+            "freeway.log.file.a.level",
+            "freeway.log.file.a.flush-interval"
+        };
+        Path logFile = tempDir.resolve("shared-level.log");
+        String namedName = "com.example.shared.alias";
+        String otherName = "com.example.shared.other";
+        Logger named = Logger.getLogger(namedName);
+        Logger other = Logger.getLogger(otherName);
+        named.setLevel(null);
+        other.setLevel(null);
+        System.setProperty("freeway.log.file", logFile.toString());
+        System.setProperty("freeway.log.file.flush-interval", "0");
+        System.setProperty("freeway.log.files", "a");
+        System.setProperty("freeway.log.file.a.path", logFile.toString());
+        System.setProperty("freeway.log.file.a.logger", namedName);
+        System.setProperty("freeway.log.file.a.level", "WARNING");
+        System.setProperty("freeway.log.file.a.flush-interval", "0");
+        try {
+            JULEnhancer.resetForTest();
+            JULEnhancer.configure();
+
+            JULFileHandler shared = firstFileHandler(Logger.getLogger(""));
+            assertNotNull(shared);
+            assertEquals(Level.ALL, shared.getLevel(),
+                "a named-file level must not narrow the shared default handler");
+            assertSame(shared, firstFileHandler(named));
+
+            named.info("alias-info");
+            named.warning("alias-warn");
+            other.info("other-info");
+            String content = Files.readString(logFile);
+            assertFalse(content.contains("alias-info"), content);
+            assertTrue(content.contains("alias-warn"), content);
+            assertTrue(content.contains("other-info"),
+                "the default file must keep INFO records from other loggers: " + content);
+        } finally {
+            named.setLevel(null);
+            other.setLevel(null);
+            for (String key : keys) {
+                System.clearProperty(key);
+            }
+            JULEnhancer.resetForTest();
+        }
+    }
+
+    @Test
+    void twoNamedFilesOnSamePathKeepIndependentLevels(@TempDir Path tempDir)
+            throws IOException {
+        String[] keys = {
+            "freeway.log.file",
+            "freeway.log.files",
+            "freeway.log.file.a.path",
+            "freeway.log.file.a.logger",
+            "freeway.log.file.a.level",
+            "freeway.log.file.a.flush-interval",
+            "freeway.log.file.b.path",
+            "freeway.log.file.b.logger",
+            "freeway.log.file.b.level",
+            "freeway.log.file.b.flush-interval"
+        };
+        Path logFile = tempDir.resolve("two-levels.log");
+        String aName = "com.example.level.a";
+        String bName = "com.example.level.b";
+        Logger a = Logger.getLogger(aName);
+        Logger b = Logger.getLogger(bName);
+        a.setLevel(null);
+        b.setLevel(null);
+        System.setProperty("freeway.log.file", "off");
+        System.setProperty("freeway.log.files", "a,b");
+        System.setProperty("freeway.log.file.a.path", logFile.toString());
+        System.setProperty("freeway.log.file.a.logger", aName);
+        System.setProperty("freeway.log.file.a.level", "WARNING");
+        System.setProperty("freeway.log.file.a.flush-interval", "0");
+        System.setProperty("freeway.log.file.b.path", logFile.toString());
+        System.setProperty("freeway.log.file.b.logger", bName);
+        System.setProperty("freeway.log.file.b.level", "FINE");
+        System.setProperty("freeway.log.file.b.flush-interval", "0");
+        try {
+            JULEnhancer.resetForTest();
+            JULEnhancer.configure();
+
+            Logger loggerA = Logger.getLogger(aName);
+            Logger loggerB = Logger.getLogger(bName);
+            JULFileHandler shared = firstFileHandler(loggerA);
+            assertNotNull(shared);
+            assertSame(shared, firstFileHandler(loggerB));
+            assertEquals(Level.ALL, shared.getLevel(),
+                "one alias's level must not narrow the shared handler");
+
+            loggerA.info("a-info");
+            loggerA.warning("a-warn");
+            loggerB.fine("b-fine");
+            loggerB.info("b-info");
+            String content = Files.readString(logFile);
+            assertFalse(content.contains("a-info"), content);
+            assertTrue(content.contains("a-warn"), content);
+            assertTrue(content.contains("b-fine"), content);
+            assertTrue(content.contains("b-info"), content);
+        } finally {
+            a.setLevel(null);
+            b.setLevel(null);
             for (String key : keys) {
                 System.clearProperty(key);
             }

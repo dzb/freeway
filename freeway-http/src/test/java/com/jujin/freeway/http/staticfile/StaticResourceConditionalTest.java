@@ -222,4 +222,28 @@ class StaticResourceConditionalTest {
         assertEquals("bytes */0", request.responseHeader("Content-Range"));
         assertEquals("", request.responseBody());
     }
+
+    @Test
+    void notModifiedKeepsRepresentationEncodingAndVary(@TempDir Path dir) throws IOException {
+        Files.writeString(dir.resolve("app.js"), "console.log('ok');");
+        var mount = StaticResourceMount.directory("/static", dir);
+
+        var first = new TestExchange("GET", "/static/app.js")
+            .requestHeader("Accept-Encoding", "gzip");
+        assertTrue(mount.serve(first, first));
+        assertEquals("gzip", first.responseHeader("Content-Encoding"));
+        assertEquals("Accept-Encoding", first.responseHeader("Vary"));
+        String etag = first.responseHeader("ETag");
+        assertNotNull(etag);
+
+        var second = new TestExchange("GET", "/static/app.js")
+            .requestHeader("Accept-Encoding", "gzip")
+            .requestHeader("If-None-Match", etag);
+        assertTrue(mount.serve(second, second));
+        assertEquals(304, second.status());
+        assertEquals("gzip", second.responseHeader("Content-Encoding"),
+            "304 must describe the same encoded representation as the 200");
+        assertEquals("Accept-Encoding", second.responseHeader("Vary"),
+            "304 must keep Vary when the 200 would be compressed");
+    }
 }

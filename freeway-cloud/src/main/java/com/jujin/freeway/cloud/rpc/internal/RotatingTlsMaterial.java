@@ -134,19 +134,30 @@ public final class RotatingTlsMaterial {
     }
 
     private Material load() throws GeneralSecurityException, IOException {
-        KeyStore keyStore = TlsStores.load(keyStorePath, keyStorePassword);
-        KeyManagerFactory kmf =
-            KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        kmf.init(keyStore, TlsStores.passwordChars(keyStorePassword));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            // Stamp before reading and verify it still matches after: a rotation
+            // that lands mid-read must not publish old managers under the new
+            // file's stamp (which would suppress all later reloads).
+            String before = stamp();
+            KeyStore keyStore = TlsStores.load(keyStorePath, keyStorePassword);
+            KeyManagerFactory kmf =
+                KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+            kmf.init(keyStore, TlsStores.passwordChars(keyStorePassword));
 
-        TrustManagerFactory tmf =
-            TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-        if (trustStorePath != null) {
-            tmf.init(TlsStores.load(trustStorePath, trustStorePassword));
-        } else {
-            tmf.init((KeyStore) null); // JDK default trust anchors
+            TrustManagerFactory tmf =
+                TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            if (trustStorePath != null) {
+                tmf.init(TlsStores.load(trustStorePath, trustStorePassword));
+            } else {
+                tmf.init((KeyStore) null); // JDK default trust anchors
+            }
+            String after = stamp();
+            if (before.equals(after)) {
+                return new Material(
+                    kmf.getKeyManagers(), tmf.getTrustManagers(), before);
+            }
         }
-        return new Material(kmf.getKeyManagers(), tmf.getTrustManagers(), stamp());
+        throw new IOException("TLS material changed while loading: " + keyStorePath);
     }
 
     /** Convenience for the managers: the first delegate of the wanted family. */

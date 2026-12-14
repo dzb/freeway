@@ -390,6 +390,13 @@ public final class Http2Connection {
 
             var target = streams.get(streamId);
             if (target == null && lastSeenStreamId < streamId) {
+                // Only a HEADERS/CONTINUATION block can open a new stream.
+                // DATA, WINDOW_UPDATE (and other frames) on an idle stream are
+                // connection errors, not malformed new requests.
+                if (frame.header().type() != FrameType.HEADERS
+                        && frame.header().type() != FrameType.CONTINUATION) {
+                    throw new Http2Exception(Http2ErrorCode.PROTOCOL_ERROR);
+                }
                 // New stream: reject when GOAWAY was exchanged (RFC 7540
                 // §6.8, peer may retry on a fresh connection) or the
                 // concurrent-stream cap is reached (RFC 7540 §5.1.2,
@@ -452,10 +459,19 @@ public final class Http2Connection {
                 // already received its request headers. Decode it so the
                 // HPACK dynamic table stays in sync with the peer, then
                 // discard — trailers carry no request semantics we expose.
-                // add() still rejects pseudo-headers and connection-specific
-                // fields inside the block; the REQUIRED pseudo-header check
-                // in validate() only applies to request header blocks.
-                var fields = decodeFields(headerBlock);
+                // Field-semantics errors are stream-level (RFC 9113 §8.2.1);
+                // HPACK compression failures stay connection-level.
+                try {
+                    var fields = decodeFields(headerBlock);
+                    fields.validateTrailers();
+                } catch (Http2Exception e) {
+                    headerBlock.reset();
+                    if (e.errorCode() == Http2ErrorCode.COMPRESSION_ERROR) throw e;
+                    target.markAborted();
+                    sendResetStream(Http2ErrorCode.PROTOCOL_ERROR, streamId);
+                    target.close();
+                    continue;
+                }
                 boolean trailerEndStream = headerBlock.endStream
                     || frame.header().flags().contains(FrameFlag.END_STREAM);
                 headerBlock.reset();

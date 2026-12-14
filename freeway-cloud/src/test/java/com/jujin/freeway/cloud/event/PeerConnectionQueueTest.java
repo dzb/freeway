@@ -87,6 +87,56 @@ class PeerConnectionQueueTest {
         assertFalse(peer.send("late"), "a closed connection must not accept frames");
     }
 
+    @Test
+    void aConcurrentCloseStillAccountsEveryAcceptedFrame() throws Exception {
+        java.util.concurrent.atomic.LongAdder dropped =
+            new java.util.concurrent.atomic.LongAdder();
+        CountDownLatch release = new CountDownLatch(1);
+        PeerConnection peer = new PeerConnection("racy", List.of(""),
+            json -> {
+                try {
+                    release.await();
+                    return true;
+                } catch (InterruptedException ex) {
+                    return false;
+                }
+            },
+            true, () -> { }, dropped::add);
+
+        int senders = 8;
+        AtomicInteger accepted = new AtomicInteger();
+        CountDownLatch start = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(senders);
+        for (int i = 0; i < senders; i++) {
+            Thread.ofVirtual().start(() -> {
+                try {
+                    start.await();
+                    for (int j = 0; j < 200; j++) {
+                        if (peer.send("frame-" + j)) {
+                            accepted.incrementAndGet();
+                        }
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    done.countDown();
+                }
+            });
+        }
+        start.countDown();
+        Thread.sleep(5); // let some senders get past the closed check
+        peer.close();
+        release.countDown();
+        assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS),
+            "senders must finish after close");
+        Thread drain = peer.senderThread();
+        if (drain != null) {
+            drain.join(5_000);
+        }
+        assertEquals(accepted.get(), dropped.sum(),
+            "every frame accepted across the close race must be reported dropped exactly once");
+    }
+
     /**
      * {@code close()} must end the drain thread through the interrupt.
      *

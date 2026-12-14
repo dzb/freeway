@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.jujin.freeway.commons.util.ContextCarrier;
+import com.jujin.freeway.flow.internal.FlowContextImpl;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -87,6 +89,38 @@ class FlowParallelContextTest {
         }
         assertEquals(1, context.get("count"));
         assertTrue(context.containsKey("unused"));
+    }
+
+    @Test
+    void capturedWorkCannotWriteIntoACommittedOrClosedBranchLayer() {
+        FlowContextImpl context = new FlowContextImpl();
+        List<Runnable> deferred = new ArrayList<>();
+
+        try (FlowBranching.Branch committed = context.beginBranch()) {
+            committed.run(() -> {
+                context.put("inside", "kept");
+                FlowContextImpl.capturing(task -> deferred.add(task))
+                    .execute(() -> context.put("late", "value"));
+            });
+            committed.commit();
+        }
+        IllegalStateException commitFailure = assertThrows(IllegalStateException.class,
+            () -> deferred.forEach(Runnable::run));
+        assertTrue(commitFailure.getMessage().contains("late"),
+            "the refusal must name the key: " + commitFailure.getMessage());
+        assertNull(context.get("late"), "the late write must not reach the root");
+        assertEquals("kept", context.get("inside"));
+
+        deferred.clear();
+        FlowBranching.Branch discarded = context.beginBranch();
+        discarded.run(() -> FlowContextImpl.capturing(task -> deferred.add(task))
+            .execute(() -> context.put("late-closed", "value")));
+        discarded.close();
+        IllegalStateException closeFailure = assertThrows(IllegalStateException.class,
+            () -> deferred.forEach(Runnable::run));
+        assertTrue(closeFailure.getMessage().contains("late-closed"),
+            "the refusal must name the key: " + closeFailure.getMessage());
+        assertNull(context.get("late-closed"));
     }
 
     @Test

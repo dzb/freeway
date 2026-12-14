@@ -3,12 +3,13 @@ package com.jujin.freeway.cloud.event;
 import com.jujin.freeway.cloud.discovery.ServiceDiscovery;
 import com.jujin.freeway.cloud.discovery.ServiceInstance;
 import com.jujin.freeway.cloud.event.internal.DiscoveryPeerSource;
-import com.jujin.freeway.cloud.member.HttpServiceDeclaration;
+import com.jujin.freeway.cloud.identity.HttpServiceDeclaration;
 import com.jujin.freeway.cloud.rpc.TransportSecurity;
 import com.jujin.freeway.commons.json.JsonCodec;
 import com.jujin.freeway.commons.metrics.Metrics;
 import com.jujin.freeway.ioc.Container;
 import com.jujin.freeway.ioc.MissingBindingException;
+import com.jujin.freeway.ioc.OptionalBinding;
 import com.jujin.freeway.ioc.RuntimeHook;
 import com.jujin.freeway.ioc.symbol.SymbolSource;
 import com.jujin.freeway.ioc.symbol.SymbolSpec;
@@ -135,7 +136,7 @@ final class MeshEventLifecycleHook implements RuntimeHook {
         // Outbound TLS material is shared with the RPC client: the mesh is an
         // outbound path too, and a wss:// dial must present the same identity.
         // Resolved optionally — the event module installs without the RPC one.
-        TransportSecurity security = optional(container, TransportSecurity.class);
+        TransportSecurity security = OptionalBinding.get(container, TransportSecurity.class);
         connector = new PeerConnector(hub,
             PeerConnector.Options.defaults()
                 .withConnectTimeout(Duration.ofMillis(symbols.resolve(CONNECT_TIMEOUT_MS)))
@@ -175,7 +176,7 @@ final class MeshEventLifecycleHook implements RuntimeHook {
      * and what a replacement backend keys on.</p>
      */
     private void registerMeshMetrics(Container container) {
-        Metrics metrics = optional(container, Metrics.class);
+        Metrics metrics = OptionalBinding.get(container, Metrics.class);
         if (metrics == null) {
             return;
         }
@@ -227,23 +228,6 @@ final class MeshEventLifecycleHook implements RuntimeHook {
     }
 
     /**
-     * Presence-driven activation via {@link SymbolSpec}: an explicit
-     * {@code event.enabled} wins — {@code true} turns the mesh on and
-     * {@code false} is the kill switch (suppressing even a configured peer
-     * list). Unset falls to the presence rule: configured peers imply a
-     * mesh. Nothing set leaves the module inert — installing
-     * EventMeshModule alone is never a side effect.
-     */
-    /** A collaborator the mesh can work without (the RPC module not installed). */
-    private static <T> T optional(Container container, Class<T> type) {
-        try {
-            return container.get(type);
-        } catch (com.jujin.freeway.ioc.MissingBindingException e) {
-            return null;
-        }
-    }
-
-    /**
      * A mesh token authenticates peers, so it must be encrypted in transit to
      * mean anything. Dialing {@code ws://} with one configured is worth a loud
      * startup warning — not a refusal: terminating TLS in a sidecar (a service
@@ -263,6 +247,14 @@ final class MeshEventLifecycleHook implements RuntimeHook {
         }
     }
 
+    /**
+     * Presence-driven activation via {@link SymbolSpec}: an explicit
+     * {@code event.enabled} wins — {@code true} turns the mesh on and
+     * {@code false} is the kill switch (suppressing even a configured peer
+     * list). Unset falls to the presence rule: configured peers imply a
+     * mesh. Nothing set leaves the module inert — installing
+     * EventMeshModule alone is never a side effect.
+     */
     private static boolean meshOn(Boolean enabled, List<String> peers, boolean discoveryFeed) {
         // Presence activates: an explicit switch wins; otherwise static peers
         // or a discovery-feed interval are both a reason to run a mesh.

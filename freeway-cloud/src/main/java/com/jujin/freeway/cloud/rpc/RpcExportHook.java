@@ -63,8 +63,10 @@ public final class RpcExportHook implements RuntimeHook {
                 export.mapping(), export.type().getName());
         }
 
-        this.targets = Map.copyOf(declared);
+        // Publish the codec before the table that exposes it: a reader of the
+        // new targets must never observe a null codec.
         this.codec = json;
+        this.targets = Map.copyOf(declared);
     }
 
     /**
@@ -87,19 +89,21 @@ public final class RpcExportHook implements RuntimeHook {
     /** The framework route's handler: gate on the export table, then the protocol. */
     public void serve(HttpExchange ctx) throws IOException {
         Map<String, RpcTarget> resolved = this.targets;
-        JsonCodec json = this.codec;
-        if (json == null) {
-            // Unreachable through the framework (this hook runs before the HTTP
-            // server starts); kept loud rather than silently 404-ing.
-            throw new IllegalStateException(
-                "RPC exports are not wired — the export hook runs before the HTTP server starts");
-        }
         String mapping = ctx.pathVar(RpcPaths.MAPPING_VAR).orElse("");
         RpcTarget target = resolved.get(mapping);
         if (target == null) {
-            // Unexported or malformed mapping: not reachable, by declaration.
+            // Unexported or malformed mapping: not reachable, by declaration —
+            // including a server with no exports at all (the route is still
+            // mounted for the pure-client case, and must answer 404, not 500).
             RpcEndpoint.reject(ctx, 404, "no export for mapping " + mapping);
             return;
+        }
+        JsonCodec json = this.codec;
+        if (json == null) {
+            // Unreachable through the framework (a non-empty export table is
+            // published together with its codec before the HTTP server starts).
+            throw new IllegalStateException(
+                "RPC exports are not wired — the export hook runs before the HTTP server starts");
         }
         RpcEndpoint.serve(ctx, mapping, target, json);
     }

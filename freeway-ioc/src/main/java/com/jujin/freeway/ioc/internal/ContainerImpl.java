@@ -41,6 +41,10 @@ public final class ContainerImpl implements Container {
     private static final Logger LOG = LoggerFactory.getLogger(ContainerImpl.class);
 
     private volatile boolean closed;
+    /** Elects the one close pass; never held across lifecycle callbacks. */
+    private final Object closeLock = new Object();
+    /** True while the elected close pass is in progress; guarded by closeLock. */
+    private boolean closing;
     private final BindingIndex bindingIndex = new BindingIndex();
     private final MarkerIndex markerIndex = new MarkerIndex();
     private final CoercerDefault coercer;
@@ -267,10 +271,13 @@ public final class ContainerImpl implements Container {
         if (closed) {
             return;
         }
-        synchronized (this) {
-            if (closed) {
+        synchronized (closeLock) {
+            if (closed || closing) {
                 return;
             }
+            closing = true;
+        }
+        try {
             LOG.debug("Container closing — {} module(s) loaded", moduleTree.bindOrder().size());
             // The EventBus is closed only after every lifecycle callback has
             // run (Shutdown defers it), so @PreDestroy code may still publish
@@ -311,6 +318,10 @@ public final class ContainerImpl implements Container {
                 throw failure;
             }
             LOG.info("Container closed — {} module(s) unloaded", moduleTree.bindOrder().size());
+        } finally {
+            synchronized (closeLock) {
+                closing = false;
+            }
         }
     }
 
@@ -419,6 +430,7 @@ public final class ContainerImpl implements Container {
         // constructor that opens a connection or starts a thread must not get
         // to do that for an instance the container will refuse to build.
         injectResolver.rejectMethodParameterInjections(type);
+        injectResolver.rejectUnsupportedFieldInjections(type);
         BeanConstructor constructor = BeanIntrospector.selectConstructor(type, Inject.class);
         Object[] args = injectResolver.resolveArguments(owner, type, constructor.parameters());
         return type.cast(constructor.newInstance(args));

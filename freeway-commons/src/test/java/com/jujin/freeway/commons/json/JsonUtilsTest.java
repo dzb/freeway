@@ -1084,6 +1084,12 @@ class JsonUtilsTest {
     }
 
     @Test
+    void rejectsNonAsciiUnicodeEscapeDigits() {
+        assertThrows(IllegalArgumentException.class,
+            () -> JsonUtils.parse("\"\\u" + "\u0660\u0660\u0664\u0661" + "\""));
+    }
+
+    @Test
     void fileLeafRoundTrips() {
         File file = new File("relative name");
         assertEquals(file, JsonUtils.coerce(JsonUtils.parse(JsonUtils.toJson(file)), File.class));

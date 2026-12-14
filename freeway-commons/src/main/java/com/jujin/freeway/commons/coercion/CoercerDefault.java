@@ -44,6 +44,9 @@ public final class CoercerDefault implements Coercer {
     private final Map<Class<?>, List<CoerceRule<?, ?>>> rulesByTarget =
         new ConcurrentHashMap<>();
 
+    /** Serializes the paired updates of {@link #rules} and {@link #rulesByTarget}. */
+    private final Object rulesLock = new Object();
+
     private static final Map<Class<?>, Object> PRIMITIVE_DEFAULTS = Map.of(
             boolean.class, Boolean.FALSE,
         char.class,     '\0',
@@ -60,19 +63,21 @@ public final class CoercerDefault implements Coercer {
             throw new IllegalArgumentException("CoerceRule must not be null");
         }
         CoercionKey key = new CoercionKey(rule.sourceType(), rule.targetType());
-        CoerceRule<?, ?> previous = rules.put(key, rule);
-        List<CoerceRule<?, ?>> index = rulesByTarget
-            .computeIfAbsent(rule.targetType(), k -> new CopyOnWriteArrayList<>());
-        if (previous != null) {
-            // Re-registration replaces rather than stacks, so the assignable-
-            // source index cannot accumulate stale duplicates. Remove-then-add
-            // also covers previous == rule (same instance registered twice).
-            // CoerceRule equality compares (source, target, mapping); within
-            // one target list only source differs, so removal cannot touch a
-            // different key's rule.
-            index.remove(previous);
+        synchronized (rulesLock) {
+            CoerceRule<?, ?> previous = rules.put(key, rule);
+            List<CoerceRule<?, ?>> index = rulesByTarget
+                .computeIfAbsent(rule.targetType(), k -> new CopyOnWriteArrayList<>());
+            if (previous != null) {
+                // Re-registration replaces rather than stacks, so the assignable-
+                // source index cannot accumulate stale duplicates. Remove-then-add
+                // also covers previous == rule (same instance registered twice).
+                // CoerceRule equality compares (source, target, mapping); within
+                // one target list only source differs, so removal cannot touch a
+                // different key's rule.
+                index.remove(previous);
+            }
+            index.add(rule);
         }
-        index.add(rule);
         return this;
     }
 
@@ -85,20 +90,27 @@ public final class CoercerDefault implements Coercer {
             throw new IllegalArgumentException("CoerceRule must not be null");
         }
         CoercionKey key = new CoercionKey(rule.sourceType(), rule.targetType());
-        // Atomic check-and-insert: a racing registration for the same key
-        // must not slip into either map or duplicate the target index.
-        if (rules.putIfAbsent(key, rule) != null) {
-            return this;
+        synchronized (rulesLock) {
+            // The lock makes the key map and the assignable-source index one
+            // update: a racing register for the same key cannot publish a
+            // replacement while this rule is still being inserted into the
+            // index (which used to leave the stale rule selectable for
+            // subtype sources).
+            if (rules.putIfAbsent(key, rule) != null) {
+                return this;
+            }
+            rulesByTarget
+                .computeIfAbsent(rule.targetType(), k -> new CopyOnWriteArrayList<>())
+                .add(rule);
         }
-        rulesByTarget
-            .computeIfAbsent(rule.targetType(), k -> new CopyOnWriteArrayList<>())
-            .add(rule);
         return this;
     }
 
     public void clearRules() {
-        rules.clear();
-        rulesByTarget.clear();
+        synchronized (rulesLock) {
+            rules.clear();
+            rulesByTarget.clear();
+        }
     }
 
     // --- static utilities ---

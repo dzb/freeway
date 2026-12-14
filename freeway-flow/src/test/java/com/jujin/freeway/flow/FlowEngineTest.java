@@ -6,6 +6,7 @@ import java.util.concurrent.Phaser;
 import com.jujin.freeway.flow.internal.FlowContextImpl;
 import com.jujin.freeway.ioc.Container;
 import com.jujin.freeway.ioc.Freeway;
+import com.jujin.freeway.ioc.MissingBindingException;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -61,13 +62,25 @@ class FlowEngineTest {
         };
     }
 
+    /** A container-backed resolver, matching what {@code FlowModule} supplies. */
+    private static FlowDriverDefault.HandlerResolver resolvingContainer(Container container) {
+        return (type, id, kind) -> {
+            try {
+                return container.get(type, id);
+            } catch (MissingBindingException e) {
+                throw new IllegalStateException(
+                    FlowDriverDefault.missingHandlerMessage(type, id, kind), e);
+            }
+        };
+    }
+
     /** A driver resolving every {@code @name} from real container bindings. */
     private static FlowDriverDefault driverResolving(Map<String, TaskHandler> byId,
             ExecutorService executor) {
         Container container = Freeway.create(binder ->
             byId.forEach((id, task) ->
                 binder.bind(TaskHandler.class).to(c -> task).id(id)));
-        return new FlowDriverDefault(container, executor);
+        return new FlowDriverDefault(resolvingContainer(container), executor);
     }
 
     private static FlowEngine newEngine(FlowDriver driver) {
@@ -450,6 +463,22 @@ class FlowEngineTest {
         assertTrue(puml.contains("测试图"));
         assertTrue(puml.contains("s --> a"));
         assertTrue(puml.contains("<<choice>>"));
+    }
+
+    @Test
+    void plantUmlEscapesLinkTitlesAndTheGraphIdInTheTitle() {
+        Graph graph = GraphSpec.create("g\nid\"x", "Title", spec -> {
+            spec.entry("s");
+            spec.addStart("s").linkTo("e", link -> link.title("line1\nline2\"quoted"));
+            spec.addEnd("e");
+        }).create();
+
+        String puml = graph.toPlantUml(PlantUmlOptions.defaults().withShowIdInTitle(true));
+
+        assertTrue(puml.contains("title Title (g\\nid\\\"x)"), puml);
+        assertTrue(puml.contains("line1\\nline2\\\"quoted"), puml);
+        assertFalse(puml.lines().anyMatch(line -> line.equals("line2\"quoted")),
+            "a link title newline must not inject a PlantUML line: " + puml);
     }
 
     // ── 子图调用 ──────────────────────────────────────────────────
@@ -969,6 +998,72 @@ class FlowEngineTest {
             "onNodeEnd must pair with a stopped onNodeStart, got " + events);
     }
 
+    @Test
+    void startAndEndNodesPairOnNodeEndWhenOnNodeStartStops() {
+        for (String target : List.of("s", "e")) {
+            var ends = new ArrayList<String>();
+            FlowInterceptor stopper = new FlowInterceptor() {
+                @Override
+                public void onNodeStart(FlowContext ctx, Node node) {
+                    if (target.equals(node.id())) {
+                        ctx.stop();
+                    }
+                }
+
+                @Override
+                public void onNodeEnd(FlowContext ctx, Node node) {
+                    ends.add(node.id());
+                }
+            };
+            FlowEngine engine = FlowEngine.create(
+                Map.of("default", tasksRun(node -> { })), List.of(stopper));
+            Graph g = GraphSpec.create("lifecycle_stop", spec -> {
+                spec.entry("s");
+                spec.addStart("s").linkTo("e");
+                spec.addEnd("e");
+            }).create();
+            engine.load(g);
+
+            engine.run(g, FlowContext.of());
+            assertEquals(1, ends.stream().filter(target::equals).count(),
+                "stopped " + target + " must still end exactly once, got " + ends);
+        }
+    }
+
+    @Test
+    void startAndEndNodesPairOnNodeEndWhenOnNodeStartThrows() {
+        for (String target : List.of("s", "e")) {
+            var ends = new ArrayList<String>();
+            FlowInterceptor thrower = new FlowInterceptor() {
+                @Override
+                public void onNodeStart(FlowContext ctx, Node node) {
+                    if (target.equals(node.id())) {
+                        throw new IllegalStateException("boom at " + target);
+                    }
+                }
+
+                @Override
+                public void onNodeEnd(FlowContext ctx, Node node) {
+                    ends.add(node.id());
+                }
+            };
+            FlowEngine engine = FlowEngine.create(
+                Map.of("default", tasksRun(node -> { })), List.of(thrower));
+            Graph g = GraphSpec.create("lifecycle_throw", spec -> {
+                spec.entry("s");
+                spec.addStart("s").linkTo("e");
+                spec.addEnd("e");
+            }).create();
+            engine.load(g);
+
+            IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> engine.run(g, FlowContext.of()));
+            assertEquals("boom at " + target, ex.getMessage());
+            assertEquals(1, ends.stream().filter(target::equals).count(),
+                "throwing " + target + " must still end exactly once, got " + ends);
+        }
+    }
+
     // ── 容器注入的 handler ───────────────────────────────────────────
 
     public record Greeter(String greeting) {}
@@ -1001,7 +1096,7 @@ class FlowEngineTest {
             binder.bind(InjectedTask.class).id("injected").to(InjectedTask.class);
         });
 
-        var driver = new FlowDriverDefault(container, null);
+        var driver = new FlowDriverDefault(resolvingContainer(container), null);
         var engine = FlowEngine.create(Map.of("default", driver));
 
         engine.load(Graph.create("test", spec -> {
@@ -1116,7 +1211,7 @@ class FlowEngineTest {
 
     @Test
     void nullContainerFailsClearlyForBeanName() {
-        // FlowDriverDefault.instance() has container=null
+        // FlowDriverDefault.instance() has resolver=null
         FlowEngine engine = FlowEngine.create(); // uses instance()
         Graph g = GraphSpec.create("g", spec -> {
             spec.entry("s"); spec.addStart("s").linkTo("a");
@@ -1128,7 +1223,7 @@ class FlowEngineTest {
         // IllegalStateException propagates unwrapped (config error taxonomy)
         IllegalStateException ex = assertThrows(IllegalStateException.class,
             () -> engine.run("g", FlowContext.of()));
-        assertTrue(ex.getMessage().contains("No container configured"));
+        assertTrue(ex.getMessage().contains("No handler resolver configured"));
     }
 
     // ── 自定义 driver（contribute 装配） ──────────────────────────
@@ -1165,7 +1260,7 @@ class FlowEngineTest {
 
         // Simulate FlowModule assembly
         Map<String, FlowDriver> driverMap = new HashMap<>();
-        driverMap.put("default", new FlowDriverDefault(container, null));
+        driverMap.put("default", new FlowDriverDefault(resolvingContainer(container), null));
         driverMap.putAll(container.extension(FlowDriver.class).asMap());
         FlowEngine engine = FlowEngine.create(driverMap);
 
@@ -1186,7 +1281,7 @@ class FlowEngineTest {
             binder.contribute(FlowDriver.class).addDeferred(CountingDriverNoArg.class));
 
         Map<String, FlowDriver> driverMap = new HashMap<>();
-        driverMap.put("default", new FlowDriverDefault(container, null));
+        driverMap.put("default", new FlowDriverDefault(resolvingContainer(container), null));
         driverMap.putAll(container.extension(FlowDriver.class).asMap());
         FlowEngine engine = FlowEngine.create(driverMap);
 
@@ -1641,6 +1736,49 @@ class FlowEngineTest {
             "a stale skip destination would complete or starve the replaced join");
         assertEquals(1, joinRuns.get(),
             "the join must activate once for its two real flows");
+    }
+
+    @Test
+    void directRunsOfGraphsSharingAnIdDoNotReuseSkipReachability() {
+        // Skip reachability is cached per graph instance, not per graph id:
+        // run(Graph, FlowContext) accepts two independently built shapes with
+        // the same id, and the second must not reuse the first graph's joins.
+        var joinRuns = new AtomicInteger();
+        FlowEngine engine = newEngine(tasksRun(node -> {
+            if ("j1".equals(node.id())) {
+                joinRuns.incrementAndGet();
+            }
+        }));
+        Graph first = GraphSpec.create("shared-id", spec -> {
+            spec.entry("s");
+            spec.addStart("s").linkTo("x");
+            spec.addExclusive("x").task("@dummy")
+                .linkTo("a", link -> link.when("false == true"))
+                .linkTo("b", link -> link.when("true == true"));
+            spec.addActivity("a").task("@dummy").linkTo("j1");
+            spec.addActivity("b").task("@dummy").linkTo("j1");
+            spec.addInclusive("j1").task("@dummy").linkTo("e");
+            spec.addEnd("e");
+        }).create();
+        engine.run(first, FlowContext.of()); // caches first's skip reachability
+        joinRuns.set(0);
+
+        Graph second = GraphSpec.create("shared-id", spec -> {
+            spec.entry("s");
+            spec.addStart("s").linkTo("x").linkTo("c");
+            spec.addExclusive("x").task("@dummy")
+                .linkTo("a", link -> link.when("false == true"))
+                .linkTo("b", link -> link.when("true == true"));
+            spec.addActivity("a").task("@dummy").linkTo("e");
+            spec.addActivity("b").task("@dummy").linkTo("j1");
+            spec.addActivity("c").task("@dummy").linkTo("j1");
+            spec.addInclusive("j1").task("@dummy").linkTo("e");
+            spec.addEnd("e");
+        }).create();
+
+        assertDoesNotThrow(() -> engine.run(second, FlowContext.of()),
+            "a graph with the same id but a different shape must not reuse stale skip destinations");
+        assertEquals(1, joinRuns.get(), "the join must activate once for its two real flows");
     }
 
     @Test

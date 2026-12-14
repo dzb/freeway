@@ -122,6 +122,18 @@ class SseEmitterTest {
     }
 
     @Test
+    void invalidEventAfterCloseIsSilentlyIgnored() throws Exception {
+        var baos = new ByteArrayOutputStream();
+        var emitter = new SseEmitter(baos, 0);
+        emitter.close();
+
+        emitter.send(new SseEvent("data", "bad\nid", null, null));
+
+        assertEquals(0, baos.size(),
+            "closed-check must run before event-field validation");
+    }
+
+    @Test
     void nullDataThrows() {
         var baos = new ByteArrayOutputStream();
         var emitter = new SseEmitter(baos);

@@ -9,7 +9,7 @@ import com.jujin.freeway.cloud.discovery.ServiceEndpoint;
 import com.jujin.freeway.cloud.discovery.ServiceInstance;
 import com.jujin.freeway.cloud.discovery.ServiceRegistry;
 import com.jujin.freeway.cloud.discovery.TestDiscoveryModule;
-import com.jujin.freeway.cloud.resilience.ResilienceModule;
+import com.jujin.freeway.cloud.rpc.ResilienceModule;
 import com.jujin.freeway.http.HttpModule;
 import com.jujin.freeway.ioc.Binder;
 import com.jujin.freeway.ioc.ModuleEx;
@@ -42,7 +42,7 @@ class InstanceEjectionClientTest {
 
     private static final int CALLS = 20;
     private static final int THRESHOLD =
-        ResilienceModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD_DEFAULT;
+        RpcModule.ConfigKeys.RPC_EJECTION_FAILURE_THRESHOLD_DEFAULT;
 
     public static class Handlers {
         public int add(int a, int b) {

@@ -8,14 +8,10 @@ import com.jujin.freeway.cloud.discovery.ServiceInstance;
 import com.jujin.freeway.cloud.http.HttpClients;
 import com.jujin.freeway.cloud.observe.Tracer;
 import com.jujin.freeway.cloud.resilience.CircuitBreaker;
-import com.jujin.freeway.cloud.resilience.CircuitBreakerDefault;
 import com.jujin.freeway.cloud.resilience.RateLimiter;
-import com.jujin.freeway.cloud.resilience.RateLimiterDefault;
-import com.jujin.freeway.cloud.resilience.ResilienceModule;
 import com.jujin.freeway.cloud.resilience.RetryBudget;
-import com.jujin.freeway.cloud.resilience.RetryBudgetDefault;
+import com.jujin.freeway.cloud.resilience.ResilienceDefaults;
 import com.jujin.freeway.cloud.resilience.Retryer;
-import com.jujin.freeway.cloud.resilience.RetryerDefault;
 import com.jujin.freeway.cloud.rpc.internal.ResiliencePolicy;
 import com.jujin.freeway.commons.metrics.Metrics;
 
@@ -79,7 +75,7 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
     private final Tracer tracer;
     private final Metrics metrics;
     /** The retry/breaker/limiter/deadline loop, shared by both paths — see
-     *  {@link #orchestrate(String, RpcRequest, boolean, long)}. */
+     *  {@link ResiliencePolicy}. */
     private final ResiliencePolicy policy;
     private final HttpClient http;
     /** Async calls run on virtual threads so blocking HttpClient joins do not
@@ -111,14 +107,6 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
     private final Duration shutdownGrace;
     private volatile boolean closed;
 
-    /** Library fallbacks (no resilience module installed) — the same values
-     *  the config layer defaults to, from one shared source. */
-    private static final int DEFAULT_FAILURE_THRESHOLD =
-        ResilienceModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD_DEFAULT;
-    private static final Duration DEFAULT_FAILURE_WINDOW =
-        Duration.ofSeconds(ResilienceModule.ConfigKeys.RPC_CB_FAILURE_WINDOW_DEFAULT);
-    private static final Duration DEFAULT_OPEN_WINDOW =
-        Duration.ofSeconds(ResilienceModule.ConfigKeys.RPC_CB_OPEN_WINDOW_DEFAULT);
     /**
      * Collaborators that shape how the client talks to the outside world:
      * context codecs, resilience policy objects, transport security and
@@ -257,10 +245,10 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
         // module cannot NPE on the first retryable failure.
         Retryer resolvedRetryer = deps.retryer() != null
             ? deps.retryer()
-            : RetryerDefault.withDefaults();
+            : ResilienceDefaults.retryer();
         this.injectedRetryBudget = retryBudget != null
             ? retryBudget
-            : RetryBudgetDefault.withDefaults();
+            : ResilienceDefaults.retryBudget();
         this.policy = new ResiliencePolicy(
             resolvedRetryer, this.tracer, this.metrics, this::retryBudgetFor);
         this.shutdownGrace = options.shutdownGrace();
@@ -442,11 +430,6 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
      * shards and supply the transport attempt.
      */
     private RpcResponse orchestrate(
-        String serviceId, RpcRequest request, boolean async, long deadlineNanos) {
-        return orchestrate(serviceId, request, async, deadlineNanos, null, 0);
-    }
-
-    private RpcResponse orchestrate(
         String serviceId, RpcRequest request, boolean async, long deadlineNanos,
         CallState state, int maxAttempts) {
         CircuitBreaker breaker = breakerFor(serviceId);
@@ -463,8 +446,7 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
      *  externally-managed implementations) share {@code this}. */
     private CircuitBreaker newBreaker() {
         if (injectedBreaker == null) {
-            return new CircuitBreakerDefault(DEFAULT_FAILURE_THRESHOLD,
-                DEFAULT_FAILURE_WINDOW, DEFAULT_OPEN_WINDOW);
+            return ResilienceDefaults.circuitBreaker().newShard();
         }
         return injectedBreaker.newShard();
     }

@@ -5,7 +5,7 @@ import com.jujin.freeway.db.Pool;
 import com.jujin.freeway.db.PooledConnection;
 import com.jujin.freeway.db.Query;
 import com.jujin.freeway.db.SqlException;
-import com.jujin.freeway.db.util.SqlTextParser;
+import com.jujin.freeway.db.SqlTextParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -586,9 +586,11 @@ final class QueryImpl implements Query {
             return new ExecuteContext(stmt, null, null);
         }
 
-        // No transaction binding on this thread — if a transaction is active
-        // on another thread, borrowing here would silently run outside it.
-        db.checkNoForeignTransaction();
+        // No transaction binding on this thread — unbound work may not borrow
+        // an independent connection while a transaction is active on this
+        // Database (another thread's transaction, or this thread's own when
+        // the Query was created before transaction()).
+        db.checkUnboundOutsideTransaction();
         PooledConnection conn = db.pool().borrow();
         PreparedStatement stmt = null;
         boolean success = false;

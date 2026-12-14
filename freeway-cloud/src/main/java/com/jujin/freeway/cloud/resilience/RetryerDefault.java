@@ -45,9 +45,9 @@ public final class RetryerDefault implements Retryer {
      *  the same source the config layer falls back to. */
     public static RetryerDefault withDefaults() {
         return new RetryerDefault(
-            ResilienceModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS_DEFAULT,
-            ResilienceModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE_DEFAULT,
-            ResilienceModule.ConfigKeys.RPC_RETRY_BACKOFF_MAX_DEFAULT);
+            ResilienceDefaults.RETRY_MAX_ATTEMPTS_DEFAULT,
+            ResilienceDefaults.RETRY_BACKOFF_BASE_DEFAULT,
+            ResilienceDefaults.RETRY_BACKOFF_MAX_DEFAULT);
     }
 
     @Override

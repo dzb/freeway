@@ -26,6 +26,8 @@ final class BinderImpl implements Binder {
     private final List<BindingImpl<?>> pending = new ArrayList<>();
     /** The {@code @Marker} set of the module now binding — inherited by each of its bindings. */
     private Set<Class<?>> moduleMarkers = Set.of();
+    /** Set when the module tree has finished binding; the binder is composition-only. */
+    private volatile boolean closed;
 
     BinderImpl(ContainerImpl container, ContributionStore contributions) {
         this.container = Objects.requireNonNull(container, "container");
@@ -41,18 +43,24 @@ final class BinderImpl implements Binder {
      * depend on services from any module regardless of declaration order.
      */
     void load(ModuleNode tree) {
-        for (ModuleNode node : tree.bindOrder()) {
-            ModuleEx module = node.resolve();
-            LOG.debug("Installing module: {}", module.name());
-            moduleMarkers = MarkerIndex.extractModuleMarkers(module.getClass());
-            module.bind(this);
+        try {
+            for (ModuleNode node : tree.bindOrder()) {
+                ModuleEx module = node.resolve();
+                LOG.debug("Installing module: {}", module.name());
+                moduleMarkers = MarkerIndex.extractModuleMarkers(module.getClass());
+                module.bind(this);
+                moduleMarkers = Set.of();
+                flushPending();
+            }
+        } finally {
             moduleMarkers = Set.of();
-            flushPending();
+            closed = true;
         }
     }
 
     @Override
     public <T> Binding<T> bind(Class<T> type) {
+        requireComposition("bind()");
         BindingImpl<T> binding = new BindingImpl<>(container, type);
         if (!moduleMarkers.isEmpty()) {
             binding.addMarkers(moduleMarkers);
@@ -72,7 +80,17 @@ final class BinderImpl implements Binder {
 
     @Override
     public <V> Contribution<V> contribute(Class<V> entryType) {
+        requireComposition("contribute()");
         return contributions.contribute(entryType);
+    }
+
+    private void requireComposition(String op) {
+        if (closed) {
+            throw new IllegalStateException(
+                "Binder is closed — " + op + " is accepted only while modules are binding, "
+                    + "before the container is built"
+            );
+        }
     }
 
 }

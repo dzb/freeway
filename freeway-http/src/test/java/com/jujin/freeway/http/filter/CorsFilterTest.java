@@ -41,6 +41,18 @@ class CorsFilterTest {
     }
 
     @Test
+    void wildcardDoesNotAddCorsHeadersWithoutOrigin() throws Exception {
+        CorsFilter filter = CorsFilter.defaults();
+        TestExchange ctx = new TestExchange("GET", "/api");
+
+        filter.doFilter(ctx, e -> e.sendText(200, "ok"));
+
+        assertEquals(200, ctx.status());
+        assertEquals(null, ctx.responseHeader("Access-Control-Allow-Origin"),
+            "wildcard CORS must not stamp a non-CORS request");
+    }
+
+    @Test
     void mergesOriginIntoExistingVaryHeader() throws Exception {
         CorsFilter filter = new CorsFilter(true, List.of("https://example.com"),
             List.of("GET"), List.of(), List.of(), null, false);

@@ -12,6 +12,7 @@ import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -246,6 +247,23 @@ public final class BeanPlan {
             }
             current = current.getSuperclass();
         }
+        // Interface defaults are getters too: a computed property declared as
+        // an interface default is readable even without a backing field. Class
+        // getters win over interface defaults; among interfaces, the most
+        // specific default wins. JDK interfaces are not walked (same boundary
+        // as fields and JDK getters).
+        Map<String, Method> interfaceGetters = new LinkedHashMap<>();
+        Set<Class<?>> visitedInterfaces = new HashSet<>();
+        current = type;
+        while (current != null
+                && current != Object.class
+                && !isJdkClass(current)) {
+            collectInterfaceGetters(current, interfaceGetters, visitedInterfaces);
+            current = current.getSuperclass();
+        }
+        for (Map.Entry<String, Method> entry : interfaceGetters.entrySet()) {
+            getters.putIfAbsent(entry.getKey(), entry.getValue());
+        }
         for (Map.Entry<String, Method> entry : getters.entrySet()) {
             String name = entry.getKey();
             Method getter = entry.getValue();
@@ -273,6 +291,29 @@ public final class BeanPlan {
             }
         }
         return new BeanPlan(type, false, constructor != null ? BeanConstructor.of(constructor) : null, new ArrayList<>(properties.values()));
+    }
+
+    private static void collectInterfaceGetters(
+            Class<?> owner,
+            Map<String, Method> getters,
+            Set<Class<?>> visited) {
+        for (Class<?> iface : owner.getInterfaces()) {
+            if (isJdkClass(iface) || !visited.add(iface)) {
+                continue;
+            }
+            for (Method method : iface.getDeclaredMethods()) {
+                if (!isGetter(method)) {
+                    continue;
+                }
+                String prop = propertyName(method);
+                Method existing = getters.get(prop);
+                if (existing == null
+                        || existing.getDeclaringClass().isAssignableFrom(iface)) {
+                    getters.put(prop, method);
+                }
+            }
+            collectInterfaceGetters(iface, getters, visited);
+        }
     }
 
     /**
