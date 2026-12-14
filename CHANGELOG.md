@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   container-backed resolver, so only the module class imports `freeway-ioc`.
   The standalone default driver keeps inline handlers and `#graphId` only;
   `@name` remains available through `FlowModule` or a supplied resolver.
+- **DB SQL parser placement**: `SqlTextParser` moved from `db.util` to
+  `com.jujin.freeway.db` beside `Sql`, removing the `util` package and its
+  dependency cycle with the root and dialect packages. Callers importing
+  `com.jujin.freeway.db.util.SqlTextParser` must update the import.
 - **Build and API governance**: test-only dependencies moved to jeno
   `[deps-dev]` (they no longer leak into published descriptors), public API
   budgets now cover every stable package (`api/public-surface.txt`), public

@@ -99,7 +99,7 @@ freeway-db/src/main/java/com/jujin/freeway/db/schema/SchemaMode.java#SchemaMode
 freeway-db/src/main/java/com/jujin/freeway/db/schema/SqlTypeMapping.java#SqlTypeMapping
 freeway-db/src/main/java/com/jujin/freeway/db/schema/Table.java#Table
 freeway-db/src/main/java/com/jujin/freeway/db/schema/Transient.java#Transient
-freeway-db/src/main/java/com/jujin/freeway/db/util/SqlTextParser.java#SqlTextParser
+freeway-db/src/main/java/com/jujin/freeway/db/SqlTextParser.java#SqlTextParser
 freeway-flow/src/main/java/com/jujin/freeway/flow/ConditionDesc.java#ConditionDesc
 freeway-flow/src/main/java/com/jujin/freeway/flow/ConditionHandler.java#ConditionHandler
 freeway-flow/src/main/java/com/jujin/freeway/flow/ExprEvaluator.java#ExprEvaluator

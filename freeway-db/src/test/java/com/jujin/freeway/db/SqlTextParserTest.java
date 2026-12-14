@@ -1,4 +1,4 @@
-package com.jujin.freeway.db.util;
+package com.jujin.freeway.db;
 
 import com.jujin.freeway.db.dialect.MySqlDialect;
 import com.jujin.freeway.db.dialect.PostgresDialect;

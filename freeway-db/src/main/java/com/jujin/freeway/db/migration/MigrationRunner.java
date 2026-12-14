@@ -7,7 +7,7 @@ import com.jujin.freeway.commons.util.ByteStreams;
 import com.jujin.freeway.db.Database;
 import com.jujin.freeway.db.SqlException;
 import com.jujin.freeway.db.dialect.Dialect;
-import com.jujin.freeway.db.util.SqlTextParser;
+import com.jujin.freeway.db.SqlTextParser;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;

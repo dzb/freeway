@@ -3,7 +3,6 @@ package com.jujin.freeway.db;
 import com.jujin.freeway.db.dialect.Dialect;
 import com.jujin.freeway.db.dialect.PostgresDialect;
 import com.jujin.freeway.db.dialect.Upsert;
-import com.jujin.freeway.db.util.SqlTextParser;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;

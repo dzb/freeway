@@ -1,5 +1,4 @@
-package com.jujin.freeway.db.util;
-import com.jujin.freeway.db.SqlException;
+package com.jujin.freeway.db;
 
 import com.jujin.freeway.db.dialect.Dialect;
 import java.util.ArrayList;
