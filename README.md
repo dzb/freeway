@@ -265,7 +265,7 @@ The documentation index is [`docs/README.md`](docs/README.md). Highlights:
 - [Configuration keys](docs/configuration.md)
 - [Module model](docs/module-system.md)
 - [Commons](docs/modules/commons.md) · [DB](docs/modules/db.md) · [Cloud](docs/modules/cloud.md)
-- [Flow design](docs/design/flow.md) · [Defer & ScopedCache](docs/design/defer.md) · [Cloud design](docs/design/cloud.md)
+- [Flow design](docs/design/flow.md) · [Defer & ScopedCache](docs/design/defer.md) · [Cloud design](docs/design/cloud.md) · [HTTP package boundaries audit](docs/design/http-package-boundaries.md)
 - [Design taste](TASTE.md) — the judgment rules behind these APIs
 - [Changelog](CHANGELOG.md) · [Release notes](docs/releases/)
 

@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `com.jujin.freeway.db` beside `Sql`, removing the `util` package and its
   dependency cycle with the root and dialect packages. Callers importing
   `com.jujin.freeway.db.util.SqlTextParser` must update the import.
+- **HTTP package boundary audit**: recorded the deferred analysis of the
+  `com.jujin.freeway.http` root ↔ feature-package dependency cycles, the
+  options for a future major version, and the migration checklist in
+  `docs/design/http-package-boundaries.md`.
 - **Build and API governance**: test-only dependencies moved to jeno
   `[deps-dev]` (they no longer leak into published descriptors), public API
   budgets now cover every stable package (`api/public-surface.txt`), public

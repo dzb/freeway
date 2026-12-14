@@ -43,5 +43,10 @@
  * {@code body}, {@code websocket}, {@code sse}, {@code staticfile},
  * {@code event}) are the application-facing DSL: they lean on this
  * vocabulary but never on {@code engine}.</p>
+ *
+ * <p>The deliberate dependency cycles between this contract package and the
+ * feature packages are recorded in {@code docs/design/http-package-boundaries.md};
+ * moving {@code HttpModule} alone would not make this package a pure contract
+ * surface.</p>
  */
 package com.jujin.freeway.http;
