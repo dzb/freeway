@@ -1,6 +1,6 @@
 # Construction Failure Cleanup Contract
 
-**Status:** design proposal — not implemented.  
+**Status:** implemented — no new public lifecycle type or annotation.  
 **Related audit:** [deferred-correctness-audit.md](deferred-correctness-audit.md) §4.1.
 
 ## 1. The gap
@@ -176,12 +176,13 @@ change its caller-owned contract.
 7. `Container.create(Class)` failure after construction: no lifecycle callback
    runs (caller-owned contract unchanged).
 
-## 6. Open decisions
+## 6. Resolved decisions
 
-- Whether initialization-failure cleanup applies to all container-initialized
-  scopes (recommended: yes — singleton, PROTOTYPE and BOUNDARY; the boundary
-  path goes through the same materialize step before entering the scoped
-  cache), or only to managed singletons.
-- Whether `@PostConstruct` failure should run the full teardown (`@PreDestroy`
-  then `AutoCloseable.close`, recommended, symmetric with shutdown) or only
-  `AutoCloseable.close`.
+- Initialization-failure cleanup applies to **all container-initialized
+  scopes** — singleton, PROTOTYPE and BOUNDARY — through the shared
+  `ContainerImpl.initialize` failure path before publication into any cache.
+- `@PostConstruct` / field-injection failure runs the **full teardown**
+  (`@PreDestroy` then `AutoCloseable.close`), symmetric with container close.
+- No `ConstructionScope` or other tracking helper is exposed; constructors and
+  providers own allocation failure with ordinary Java cleanup, and the
+  framework owns the instance from the moment construction returns it.

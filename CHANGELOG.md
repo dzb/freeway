@@ -190,6 +190,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   closed; blank mesh topics are rejected; TLS material only publishes a
   material whose stamp still matches after loading; `freeway.app.name` is
   declared by `MemberModule`.
+- **IoC initialization failure cleanup**: when field injection or
+  `@PostConstruct` fails, the container now tears down the constructed instance
+  (`@PreDestroy`, then `AutoCloseable.close`) exactly once for singleton,
+  PROTOTYPE and BOUNDARY scopes, suppresses cleanup failures under the original
+  failure, and never caches the instance; constructor/provider allocation
+  failures remain the binding author's responsibility, with no new public
+  lifecycle type.
 - **Audit regression fixes**: Flow loop conditions report dead paths to joins
   and join branches must share the same loop nesting chain (duplicate/late
   tokens are outside the single-token model); HTTP/2 trailers on older open

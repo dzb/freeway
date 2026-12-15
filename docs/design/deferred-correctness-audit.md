@@ -198,12 +198,14 @@ assert bounded shutdown and no leaked worker/stream state.
 
 ### 4.1 Partial resource cleanup on constructor failure
 
-**Status: design recorded, not implemented.** See
-[construction-failure-cleanup.md](construction-failure-cleanup.md): the
-revised proposal keeps lifecycle ownership on the container, has no public
-tracking helper, and defines container cleanup of instances whose
-`@PostConstruct`/field injection fails; allocation failure remains ordinary
-Java responsibility.
+**Status: fixed.** `ContainerImpl.initialize` now destroys an instance whose
+field injection or `@PostConstruct` fails (`@PreDestroy` then
+`AutoCloseable.close`, cleanup failures suppressed under the initialization
+failure) across singleton, PROTOTYPE and BOUNDARY scopes without publishing it;
+allocation failure remains the constructor/provider's ordinary Java
+responsibility. No tracking helper was added. See
+[construction-failure-cleanup.md](construction-failure-cleanup.md); regression
+coverage in `ConstructionFailureCleanupTest`.
 
 **Finding:** the lifecycle contract begins once a target exists: `Shutdown`
 owns realized targets, while a constructor or provider that throws after

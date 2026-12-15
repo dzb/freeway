@@ -465,9 +465,18 @@ public final class ContainerImpl implements Container {
      * </p>
      */
     void initialize(Object instance, BindingImpl<?> owner) {
-        injectResolver.injectFields(instance, owner);
-        if (claimPostConstruct(instance)) {
-            Lifecycle.invokePostConstruct(instance);
+        try {
+            injectResolver.injectFields(instance, owner);
+            if (claimPostConstruct(instance)) {
+                Lifecycle.invokePostConstruct(instance);
+            }
+        } catch (RuntimeException | Error ex) {
+            // The instance exists and came from construction, so the container
+            // owns it from this point even though initialization did not finish
+            // and it will never be published or cached. Tear it down once; the
+            // teardown's own failures are suppressed under this one.
+            Shutdown.destroyFailedInitialization(instance, ex);
+            throw ex;
         }
     }
 

@@ -82,6 +82,36 @@ final class Shutdown {
         return failure;
     }
 
+    /**
+     * Destroys an instance whose initialization ({@code @Inject} fields or
+     * {@code @PostConstruct}) failed. The container received the instance from
+     * construction, so it owns it from that point even though it was never
+     * published into a cache. Teardown uses the same order as container close
+     * ({@code @PreDestroy} then {@code AutoCloseable.close}); each failure is
+     * attached as a suppressed exception of the primary initialization failure
+     * and never skips the other step.
+     */
+    static void destroyFailedInitialization(Object instance, Throwable primary) {
+        try {
+            Lifecycle.invokePreDestroy(instance);
+        } catch (Throwable ex) {
+            suppress(primary, ex);
+        }
+        if (instance instanceof AutoCloseable closeable) {
+            try {
+                closeable.close();
+            } catch (Throwable ex) {
+                suppress(primary, ex);
+            }
+        }
+    }
+
+    private static void suppress(Throwable primary, Throwable secondary) {
+        if (secondary != primary) {
+            primary.addSuppressed(secondary);
+        }
+    }
+
     /** Test/standalone convenience: main drain plus bus close. */
     RuntimeException close() {
         RuntimeException drained = drainMain();
