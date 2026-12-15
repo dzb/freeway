@@ -1,16 +1,16 @@
 # Repository Guidelines
 
-Freeway is a JDK 25+ multi-module project. **Jeno 0.3.12 is the primary build
-and release toolchain**; the Maven reactor remains the compatibility build for
-Maven consumers and the demos. Keep changes scoped, explicit, and convention
-over configuration. This file is the single home for repo-wide conventions;
-architecture and lifecycle details live in
+Freeway is a JDK 25+ multi-module project. **The latest Jeno release is the
+primary build and release toolchain**; the Maven reactor remains the
+compatibility build for Maven consumers and the demos. Keep changes scoped,
+explicit, and convention over configuration. This file is the single home for
+repo-wide conventions; architecture and lifecycle details live in
 [docs/architecture.md](docs/architecture.md), and the design judgment behind the
 rules lives in [TASTE.md](TASTE.md).
 
 ## Build
 
-Requires JDK 25+ (JUnit 6.1.3, SLF4J 2.0.18) and Jeno 0.3.12.
+Requires JDK 25+ (JUnit 6.1.3, SLF4J 2.0.18) and the latest Jeno release.
 
 ```bash
 jeno init --ws                     # once: local workspace file, never committed
@@ -19,7 +19,7 @@ jeno test                          # all modules in dependency order
 ./build.sh                         # cold start: locks, builds, tests, publishes to vendor/
 ```
 
-`jeno.toml` uses the named-repository contract (0.3.2+): `[repos.<name>]` plus
+`jeno.toml` uses the named-repository contract: `[repos.<name>]` plus
 `"<artifact>" = "<repo>:<version>"` in `[deps]`. The retired
 `[deps.cascade]` table is rejected by `ci/release-gate.sh`.
 Test-only dependencies belong in `[deps-dev]` (for example the `freeway-boot`

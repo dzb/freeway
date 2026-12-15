@@ -193,7 +193,7 @@ Route named files and per-logger levels with `freeway.log.files` and any
 
 Requires JDK 25+.
 
-With **Jeno 0.3.12** (the primary build and release toolchain):
+With **Jeno** (latest release; the primary build and release toolchain):
 
 ```bash
 jeno init --ws        # once: writes jeno.ws.toml / [ws] (a local file, not committed)
@@ -203,11 +203,12 @@ jeno test             # same order; keeps going after a failing module and summa
                      # inter-module coordinates (this is what CI runs)
 ```
 
-Install the pinned toolchain from its release installer:
+Install the latest toolchain from its release installer:
 
 ```bash
-curl -fsSL https://github.com/dzb/jeno-cargo/releases/download/v0.3.12/install.sh -o /tmp/install-jeno.sh
+curl -fsSL https://github.com/dzb/jeno-cargo/releases/latest/download/install.sh -o /tmp/install-jeno.sh
 bash /tmp/install-jeno.sh
+jeno --version        # confirm the installed latest release
 ```
 
 `jeno build` compiles every module against the *local* sources of the modules it
@@ -301,7 +302,7 @@ points and migration details.
 `2.0.3` is a correctness release: 44 fixes across commons type/coercion,
 database column mapping, nested flow state, event matching, SQL batches and
 builders, HTTP validators and ranges, discovery/load balancing, object storage
-and typed RPC, plus the Jeno 0.3.12 toolchain. The [release notes](docs/releases/release-notes-2.0.3.md)
+and typed RPC, plus the Jeno toolchain. The [release notes](docs/releases/release-notes-2.0.3.md)
 list the compatibility points.
 
 ### 2.0.2

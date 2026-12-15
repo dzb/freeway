@@ -30,23 +30,22 @@ name.
 Check the installed CLI before relying on a command:
 
 ```bash
-jeno --version        # exact installed version, e.g. Jeno 0.3.13
+jeno --version        # exact installed version
 jeno --help           # human-readable command list
 jeno --json --help    # machine-readable command catalog (names, usage, capabilities)
 ```
 
-The repository and CI pin **Jeno 0.3.12** (`README.md`,
-`.github/workflows/ci.yml`); a newer installed CLI such as `0.3.13` can build
-and test the workspace, and `jeno --version` is the authority for what is
-actually running. The commands described here were checked against Jeno
-`0.3.12`–`0.3.16`.
+The repository and CI always use the **latest Jeno release**; CI installs it
+from `releases/latest/download/install.sh` and no Jeno version is pinned in
+the repository. Use the latest available version locally as well, and run
+`jeno --version` to confirm what is actually running. If a newer Jeno release
+changes a command or its JSON shape, trust the installed CLI's `--help` /
+`--json --help` output.
 
 ### Build metadata
 
-Jeno does **not** provide a `build-info` subcommand or a `build-info` file
-(checked against the help/JSON catalog of Jeno 0.3.13 and the upstream
-`dzb/jeno-cargo` source and release notes through 0.3.16). Build information
-comes from three places instead:
+Jeno does **not** provide a `build-info` subcommand or a `build-info` file;
+build information comes from three places instead:
 
 - **`jeno --json build`** prints a structured `commandResult` document. Its
   `modules[]` entries carry `module`, `path`, `status`, `result` (`classesDir`,
