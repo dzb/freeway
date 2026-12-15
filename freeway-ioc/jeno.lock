@@ -5,7 +5,7 @@ id = "freeway-commons"
 version = "2.0.4"
 source = "local:../vendor"
 url = "file:../vendor/freeway-commons/2.0.4/freeway-commons-2.0.4.jar"
-sha256 = "b4bbdce98f54d3480fc7234a1ac5f60f6165ca12b47d06803db5d2ec5415a190"
+sha256 = "af6cbe8a194399acc747314721f20214a156429f6cb426bc8b71c105251c5e10"
 meta-sha256 = "4c63515de7e695bbc0d6466ab6918ded69f8ec6836cb79eb822f37fb5f5ff32d"
 depth = 1
 [[artifacts]]

@@ -246,6 +246,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   encode that generation so `getCertificateChain` and `getPrivateKey` resolve
   the same snapshot even when a rotation lands mid-handshake; each trust check
   also resolves its extended delegate and fallback from one snapshot.
+- **HTTP/2 reset stream shutdown**: a response that finishes after the peer
+  reset the stream no longer emits HEADERS or a trailing END_STREAM DATA frame
+  on the dead stream.
 
 ## [2.0.2] - 2026-11-24
 

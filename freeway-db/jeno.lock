@@ -14,7 +14,7 @@ id = "freeway-commons"
 version = "2.0.4"
 source = "local:../vendor"
 url = "file:../vendor/freeway-commons/2.0.4/freeway-commons-2.0.4.jar"
-sha256 = "b4bbdce98f54d3480fc7234a1ac5f60f6165ca12b47d06803db5d2ec5415a190"
+sha256 = "af6cbe8a194399acc747314721f20214a156429f6cb426bc8b71c105251c5e10"
 meta-sha256 = "4c63515de7e695bbc0d6466ab6918ded69f8ec6836cb79eb822f37fb5f5ff32d"
 depth = 1
 [[artifacts]]
@@ -22,7 +22,7 @@ id = "freeway-ioc"
 version = "2.0.4"
 source = "local:../vendor"
 url = "file:../vendor/freeway-ioc/2.0.4/freeway-ioc-2.0.4.jar"
-sha256 = "ebbb6e3598f3cf1d7378fa1f758987fab09f0a1860bdb8db9afe220ea87845d8"
+sha256 = "66ca5c320536bb9a59abb7bb38a2bb42f0f9bbdc977aa3f3240c94b807fb7d46"
 meta-sha256 = "40e742248286bf2cbc452a302f3c89093ad7a199503e6388783d0e798a62f12c"
 depth = 1
 [[artifacts]]

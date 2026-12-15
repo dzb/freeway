@@ -36,7 +36,9 @@ container initialize once.
   swallowing extra bytes, and response header encoding failures happen before
   the stream is marked committed.
 - Bodyless responses (HEAD/204/205/304) carry `END_STREAM` on HEADERS instead of
-  emitting an empty DATA frame; skipped response streams and channels close.
+  emitting an empty DATA frame; skipped response streams and channels close,
+  and a response completing after a peer `RST_STREAM` emits no frames on the
+  dead stream.
 - HEAD+gzip advertises the compressed `Content-Length`; compressible identity
   responses carry `Vary: Accept-Encoding`; a handler returning without writing a
   response commits an empty response instead of hanging HTTP/1.1; WebSocket

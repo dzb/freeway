@@ -5,7 +5,7 @@ id = "freeway-boot"
 version = "2.0.4"
 source = "local:../vendor"
 url = "file:../vendor/freeway-boot/2.0.4/freeway-boot-2.0.4.jar"
-sha256 = "830d33c390346a36765915978cd52bc67583e2a0a1618cefe70587ca95b612c0"
+sha256 = "0fd3515ef3746069170a0be39e254c106004dffa2b7b85f241ba6dc4d7a07fbd"
 meta-sha256 = "2ea8ab2db49f4a03b04d0427a86e869846f2ad9e3eb981f98650457498184463"
 depth = 1
 scope = "dev"
@@ -14,7 +14,7 @@ id = "freeway-commons"
 version = "2.0.4"
 source = "local:../vendor"
 url = "file:../vendor/freeway-commons/2.0.4/freeway-commons-2.0.4.jar"
-sha256 = "b4bbdce98f54d3480fc7234a1ac5f60f6165ca12b47d06803db5d2ec5415a190"
+sha256 = "af6cbe8a194399acc747314721f20214a156429f6cb426bc8b71c105251c5e10"
 meta-sha256 = "4c63515de7e695bbc0d6466ab6918ded69f8ec6836cb79eb822f37fb5f5ff32d"
 depth = 1
 [[artifacts]]
@@ -22,7 +22,7 @@ id = "freeway-http"
 version = "2.0.4"
 source = "local:../vendor"
 url = "file:../vendor/freeway-http/2.0.4/freeway-http-2.0.4.jar"
-sha256 = "913adbfac926b04387508563468609628c267dbd61d09073040ac0e3b074e508"
+sha256 = "23c45e18e1ca3bdb8ced2053cd8e5601c4d83f292211baada916df6bfadbcf69"
 meta-sha256 = "4ab9554cbbf73c32ba4e4228792e4bd677c1c18b3e852b4a878c2cd4ea4c87f5"
 depth = 1
 [[artifacts]]
@@ -30,7 +30,7 @@ id = "freeway-ioc"
 version = "2.0.4"
 source = "local:../vendor"
 url = "file:../vendor/freeway-ioc/2.0.4/freeway-ioc-2.0.4.jar"
-sha256 = "ebbb6e3598f3cf1d7378fa1f758987fab09f0a1860bdb8db9afe220ea87845d8"
+sha256 = "66ca5c320536bb9a59abb7bb38a2bb42f0f9bbdc977aa3f3240c94b807fb7d46"
 meta-sha256 = "40e742248286bf2cbc452a302f3c89093ad7a199503e6388783d0e798a62f12c"
 depth = 1
 [[artifacts]]

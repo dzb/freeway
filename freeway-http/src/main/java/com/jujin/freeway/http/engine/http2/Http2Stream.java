@@ -233,6 +233,9 @@ public final class Http2Stream {
 
     public void writeResponseHeaders(boolean closeStream) throws IOException {
         if (committed.get()) return;
+        if (peerReset || responseAborted.get() || !streamOpen) {
+            throw new IOException("stream closed");
+        }
         // The connection may have been closed (peer disconnect) while this
         // stream's handler was still running — writing into the dead
         // connection would throw from an already-closed stream. Surface a
@@ -285,6 +288,7 @@ public final class Http2Stream {
         @Override
         public void write(byte[] data, int offset, int length) throws IOException {
             if (peerReset) throw new IOException("stream reset by peer");
+            if (responseAborted.get() || !streamOpen) throw new IOException("stream closed");
             waitForSendWindow();
             // Checked before the header write: an aborted/reset stream must not
             // emit a response head either.
@@ -349,6 +353,9 @@ public final class Http2Stream {
             if (closed) return;
             try {
                 if (connection.isClosed()) { committed.compareAndSet(false, true); return; }
+                // A reset/aborted stream must never emit HEADERS or a trailing
+                // END_STREAM DATA frame after its RST_STREAM.
+                if (peerReset || responseAborted.get() || !streamOpen) return;
                 writeResponseHeaders(false);
                 if (!streamOutputClosed) {
                     connection.writeFrame(
