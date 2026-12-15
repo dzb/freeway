@@ -1413,6 +1413,32 @@ class FlowEngineTest {
                 + joinExecutions.get());
     }
 
+    @Test
+    void loopLinkConditionReportsDeadPathToJoin() {
+        var joinExecutions = new AtomicInteger(0);
+        FlowEngine engine = newEngine(tasksRun(node -> {
+            if ("join".equals(node.id())) joinExecutions.incrementAndGet();
+        }));
+        Graph g = GraphSpec.create("loopcondjoin", spec -> {
+            spec.entry("l");
+            spec.addLoop("l").putMetadata("$for", "item")
+                .putMetadata("$in", List.of(1, 2, 3))
+                .task("@noop")
+                .linkTo("a", link -> link.when("item < 3"))
+                .linkTo("b");
+            spec.addActivity("a").task("@noop").linkTo("join");
+            spec.addActivity("b").task("@noop").linkTo("join");
+            spec.addInclusive("join").task("@noop").linkTo("e");
+            spec.addEnd("e");
+        }).create();
+        engine.load(g);
+
+        assertDoesNotThrow(() -> engine.run("loopcondjoin", FlowContext.of()));
+        assertEquals(3, joinExecutions.get(),
+            "the join runs once per iteration, including the iteration whose"
+                + " conditional branch is a dead path");
+    }
+
     // ── 网关与 join 语义 ──────────────────────────────────────────
 
     @Test

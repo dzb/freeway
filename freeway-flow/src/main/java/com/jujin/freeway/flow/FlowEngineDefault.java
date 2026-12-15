@@ -692,6 +692,11 @@ public final class FlowEngineDefault implements FlowEngine {
             for (Link link : node.nextLinks()) {
                 if (conditionTest(execution, link.when(), true)) {
                     body.add(link.nextNode());
+                } else {
+                    // A loop's unequal conditional link is a dead path just
+                    // like a fork's: joins reachable from it must be told so
+                    // they do not wait for a branch this iteration never took.
+                    skipAhead(execution, link, frontier);
                 }
             }
             for (Node member : body) {

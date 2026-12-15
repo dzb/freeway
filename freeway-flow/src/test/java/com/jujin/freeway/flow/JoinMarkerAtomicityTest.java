@@ -170,31 +170,60 @@ class JoinMarkerAtomicityTest {
     }
 
     /**
-     * Nested loops must not make the <em>load-time verdict</em> depend on
-     * declaration order.
-     *
-     * <p>A node in an inner loop's body also sits in the outer loop's body — the
-     * outer reaches it transitively — so "first declared body that contains this
-     * node" answers by spec order rather than by structure. These two graphs are
-     * identical except for the order the two {@code addLoop} calls appear in, and
-     * both must load.
-     *
-     * <p>Only the load is asserted. Whether the run itself completes is the
-     * engine's business, and it has its own order sensitivity that this check
-     * neither introduces nor claims to fix.
+     * Nested loops must not make the load-time verdict depend on declaration
+     * order. A join whose branches live at different nesting levels — the
+     * inner loop repeats one side per inner iteration while the outer sibling
+     * arrives once — is outside the supported model and refused whichever
+     * order the two loops are declared in.
      */
     @Test
     void nestedLoopDeclarationOrderDoesNotChangeTheLoadVerdict() {
-        for (Graph graph : List.of(nestedLoops("outerFirst"), nestedLoops("innerFirst"))) {
-            ExecutorService executor = Executors.newFixedThreadPool(2);
-            try {
-                FlowEngine engine = engine(executor, node -> { });
-                assertDoesNotThrow(() -> engine.load(graph),
-                    "the same graph must load the same way whichever order its two "
-                        + "loops are declared in: " + graph.id());
-            } finally {
-                executor.shutdownNow();
-            }
+        for (String order : List.of("outerFirst", "innerFirst")) {
+            IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> nestedLoops(order),
+                "the graph must be refused identically whichever order its two "
+                    + "loops are declared in: " + order);
+            assertTrue(ex.getMessage().contains("iteration domains"), ex.getMessage());
+        }
+    }
+
+    /**
+     * A join wholly inside one inner loop is still one countable domain: both
+     * branches are repeated by the same outer/inner chain, and each inner
+     * iteration delivers both arrivals once.
+     */
+    @Test
+    void joinWhollyInsideInnerLoopRunsOncePerInnerIteration() {
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            AtomicInteger joinRuns = new AtomicInteger();
+            FlowEngine engine = engine(executor, node -> {
+                if ("j".equals(node.id())) {
+                    joinRuns.incrementAndGet();
+                }
+            });
+            Graph graph = GraphSpec.create("nestedinnerjoin", spec -> {
+                spec.entry("s");
+                spec.addStart("s").linkTo("outer");
+                spec.addLoop("outer").putMetadata("$for", "i")
+                    .putMetadata("$in", List.of(1, 2)).task("@dummy").linkTo("inner");
+                spec.addLoop("inner").putMetadata("$for", "k")
+                    .putMetadata("$in", List.of(10, 20)).task("@dummy").linkTo("fork");
+                var fork = spec.addParallel("fork").task("@noop");
+                fork.linkTo("a");
+                fork.linkTo("b");
+                spec.addActivity("a").task("@dummy").linkTo("j");
+                spec.addActivity("b").task("@dummy").linkTo("j");
+                spec.addInclusive("j").task("@dummy").linkTo("e");
+                spec.addEnd("e");
+            }).create();
+
+            engine.load(graph);
+            engine.run("nestedinnerjoin", FlowContext.of());
+            assertEquals(4, joinRuns.get(),
+                "two outer iterations x two inner iterations, one activation each");
+        } finally {
+            executor.shutdownNow();
         }
     }
 
