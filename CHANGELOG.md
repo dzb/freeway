@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs the latest installer only when Jeno is missing or outdated
   (`ci/install-jeno.sh`). Build metadata and toolchain inspection are
   documented in `docs/README.md`.
+- **CI Jeno version check (`ci/install-jeno.sh`)**: before building, the script
+  resolves the CLI from `$JENO` (default `$HOME/.jeno/bin/jeno`); when a CLI is
+  installed it compares `jeno --version` with the `version` field of
+  `releases/latest/download/release.json` and logs a skip when they match. Only
+  when Jeno is missing or outdated does it install the latest release through
+  the official verified installer (with `minisign` installed via `apt-get` when
+  available), append `$HOME/.jeno/bin` to `GITHUB_PATH`, and print the resulting
+  `jeno --version`; any lookup, install or final version-check failure exits
+  non-zero so CI cannot build with a stale or missing toolchain.
 - **Jeno build metadata documentation**: `jeno --json build` is the
   machine-readable build result; `META-INF/jeno/version.properties` is
   generated per module; Jeno has no `build-info` subcommand.
