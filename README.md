@@ -215,6 +215,10 @@ depends on; nothing is published in between. `build.sh` exists because
 resolution happens before that substitution: a fresh clone has no `vendor/`,
 so the first lock of each module needs the previous module's jar on disk.
 
+For the installed CLI version, `jeno --json build` build metadata, the
+generated `META-INF/jeno/version.properties`, and why there is no `build-info`
+subcommand, see [docs/README.md — Build and toolchain inspection](docs/README.md#build-and-toolchain-inspection).
+
 With **Maven** (the compatibility build for Maven consumers and demos):
 
 ```bash
