@@ -35,12 +35,13 @@ jeno --help           # human-readable command list
 jeno --json --help    # machine-readable command catalog (names, usage, capabilities)
 ```
 
-The repository and CI always use the **latest Jeno release**; CI installs it
-from `releases/latest/download/install.sh` and no Jeno version is pinned in
-the repository. Use the latest available version locally as well, and run
-`jeno --version` to confirm what is actually running. If a newer Jeno release
-changes a command or its JSON shape, trust the installed CLI's `--help` /
-`--json --help` output.
+The repository and CI always use the **latest Jeno release**; no Jeno version
+is pinned in the repository. CI compares the installed CLI against the latest
+release metadata first and runs the installer only when Jeno is missing or
+outdated (`ci/install-jeno.sh`), using the latest release installer. Use the
+latest available version locally as well, and run `jeno --version` to confirm
+what is actually running. If a newer Jeno release changes a command or its
+JSON shape, trust the installed CLI's `--help` / `--json --help` output.
 
 ### Build metadata
 
