@@ -161,7 +161,14 @@ public final class ResiliencePolicy {
                     // local rejections — so the circuit settles instead of
                     // wedging in HALF_OPEN. Otherwise only retryable failures
                     // count (4xx/local rejections are not service failures).
-                    if (probe || failure.retryable()) {
+                    // A caller-bounded timeout (no cause: the caller's deadline
+                    // ended the attempt before the client's request timeout)
+                    // says nothing about the service and must not open it.
+                    boolean callerBoundedTimeout =
+                        deadlineNanos > 0
+                            && failure.kind() == RpcException.Kind.TIMEOUT
+                            && failure.getCause() == null;
+                    if ((probe || failure.retryable()) && !callerBoundedTimeout) {
                         breaker.onFailure();
                     }
                     // Two gates: the category (retryable class of failure)

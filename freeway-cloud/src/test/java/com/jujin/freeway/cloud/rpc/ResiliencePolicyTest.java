@@ -92,6 +92,27 @@ class ResiliencePolicyTest {
     }
 
     @Test
+    void callerBoundedTimeoutDoesNotCountAgainstTheBreaker() {
+        FakeBreaker breaker = FakeBreaker.closed();
+        ResiliencePolicy policy = policy(Retryer.NO_RETRY);
+        long deadline = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
+
+        assertThrows(RpcException.class,
+            () -> policy.run("svc", deadline, breaker, FakeLimiter.unlimited(), true, () -> {
+                throw RpcException.timeout("svc");
+            }));
+        assertEquals(0, breaker.failures,
+            "the caller's deadline ending an attempt is not a service failure");
+
+        assertThrows(RpcException.class,
+            () -> policy.run("svc", deadline, breaker, FakeLimiter.unlimited(), true, () -> {
+                throw RpcException.timeout("svc", new IOException("read timed out"));
+            }));
+        assertEquals(1, breaker.failures,
+            "a transport timeout with a cause still counts against the service");
+    }
+
+    @Test
     void retryableFailuresRetryWithBackoffThenSucceed() {
         FakeBreaker breaker = FakeBreaker.closed();
         ResiliencePolicy policy = policy(new FakeRetryer(5, 0));

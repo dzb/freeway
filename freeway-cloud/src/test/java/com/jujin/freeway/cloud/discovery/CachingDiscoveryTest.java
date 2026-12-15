@@ -184,6 +184,22 @@ class CachingDiscoveryTest {
     }
 
     @Test
+    void failingBackendIsNotRetriedOnEveryStaleRead() throws Exception {
+        Backend backend = new Backend();
+        CachingDiscovery cache = caching(backend, Duration.ofMillis(50));
+        cache.instances("svc");
+        backend.failure = new IllegalStateException("registry down");
+        Thread.sleep(70);
+
+        assertEquals(List.of(INSTANCE), cache.instances("svc"));
+        assertEquals(2, backend.calls.get(), "the expired entry refreshes once");
+        assertEquals(List.of(INSTANCE), cache.instances("svc"));
+        assertEquals(List.of(INSTANCE), cache.instances("svc"));
+        assertEquals(2, backend.calls.get(),
+            "a sustained outage must not turn every stale read into another backend wait");
+    }
+
+    @Test
     void grace_is_at_least_the_registry_eviction_horizon() throws Exception {
         // Fallback stays servable while the registry itself would still hold
         // the instance (30s eviction): a short TTL must not make the cache

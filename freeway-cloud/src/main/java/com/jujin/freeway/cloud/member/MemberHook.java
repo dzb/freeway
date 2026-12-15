@@ -69,6 +69,8 @@ final class MemberHook implements RuntimeHook {
     private volatile ReadinessGate readinessGate;
     /** Serializes installing/closing gates against the heartbeat and stop(). */
     private final Object gateLock = new Object();
+    /** Serializes re-registration against stop()'s deregistration. */
+    private final Object registerLock = new Object();
     /** Snapshotted readiness checks; re-arming after a lost lease needs the same list. */
     private volatile List<CloudHealthContributor> healthChecks = List.of();
 
@@ -217,41 +219,43 @@ final class MemberHook implements RuntimeHook {
             }
             state.renewFailure();
             healthy = false;
-            if (stopped) {
-                // A deregistration is in flight (stop() set the flag before it
-                // stopped the heartbeat) — re-registering now would undo it.
-                continue;
-            }
-            try {
-                // Re-registration re-publishes the readiness the instance
-                // actually has: a warming instance that lost its lease must not
-                // come back as ready.
-                boolean checksHealthy = readinessRegistry == null
-                    || ReadinessGate.allHealthy(healthChecks, state);
-                ServiceHealth health = checksHealthy
-                    ? ServiceHealth.up()
-                    : ServiceHealth.starting();
-                state.registerAttempt();
-                if (readinessRegistry != null) {
-                    readinessRegistry.register(instance, health);
-                    if (!checksHealthy) {
-                        // A gate that already passed exited; re-arm it so the
-                        // recovered dependency can publish this instance ready
-                        // again (an unregistered/warming instance must not remain
-                        // permanently out of discovery because its lease was lost
-                        // during an unhealthy window).
-                        ensureReadinessGate(readinessRegistry);
-                    }
-                } else {
-                    registry.register(instance);
+            synchronized (registerLock) {
+                if (stopped) {
+                    // A deregistration is in flight (stop() set the flag before it
+                    // stopped the heartbeat) — re-registering now would undo it.
+                    continue;
                 }
-                state.registerSuccess();
-                LOG.warn("Membership for {} instance {} was gone — re-registered",
-                    instance.serviceId(), instance.instanceId());
-            } catch (Exception ex) {
-                state.registerFailure();
-                LOG.warn("Re-registration failed for {} instance {}: {}",
-                    instance.serviceId(), instance.instanceId(), ex.getMessage());
+                try {
+                    // Re-registration re-publishes the readiness the instance
+                    // actually has: a warming instance that lost its lease must not
+                    // come back as ready.
+                    boolean checksHealthy = readinessRegistry == null
+                        || ReadinessGate.allHealthy(healthChecks, state);
+                    ServiceHealth health = checksHealthy
+                        ? ServiceHealth.up()
+                        : ServiceHealth.starting();
+                    state.registerAttempt();
+                    if (readinessRegistry != null) {
+                        readinessRegistry.register(instance, health);
+                        if (!checksHealthy) {
+                            // A gate that already passed exited; re-arm it so the
+                            // recovered dependency can publish this instance ready
+                            // again (an unregistered/warming instance must not remain
+                            // permanently out of discovery because its lease was lost
+                            // during an unhealthy window).
+                            ensureReadinessGate(readinessRegistry);
+                        }
+                    } else {
+                        registry.register(instance);
+                    }
+                    state.registerSuccess();
+                    LOG.warn("Membership for {} instance {} was gone — re-registered",
+                        instance.serviceId(), instance.instanceId());
+                } catch (Exception ex) {
+                    state.registerFailure();
+                    LOG.warn("Re-registration failed for {} instance {}: {}",
+                        instance.serviceId(), instance.instanceId(), ex.getMessage());
+                }
             }
         }
         if (healthy) {
@@ -353,16 +357,18 @@ final class MemberHook implements RuntimeHook {
             registered.clear();
             return;
         }
-        for (ServiceInstance instance : registered) {
-            try {
-                registry.unregister(instance);
-                LOG.info("Deregistered service '{}' instance '{}'", instance.serviceId(), instance.instanceId());
-            } catch (Exception ex) {
-                LOG.warn("Deregister failed for {} instance {}: {}",
-                    instance.serviceId(), instance.instanceId(), ex.getMessage());
+        synchronized (registerLock) {
+            for (ServiceInstance instance : registered) {
+                try {
+                    registry.unregister(instance);
+                    LOG.info("Deregistered service '{}' instance '{}'", instance.serviceId(), instance.instanceId());
+                } catch (Exception ex) {
+                    LOG.warn("Deregister failed for {} instance {}: {}",
+                        instance.serviceId(), instance.instanceId(), ex.getMessage());
+                }
             }
+            registered.clear();
         }
-        registered.clear();
         drain(shutdownDrain.toMillis());
     }
 }

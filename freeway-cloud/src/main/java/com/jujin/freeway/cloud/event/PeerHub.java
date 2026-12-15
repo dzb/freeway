@@ -463,7 +463,7 @@ public final class PeerHub implements WebSocketEndpoint {
             }
             // Ack carries OUR hello: accept + origin + own subscriptions.
             var ack = new java.util.LinkedHashMap<String, Object>();
-            ack.put("proto", 1);
+            ack.put("proto", MeshFrame.PROTOCOL_VERSION);
             ack.put("accept", true);
             ack.put("origin", origin);
             ack.put("subscribe", subscriptions());
@@ -625,6 +625,9 @@ public final class PeerHub implements WebSocketEndpoint {
      */
     static HelloDecision validateHello(com.jujin.freeway.commons.json.JsonObject frame, String expectedToken) {
         String remoteOrigin = Objects.requireNonNullElse(frame.getString("origin"), "");
+        if (!MeshFrame.supportedProtocol(frame.get("proto"))) {
+            return HelloDecision.reject(remoteOrigin, 1002, "unsupported protocol version");
+        }
         if (remoteOrigin.isBlank()) {
             return HelloDecision.reject(null, 1002, "hello missing origin");
         }

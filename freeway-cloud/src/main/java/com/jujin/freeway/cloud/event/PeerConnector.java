@@ -496,6 +496,10 @@ final class PeerConnector implements AutoCloseable {
         private volatile WebSocket ws;
         private volatile ScheduledFuture<?> handshakeTimer;
         private volatile PeerConnection connection;
+        /** The JDK WebSocket allows only one outstanding send; this lock
+         *  serializes the listener's hello, text frames and keepalive pings. */
+        private final Object sendLock = new Object();
+        private volatile java.util.concurrent.CompletionStage<?> helloWrite;
         /** Half-open detection for this dialed session; off when unconfigured. */
         private volatile MeshKeepalive keepalive;
         /** Set once the peer's ack passed — gates CE frames (client-leg
@@ -543,7 +547,7 @@ final class PeerConnector implements AutoCloseable {
             if (!hub.token().isBlank()) {
                 hello.put("token", hub.token());
             }
-            webSocket.sendText(hub.codec().toJson(hello), true);
+            helloWrite = webSocket.sendText(hub.codec().toJson(hello), true);
             webSocket.request(1);
         }
 
@@ -619,6 +623,11 @@ final class PeerConnector implements AutoCloseable {
             boolean accepted = frame.getBoolean("accept");
             String remoteOrigin = java.util.Objects.requireNonNullElse(
                 frame.getString("origin"), "");
+            if (!MeshFrame.supportedProtocol(frame.get("proto"))) {
+                LOG.warn("Peer {} sent an unsupported protocol version — closing", peer);
+                abort();
+                return;
+            }
             if (!accepted || remoteOrigin.isBlank()) {
                 LOG.warn("Peer {} rejected the connection — closing", peer);
                 abort();
@@ -631,26 +640,31 @@ final class PeerConnector implements AutoCloseable {
             if (timer != null) {
                 timer.cancel(false);
             }
-            // sendText queues the frame; isDone() immediately would be
-            // racy. Queued == accepted: the socket serializes frames in
-            // order, and a transport failure surfaces via onError/onClose
-            // (handleDisconnect → reconnect). False negatives would drop
-            // event, so the return value never reports a queued send as
-            // failed — but the send's completion stage is observed, so a
-            // real flush failure reaches handleDisconnect (unregister +
-            // reconnect) even when the JDK delivers no listener callback.
+            // The JDK WebSocket permits only one outstanding send. The drain
+            // thread therefore waits for each frame's completion before the
+            // next one; returning true on queueing would let the default batch
+            // loop call sendText again while the previous frame is still
+            // pending, which the JDK fails with IllegalStateException and
+            // would tear down a healthy peer under a burst.
             connection = new PeerConnection(remoteOrigin, remoteSubs,
                 json -> {
                     WebSocket socket = ws;
                     if (socket == null) {
                         return false;
                     }
-                    socket.sendText(json, true).whenComplete((sent, error) -> {
-                        if (error != null) {
-                            handleDisconnect(String.valueOf(error));
+                    try {
+                        synchronized (sendLock) {
+                            awaitHello(socket);
+                            socket.sendText(json, true).get();
                         }
-                    });
-                    return true;
+                        return true;
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return false;
+                    } catch (Exception e) {
+                        LOG.debug("Send to peer {} failed: {}", peer, String.valueOf(e));
+                        return false;
+                    }
                 },
                 true,
                 // Close the transport only. Whether this close must be
@@ -691,6 +705,14 @@ final class PeerConnector implements AutoCloseable {
          * {@link MeshKeepalive}): the mesh owns the policy, the JDK client is
          * only asked to send the ping.
          */
+        private void awaitHello(WebSocket socket) throws Exception {
+            java.util.concurrent.CompletionStage<?> hello = helloWrite;
+            if (hello != null) {
+                hello.toCompletableFuture().get();
+                helloWrite = null;
+            }
+        }
+
         private void armKeepalive() {
             long interval = keepaliveMs;
             if (interval <= 0) {
@@ -702,9 +724,20 @@ final class PeerConnector implements AutoCloseable {
                     if (socket == null) {
                         return false;
                     }
-                    socket.sendPing(java.nio.ByteBuffer.wrap(
-                        payload.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-                    return true;
+                    try {
+                        synchronized (sendLock) {
+                            awaitHello(socket);
+                            socket.sendPing(java.nio.ByteBuffer.wrap(
+                                payload.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                                .get(2, TimeUnit.SECONDS);
+                        }
+                        return true;
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return false;
+                    } catch (Exception e) {
+                        return false;
+                    }
                 },
                 () -> {
                     LOG.warn("Peer {} stopped answering keepalive — reconnecting", peer);

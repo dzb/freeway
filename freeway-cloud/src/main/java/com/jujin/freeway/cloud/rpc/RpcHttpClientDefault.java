@@ -103,6 +103,9 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
      *  tasks — their futures would otherwise never complete). */
     private final java.util.Set<java.util.concurrent.CompletableFuture<RpcResponse>> inFlight =
         java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Cancellation handles for in-flight calls (sync caller thread + async send). */
+    private final java.util.Map<java.util.concurrent.CompletableFuture<RpcResponse>, CallState> callStates =
+        new java.util.concurrent.ConcurrentHashMap<>();
     /** How long {@link #close()} lets in-flight calls finish before failing them. */
     private final Duration shutdownGrace;
     private volatile boolean closed;
@@ -270,15 +273,20 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
             throws RpcException {
         // Registered while it runs, for the same reason as the async path:
         // shutdown must see this call and give it a chance to finish.
-        java.util.concurrent.CompletableFuture<RpcResponse> token = enter(serviceId);
+        CallState state = new CallState();
+        java.util.concurrent.CompletableFuture<RpcResponse> token = enter(serviceId, state);
+        state.worker(Thread.currentThread());
         try {
             RpcResponse response = orchestrate(
-                serviceId, request, false, 0L, null, maxAttempts);
+                serviceId, request, false, 0L, state, maxAttempts);
             token.complete(response);
             return response;
         } catch (RuntimeException e) {
             token.completeExceptionally(e);
             throw e;
+        } finally {
+            state.worker(null);
+            callStates.remove(token);
         }
     }
 
@@ -287,7 +295,8 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
      * completion token so {@link #close()} can see it. Shared by both call
      * paths so "in flight" means the same thing everywhere.
      */
-    private java.util.concurrent.CompletableFuture<RpcResponse> enter(String serviceId) {
+    private java.util.concurrent.CompletableFuture<RpcResponse> enter(
+            String serviceId, CallState state) {
         requireUsable(serviceId);
         java.util.concurrent.CompletableFuture<RpcResponse> token =
             new java.util.concurrent.CompletableFuture<>();
@@ -296,8 +305,14 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
                 throw new IllegalStateException("RpcHttpClient is closed");
             }
             inFlight.add(token);
+            if (state != null) {
+                callStates.put(token, state);
+            }
         }
-        token.whenComplete((response, error) -> inFlight.remove(token));
+        token.whenComplete((response, error) -> {
+            inFlight.remove(token);
+            callStates.remove(token);
+        });
         return token;
     }
 
@@ -329,13 +344,13 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
         // Registered before the work is submitted: a task dropped by
         // shutdownNow would never complete on its own, so close() must see it
         // to settle it — and must see it to drain it first.
-        java.util.concurrent.CompletableFuture<RpcResponse> future = enter(serviceId);
+        CallState state = new CallState();
+        java.util.concurrent.CompletableFuture<RpcResponse> future = enter(serviceId, state);
         // Cancellation is a first-class shape: cancelling the returned future
         // aborts the in-flight send (when one exists) and interrupts the
         // worker, so the retry loop/backoff stops instead of running on for a
         // result nobody will read. The underlying transport is best-effort:
         // the JDK client owns the connection, and cancel() asks it to drop it.
-        CallState state = new CallState();
         future.whenComplete((response, error) -> {
             if (future.isCancelled()) {
                 state.cancel();
@@ -382,6 +397,9 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
 
         void worker(Thread thread) {
             this.worker = thread;
+            if (cancelled && thread != null) {
+                thread.interrupt();
+            }
         }
 
         void send(java.util.concurrent.CompletableFuture<HttpResponse<byte[]>> future) {
@@ -659,9 +677,17 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
         // settled, the worker's later completion is a no-op; the interrupt
         // still stops the retry loop, so nothing keeps running behind a
         // returned close().
-        for (java.util.concurrent.CompletableFuture<RpcResponse> future : inFlight) {
+        for (java.util.concurrent.CompletableFuture<RpcResponse> future :
+                java.util.List.copyOf(inFlight)) {
+            CallState state = callStates.remove(future);
             future.completeExceptionally(
                 new IllegalStateException("RpcHttpClient is closed"));
+            if (state != null) {
+                // Interrupt a synchronous caller blocked in http.send as well
+                // as an async worker; otherwise http.close() below waits for
+                // the remaining request timeout instead of the grace period.
+                state.cancel();
+            }
         }
         inFlight.clear();
         try {

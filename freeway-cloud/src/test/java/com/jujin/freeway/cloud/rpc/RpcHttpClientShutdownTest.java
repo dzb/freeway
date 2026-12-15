@@ -129,6 +129,37 @@ class RpcHttpClientShutdownTest {
             "nothing in flight means nothing to wait for, elapsed=" + elapsedMillis);
     }
 
+    @Test
+    void timedOutSyncCallIsInterruptedInsteadOfWaitingForTheRequestTimeout() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (AppRuntime server = server(new BlockingHandlers(started, release))) {
+            RpcHttpClientDefault client =
+                client(server, Duration.ofMillis(120), Duration.ofSeconds(10));
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            Thread caller = Thread.ofVirtual().start(() -> {
+                try {
+                    client.call("svc", RpcRequest.get("/slow"));
+                } catch (Throwable t) {
+                    failure.set(t);
+                }
+            });
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+
+            long start = System.nanoTime();
+            client.close();
+            long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
+            release.countDown();
+            caller.join(5_000);
+
+            assertFalse(caller.isAlive(), "the blocked sync caller must be released");
+            assertTrue(elapsedMillis < 2_000,
+                "close must settle a sync call at the grace deadline, not at the 10s request timeout; elapsed="
+                    + elapsedMillis);
+            assertTrue(failure.get() != null, "the interrupted sync call must fail");
+        }
+    }
+
     /** A client pointed at the running server (or at nothing, for refusal tests). */
     private static RpcHttpClientDefault client(AppRuntime server, Duration grace,
                                                  Duration requestTimeout) {

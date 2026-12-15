@@ -64,4 +64,18 @@ class PeerHubHelloDecisionTest {
         assertEquals("peer-a", decision.origin());
         assertEquals(List.of("greet.", "order."), decision.subscriptions());
     }
+
+    @Test
+    void helloWithUnsupportedOrMissingProtocolIsRejected() {
+        JsonObject wrong = hello("peer-a", null, List.of());
+        wrong.put("proto", 2);
+        PeerHub.HelloDecision rejected = PeerHub.validateHello(wrong, "");
+        assertFalse(rejected.accepted(), "proto=2 must not join a proto=1 mesh");
+        assertEquals(1002, rejected.closeCode());
+
+        JsonObject missing = JsonUtils.object().put("origin", "peer-a");
+        assertFalse(PeerHub.validateHello(missing, "").accepted());
+        assertFalse(PeerHub.validateHello(
+            JsonUtils.object().put("origin", "peer-a").put("proto", "1"), "").accepted());
+    }
 }

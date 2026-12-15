@@ -93,6 +93,7 @@ public final class ObjectStorageDefault implements ObjectStorage {
         Path relative = requireKey(key);
         try {
             Path bucketReal = ensureBucket(safeBucket);
+            Path rootReal = root.toRealPath();
             // Validate every existing ancestor before creating a missing one:
             // a symlinked bucket/subdirectory must never let
             // createDirectory/createDirectories touch a path outside the bucket.
@@ -111,10 +112,13 @@ public final class ObjectStorageDefault implements ObjectStorage {
                     "Path escapes storage bucket: " + bucket + "/" + key);
             }
             Path target = parentReal.resolve(fileName).normalize();
-            // Write-then-rename: the final move is atomic within the bucket
-            // and replaces whatever sits at the target (including a symlink
-            // planted after the check above) without following it.
-            Path temp = Files.createTempFile(parentReal, ".upload-", ".tmp");
+            // Write-then-rename: the temp upload lives outside the bucket so
+            // list()/find() never expose an in-progress or crash-leftover file;
+            // the final move is atomic within the bucket and replaces whatever
+            // sits at the target (including a symlink planted after the check
+            // above) without following it.
+            Path tempDir = ensureTempDir(rootReal);
+            Path temp = Files.createTempFile(tempDir, "upload-", ".tmp");
             try {
                 Files.write(temp, data);
                 try {
@@ -220,6 +224,23 @@ public final class ObjectStorageDefault implements ObjectStorage {
         }
     }
 
+    /** Root-level scratch directory for put() temp files; never inside a bucket. */
+    private static Path ensureTempDir(Path rootReal) throws IOException {
+        Path dir = rootReal.resolve(".freeway-uploads");
+        if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                Files.createDirectory(dir);
+            } catch (FileAlreadyExistsException raced) {
+                // another writer created it first
+            }
+        }
+        requireRealDirectory(dir, "storage temp path is not a directory inside the storage root");
+        if (!dir.toRealPath().startsWith(rootReal)) {
+            throw new StorageException("storage temp path escapes storage root");
+        }
+        return dir;
+    }
+
     /** Validates and normalizes a bucket directory directly under the root (no symlink). */
     private Path existingBucket(String safeBucket) throws IOException {
         Path bucketDir = root.resolve(safeBucket).normalize();
@@ -315,7 +336,9 @@ public final class ObjectStorageDefault implements ObjectStorage {
                 || bucket.contains("..") || bucket.contains("/") || bucket.contains("\\")
                 // "." would resolve the bucket to the storage root itself,
                 // letting keys bypass bucket isolation.
-                || bucket.equals(".")) {
+                || bucket.equals(".")
+                // Reserved scratch directory for in-progress uploads.
+                || bucket.equals(".freeway-uploads")) {
             throw new StorageException("invalid bucket name: " + bucket);
         }
         try {

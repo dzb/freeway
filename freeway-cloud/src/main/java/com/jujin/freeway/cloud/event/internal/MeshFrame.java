@@ -21,6 +21,16 @@ import com.jujin.freeway.commons.json.JsonUtils;
  */
 public sealed interface MeshFrame {
 
+    /** The wire protocol version both hello and ack must declare. */
+    int PROTOCOL_VERSION = 1;
+
+    /** True only for a numeric hello/ack proto equal to {@link #PROTOCOL_VERSION}. */
+    static boolean supportedProtocol(Object raw) {
+        return raw instanceof Number number
+            && number.longValue() == PROTOCOL_VERSION
+            && number.doubleValue() == PROTOCOL_VERSION;
+    }
+
     /** A hello: the first frame of a session, one-shot. */
     record Hello(JsonObject payload) implements MeshFrame {}
 

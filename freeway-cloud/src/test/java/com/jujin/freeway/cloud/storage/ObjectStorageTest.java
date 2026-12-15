@@ -76,6 +76,20 @@ class ObjectStorageTest {
     }
 
     @Test
+    void uploadTempFilesLiveOutsideBuckets() throws Exception {
+        ObjectStorageDefault storage = new ObjectStorageDefault(dir);
+        storage.put("assets", "a.txt", new byte[]{1}, null);
+
+        assertTrue(Files.isDirectory(dir.resolve(".freeway-uploads")),
+            "in-progress uploads use the root scratch directory");
+        assertFalse(storage.list("assets", "").stream()
+                .anyMatch(e -> e.key().contains("upload-")),
+            "list() must not expose upload scratch files");
+        assertThrows(StorageException.class,
+            () -> storage.put(".freeway-uploads", "x", new byte[]{1}, null));
+    }
+
+    @Test
     void nullDataFailsFast() {
         ObjectStorageDefault storage = new ObjectStorageDefault(dir);
         assertThrows(NullPointerException.class,
