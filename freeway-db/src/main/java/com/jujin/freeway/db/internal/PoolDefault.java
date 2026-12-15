@@ -36,6 +36,8 @@ public final class PoolDefault implements Pool {
     private final Semaphore semaphore;
     private final ConcurrentLinkedDeque<PooledConnectionImpl> idle;
     private final ConcurrentLinkedDeque<PooledConnectionImpl> active;
+    /** Expired connections removed by the cleaner, awaiting physical close after replacements dial. */
+    private final ConcurrentLinkedDeque<PooledConnectionImpl> retiring = new ConcurrentLinkedDeque<>();
     private final AtomicInteger total;
     private final AtomicLong borrowCount;
     private final AtomicLong borrowWaitNanos;
@@ -131,7 +133,7 @@ public final class PoolDefault implements Pool {
                     destroy(stale);
                     throw e;
                 }
-                total.incrementAndGet();
+                incrementTotal();
                 if (closed) {
                     // Pool shut down while we were dialing the replacement.
                     destroy(conn);
@@ -141,7 +143,7 @@ public final class PoolDefault implements Pool {
                 destroy(stale);
             } else {
                 conn = createConnection();
-                total.incrementAndGet();
+                incrementTotal();
                 if (closed) {
                     destroy(conn);
                     throw new SqlException("Database is closed");
@@ -319,21 +321,31 @@ public final class PoolDefault implements Pool {
     @Override
     public void close() {
         PooledConnectionImpl conn;
+        Thread cleaner;
         synchronized (lifecycleLock) {
             closed = true;
-
-            if (cleanThread != null && cleanThread != Thread.currentThread()) {
-                cleanThread.interrupt();
-                try {
-                    cleanThread.join(config.connectionTimeout().toMillis());
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
+            cleaner = cleanThread;
+        }
+        // Join the cleaner outside lifecycleLock: it may be dialing and about
+        // to take that lock to observe closed; holding the lock across join
+        // would force a full connection-timeout stall.
+        if (cleaner != null && cleaner != Thread.currentThread()) {
+            cleaner.interrupt();
+            try {
+                cleaner.join(config.connectionTimeout().toMillis());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
-
+        }
+        synchronized (lifecycleLock) {
             while ((conn = idle.pollFirst()) != null) {
                 closePhysical(conn);
                 total.decrementAndGet();
+            }
+            // Retiring connections were already removed from total; close
+            // their physical handles if the cleaner stopped mid-eviction.
+            while ((conn = retiring.pollFirst()) != null) {
+                closePhysical(conn);
             }
         }
 
@@ -356,7 +368,9 @@ public final class PoolDefault implements Pool {
                 closePhysical(conn);
                 total.decrementAndGet();
             }
-
+            while ((conn = retiring.pollFirst()) != null) {
+                closePhysical(conn);
+            }
             // Force-close any still-active connections
             while ((conn = active.pollFirst()) != null) {
                 closePhysical(conn);
@@ -450,35 +464,48 @@ public final class PoolDefault implements Pool {
             }
         }
 
+        List<PooledConnectionImpl> retiringNow = new ArrayList<>();
         if (!expired.isEmpty()) {
-            int healthyIdle = idle.size() - expired.size();
-            int active = Math.max(0, total.get() - idle.size());
-            int capacity = Math.max(0, config.maxSize() - active - healthyIdle);
-            int replacements = Math.min(
-                Math.max(0, config.minIdle() - healthyIdle),
-                capacity
-            );
-
-            // Create replacements BEFORE closing the expired connections.
-            // Closing them all first leaves a zero-connection window; databases
-            // that drop state when their last connection closes (e.g. H2
-            // in-memory without DB_CLOSE_DELAY=-1) would lose the database
-            // during idle cleanup.
-            for (int i = 0; i < replacements; i++) {
-                if (!createIdleConnection()) {
-                    break;
+            // Claim expired entries atomically under lifecycleLock. Removing
+            // them from idle (and from total) before replacements dial keeps
+            // the capacity calculation exact: a concurrent borrow either takes
+            // the entry before this claim (so it is not claimed) or cannot see
+            // it at all. Their physical handles stay open until replacements
+            // exist, preserving the no-zero-connection window.
+            synchronized (lifecycleLock) {
+                for (PooledConnectionImpl conn : expired) {
+                    if (idle.remove(conn)) {
+                        retiring.add(conn);
+                        retiringNow.add(conn);
+                        total.decrementAndGet();
+                    }
                 }
             }
 
-            for (PooledConnectionImpl conn : expired) {
-                // Only destroy when the connection is still in the idle deque:
-                // a concurrent borrow() may have polled it and be replacing or
-                // reusing it right now. Destroying it anyway would close the
-                // physical connection underneath the borrower and double-count
-                // the total decrement.
-                if (idle.remove(conn)) {
-                    closePhysical(conn);
-                    total.decrementAndGet();
+            if (!retiringNow.isEmpty()) {
+                int healthyIdle = idle.size();
+                int replacements = Math.min(
+                    Math.max(0, config.minIdle() - healthyIdle),
+                    Math.max(0, config.maxSize() - total.get())
+                );
+
+                // Create replacements BEFORE closing the retired handles.
+                // Closing them all first leaves a zero-connection window;
+                // databases that drop state when their last connection closes
+                // (e.g. H2 in-memory without DB_CLOSE_DELAY=-1) would lose the
+                // database during idle cleanup.
+                try {
+                    for (int i = 0; i < replacements; i++) {
+                        if (!createIdleConnection()) {
+                            break;
+                        }
+                    }
+                } finally {
+                    for (PooledConnectionImpl conn : retiringNow) {
+                        if (retiring.remove(conn)) {
+                            closePhysical(conn);
+                        }
+                    }
                 }
             }
         }
@@ -499,10 +526,10 @@ public final class PoolDefault implements Pool {
         try {
             PooledConnectionImpl conn = createConnection();
             synchronized (lifecycleLock) {
-                if (closed) {
+                if (closed || total.get() >= config.maxSize()) {
                     // Pool shut down while we were dialing (e.g. the cleaner was
-                    // mid-create during close()) — do not strand the new
-                    // connection in the closed pool's idle deque.
+                    // mid-create during close()), or a concurrent borrow used
+                    // the last capacity slot — never strand the new connection.
                     closePhysical(conn);
                     return false;
                 }
@@ -622,9 +649,17 @@ public final class PoolDefault implements Pool {
         }
     }
 
+    private void incrementTotal() {
+        synchronized (lifecycleLock) {
+            total.incrementAndGet();
+        }
+    }
+
     private void destroy(PooledConnectionImpl conn) {
         closePhysical(conn);
-        total.decrementAndGet();
+        synchronized (lifecycleLock) {
+            total.decrementAndGet();
+        }
     }
 
     private void recordBorrow(long waitStart) {

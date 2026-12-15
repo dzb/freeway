@@ -148,6 +148,21 @@ class SchemaTest {
     }
 
     @Test
+    void ensureDeduplicatesSameEntityTypeAndRejectsConflictingDefinitions() {
+        Database db = Database.create(builder("ensure_duplicate_entity"));
+        try (db) {
+            int applied = Schema.ensure(db, User.class, User.class);
+            assertEquals(1, applied,
+                "the same entity passed twice must create the table once without column drifts");
+            assertTrue(columnNames(db, "users").contains("email"));
+
+            assertThrows(SqlException.class,
+                () -> Schema.ensure(db, User.class, UserWithBio.class),
+                "two different entity definitions for one table must not silently combine");
+        }
+    }
+
+    @Test
     void ensureIdempotentAcrossMultipleTables() {
         Database db = Database.create(builder("ensure_idem_multi"));
         try (db) {

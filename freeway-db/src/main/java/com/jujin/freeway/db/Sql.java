@@ -234,6 +234,9 @@ public final class Sql {
     public Sql with(String name, String columns, Sql query) {
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(query, "query");
+        if (compoundQuery != null) {
+            throw new IllegalStateException("WITH is not supported for compound SELECT");
+        }
         String trimmed = name.trim();
         if (trimmed.isEmpty()) {
             throw new IllegalArgumentException("CTE name must not be blank");

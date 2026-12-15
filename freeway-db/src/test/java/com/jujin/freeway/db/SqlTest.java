@@ -1257,6 +1257,15 @@ class SqlTest {
     }
 
     @Test
+    void withClauseOnCompoundQueryIsRejectedInsteadOfDropped() {
+        Sql union = Sql.select("id").from("a")
+            .union(Sql.select("id").from("b"));
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+            () -> union.with("c", Sql.select("id").from("t").where("x = ?", 1)));
+        assertTrue(ex.getMessage().contains("WITH"), ex.getMessage());
+    }
+
+    @Test
     void postgresXorFragmentIsDocumentedLimitation() {
         // SUPERSET treats bare '#' as a MySQL comment (jsonb #> exempted), so
         // a PostgreSQL XOR fragment with a placeholder after '#' cannot be

@@ -136,10 +136,7 @@ public final class Schema {
         requireTransactionalDdlSafe(db, dialect, "ensure");
 
         SchemaGenerator gen = new SchemaGenerator(dialect);
-        List<Unit> units = new ArrayList<>(entityTypes.length);
-        for (Class<?> type : entityTypes) {
-            units.add(new Unit(gen.define(type), type.getSimpleName()));
-        }
+        List<Unit> units = units(gen, entityTypes);
 
         int executed = 0;
         for (Drift drift : inspect(db, dialect, gen, units, false)) {
@@ -199,15 +196,33 @@ public final class Schema {
         }
         Dialect dialect = db.dialect();
         SchemaGenerator gen = new SchemaGenerator(dialect);
-        List<Unit> units = new ArrayList<>(entityTypes.length);
-        for (Class<?> type : entityTypes) {
-            units.add(new Unit(gen.define(type), type.getSimpleName()));
-        }
+        List<Unit> units = units(gen, entityTypes);
         List<String> drift = new ArrayList<>();
         for (Drift drifted : inspect(db, dialect, gen, units, true)) {
             drift.add(describe(drifted));
         }
         return drift;
+    }
+
+    private static List<Unit> units(SchemaGenerator gen, Class<?>... entityTypes) {
+        java.util.Map<String, Unit> byTable = new java.util.LinkedHashMap<>();
+        for (Class<?> type : entityTypes) {
+            TableDef table = gen.define(type);
+            String key = table.name().toLowerCase(Locale.ROOT);
+            Unit existing = byTable.get(key);
+            if (existing != null) {
+                if (!existing.table().equals(table)) {
+                    throw new SqlException(
+                        "Multiple entity types map to table '" + table.name() + "': "
+                            + existing.source() + " and " + type.getSimpleName()
+                            + " define different columns or indexes — use one entity per table"
+                    );
+                }
+                continue;
+            }
+            byTable.put(key, new Unit(table, type.getSimpleName()));
+        }
+        return new ArrayList<>(byTable.values());
     }
 
     private static String describe(Drift drift) {
