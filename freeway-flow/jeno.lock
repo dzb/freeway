@@ -2,19 +2,19 @@
 # jeno-lockfile-version: 4
 [[artifacts]]
 id = "freeway-commons"
-version = "2.0.3"
+version = "2.0.4"
 source = "local:../vendor"
-url = "file:../vendor/freeway-commons/2.0.3/freeway-commons-2.0.3.jar"
-sha256 = "9ad66817fe69f33be422a4db46f30a2bcc926a0283473be987d457a8afcd5a66"
-meta-sha256 = "5a90a3631e9ce10bc481bdebcd4ce632af6de254d9c51fc138df0cfa5da1a917"
+url = "file:../vendor/freeway-commons/2.0.4/freeway-commons-2.0.4.jar"
+sha256 = "b4bbdce98f54d3480fc7234a1ac5f60f6165ca12b47d06803db5d2ec5415a190"
+meta-sha256 = "4c63515de7e695bbc0d6466ab6918ded69f8ec6836cb79eb822f37fb5f5ff32d"
 depth = 1
 [[artifacts]]
 id = "freeway-ioc"
-version = "2.0.3"
+version = "2.0.4"
 source = "local:../vendor"
-url = "file:../vendor/freeway-ioc/2.0.3/freeway-ioc-2.0.3.jar"
-sha256 = "8ccc5f86795a666f7115a7998a1f9374bebec5fd3298b7552ffa6611e929e371"
-meta-sha256 = "eb52063bd1cf94610cec0ce0f50c9ab540398b8b83a17a9d4e8c31b6857be047"
+url = "file:../vendor/freeway-ioc/2.0.4/freeway-ioc-2.0.4.jar"
+sha256 = "ebbb6e3598f3cf1d7378fa1f758987fab09f0a1860bdb8db9afe220ea87845d8"
+meta-sha256 = "40e742248286bf2cbc452a302f3c89093ad7a199503e6388783d0e798a62f12c"
 depth = 1
 [[artifacts]]
 id = "org.slf4j:slf4j-api"
