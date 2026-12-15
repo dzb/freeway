@@ -71,6 +71,8 @@ public final class Http2Stream {
 
     public boolean isOpen() { return streamOpen; }
 
+    boolean isHalfClosed() { return halfClosed; }
+
     /**
      * True once the server committed response bytes for this stream (response
      * HEADERS dispatched — every response path funnels through
@@ -127,7 +129,7 @@ public final class Http2Stream {
 
     public void close() {
         streamOpen = false;
-        connection.streams.remove(streamId);
+        boolean removed = connection.streams.remove(streamId, this);
         try { dataIn.close(); } catch (IOException ignored) {}
         // A RST received from the peer (or a server-initiated abort that already
         // sent RST) means the stream is dead on both sides — emit no response
@@ -142,6 +144,9 @@ public final class Http2Stream {
         // Release a writer parked on flow control: this stream will never get
         // another WINDOW_UPDATE, and the park would otherwise resume as a spin.
         connection.unparkWindowWaiters();
+        if (removed && connection.streams.isEmpty()) {
+            connection.onStreamsDrained();
+        }
     }
 
     /**

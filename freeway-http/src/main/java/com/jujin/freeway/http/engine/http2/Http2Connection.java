@@ -13,6 +13,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -97,6 +100,24 @@ public final class Http2Connection {
         for (Thread t : windowWaiters) LockSupport.unpark(t);
     }
     private final AtomicBoolean closed = new AtomicBoolean();
+    /**
+     * Idle connection monitor. {@code updateReadTimeout()} arms the socket
+     * timeout at frame boundaries, but the last stream closes on a handler
+     * thread while the reader may already be blocked in a socket read with
+     * timeout 0. When the stream map drains, a scheduled check closes the
+     * connection after the read timeout unless new activity or a new stream
+     * keeps it alive.
+     */
+    private static final ScheduledExecutorService IDLE_MONITOR =
+        Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "freeway-h2-idle");
+            t.setDaemon(true);
+            return t;
+        });
+    private final Object idleLock = new Object();
+    private long idleGeneration;
+    private long idleSinceNanos;
+    private volatile long lastActivityNanos = System.nanoTime();
 
     private int lastSeenStreamId;
     /**
@@ -201,6 +222,9 @@ public final class Http2Connection {
 
     public void close() {
         if (closed.compareAndSet(false, true)) {
+            synchronized (idleLock) {
+                idleGeneration++;
+            }
             // Wake writers blocked on flow control — they re-check closed and exit.
             unparkWindowWaiters();
             for (var stream : streams.values()) stream.close();
@@ -208,6 +232,60 @@ public final class Http2Connection {
                 socket.close();
             } catch (IOException ignored) {
             }
+        }
+    }
+
+    /** Invalidates a pending idle check when a new stream opens. */
+    void onStreamOpened() {
+        synchronized (idleLock) {
+            idleGeneration++;
+        }
+    }
+
+    /**
+     * Called after the last stream leaves the map. Arms the connection idle
+     * timeout even when the reader is already blocked in a socket read with
+     * the active-stream timeout (0).
+     */
+    void onStreamsDrained() {
+        long generation;
+        synchronized (idleLock) {
+            idleSinceNanos = System.nanoTime();
+            generation = ++idleGeneration;
+        }
+        if (readTimeoutMillis > 0 && !closed.get()) {
+            IDLE_MONITOR.schedule(
+                () -> checkIdle(generation),
+                readTimeoutMillis,
+                TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private void checkIdle(long generation) {
+        if (closed.get()) {
+            return;
+        }
+        long remainingMs;
+        synchronized (idleLock) {
+            if (generation != idleGeneration || !streams.isEmpty()) {
+                return;
+            }
+            long budget = TimeUnit.MILLISECONDS.toNanos(readTimeoutMillis);
+            long since = Math.max(idleSinceNanos, lastActivityNanos);
+            long remaining = budget - (System.nanoTime() - since);
+            if (remaining <= 0) {
+                remainingMs = 0;
+            } else {
+                remainingMs = Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining));
+            }
+        }
+        if (remainingMs > 0) {
+            IDLE_MONITOR.schedule(
+                () -> checkIdle(generation),
+                remainingMs,
+                TimeUnit.MILLISECONDS);
+        } else {
+            close();
         }
     }
 
@@ -244,6 +322,7 @@ public final class Http2Connection {
             updateReadTimeout();
             var frame = FrameSerializer.deserialize(
                 inputStream, FrameHeader.DEFAULT_MAX_FRAME_SIZE, frameHeaderBuffer);
+            lastActivityNanos = System.nanoTime();
             int streamId = frame.header().streamId();
             Http2FrameValidator.requireClientStreamId(streamId);
 
@@ -322,23 +401,11 @@ public final class Http2Connection {
                     }
                     Http2FrameValidator.requireNotInHeaderBlock(
                         headerBlock.inHeaders);
-                    if (streamId < lastSeenStreamId) {
-                        throw new Http2Exception(Http2ErrorCode.PROTOCOL_ERROR);
-                    }
                     headerBlock.add(headers.headerBlock());
                     var flags = headers.header().flags();
-                    if (streams.containsKey(streamId)) {
-                        // Any HEADERS on an already-created stream is a trailer
-                        // block (RFC 7540 §8.1.2.2) — the request pseudo-headers
-                        // arrived with the first HEADERS. The stream is still
-                        // "open" here because END_STREAM on this very frame has
-                        // not been applied yet, so state cannot drive the check.
-                        // The shared handling decodes it to keep HPACK state in
-                        // sync and discards the fields.
-                        headerBlock.endStream = flags.contains(FrameFlag.END_STREAM);
-                    } else if (flags.contains(FrameFlag.END_STREAM)) {
-                        headerBlock.endStream = true;
-                    }
+                    // END_STREAM may ride on the first HEADERS frame of a
+                    // fragmented block and must survive its CONTINUATIONs.
+                    headerBlock.endStream = flags.contains(FrameFlag.END_STREAM);
                     if (!flags.contains(FrameFlag.END_HEADERS)) {
                         headerBlock.start(streamId);
                         continue;
@@ -444,6 +511,7 @@ public final class Http2Connection {
                 headerBlock.reset();
                 target = new Http2Stream(streamId, this, requestHeaders, handler);
                 streams.put(streamId, target);
+                onStreamOpened();
                 lastSeenStreamId = streamId;
                 lastHandledStreamId = streamId;
                 if (requestEndStream) {
@@ -455,15 +523,18 @@ public final class Http2Connection {
             } else if (target != null
                     && (frame.header().type() == FrameType.HEADERS
                         || frame.header().type() == FrameType.CONTINUATION)) {
-                // Trailer header block (RFC 7540 §8.1.2.2) on a stream that
+                // Trailer header block (RFC 9113 §8.1.2.2) on a stream that
                 // already received its request headers. Decode it so the
-                // HPACK dynamic table stays in sync with the peer, then
-                // discard — trailers carry no request semantics we expose.
+                // HPACK dynamic table stays in sync with the peer, even when
+                // the stream state itself makes the frame invalid.
                 // Field-semantics errors are stream-level (RFC 9113 §8.2.1);
                 // HPACK compression failures stay connection-level.
+                boolean requestEnded = target.isHalfClosed();
                 try {
                     var fields = decodeFields(headerBlock);
-                    fields.validateTrailers();
+                    if (!requestEnded) {
+                        fields.validateTrailers();
+                    }
                 } catch (Http2Exception e) {
                     headerBlock.reset();
                     if (e.errorCode() == Http2ErrorCode.COMPRESSION_ERROR) throw e;
@@ -472,22 +543,47 @@ public final class Http2Connection {
                     target.close();
                     continue;
                 }
-                boolean trailerEndStream = headerBlock.endStream
-                    || frame.header().flags().contains(FrameFlag.END_STREAM);
+                boolean trailerEndStream = headerBlock.endStream;
                 headerBlock.reset();
-                if (trailerEndStream) {
-                    // END_STREAM on the trailer ends the request body: wake
-                    // the body reader so handler body() returns EOF naturally.
-                    // The stream itself stays open until the response side
-                    // finishes and closes it (Http2OutputStream.close).
-                    target.markHalfClosed();
-                    target.wakeupBodyReader();
+                if (requestEnded) {
+                    // END_STREAM already ended the request: headers after the
+                    // end of the stream are a stream error, never a trailer.
+                    target.markAborted();
+                    sendResetStream(Http2ErrorCode.STREAM_CLOSED, streamId);
+                    target.close();
+                    continue;
                 }
+                if (!trailerEndStream) {
+                    // Trailers must carry END_STREAM; otherwise the request
+                    // would continue after its trailing header section.
+                    target.markAborted();
+                    sendResetStream(Http2ErrorCode.PROTOCOL_ERROR, streamId);
+                    target.close();
+                    continue;
+                }
+                // END_STREAM on the trailer ends the request body: wake the
+                // body reader so handler body() returns EOF naturally. The
+                // stream itself stays open until the response side finishes
+                // and closes it (Http2OutputStream.close).
+                target.markHalfClosed();
+                target.wakeupBodyReader();
                 continue;
             } else if (target == null) {
                 if (streamId <= lastSeenStreamId) {
                     if (frame.header().type() == FrameType.WINDOW_UPDATE) {
                         continue;
+                    }
+                    if (frame.header().type() == FrameType.HEADERS
+                            || frame.header().type() == FrameType.CONTINUATION) {
+                        // The stream is gone, but the header block still
+                        // mutates the connection-level HPACK dynamic table.
+                        try {
+                            decodeFields(headerBlock);
+                        } catch (Http2Exception e) {
+                            if (e.errorCode() == Http2ErrorCode.COMPRESSION_ERROR) throw e;
+                        } finally {
+                            headerBlock.reset();
+                        }
                     }
                     // The frame targets a closed stream; this is a stream
                     // error and must not terminate other active streams.

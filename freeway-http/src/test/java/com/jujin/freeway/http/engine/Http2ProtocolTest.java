@@ -23,6 +23,8 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
@@ -1520,6 +1522,171 @@ class Http2ProtocolTest {
                 | ((payload[6] & 0xff) << 8)
                 | (payload[7] & 0xff);
             assertEquals(0, errorCode, "shutdown GOAWAY must carry NO_ERROR");
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void h2cAcceptsTrailerOnOlderOpenStreamAfterHigherStreamOpened() throws Exception {
+        // Multiplexed streams: trailers on stream 1 remain legal after stream 3
+        // has been opened; the stream-id order rule applies only to new streams.
+        var server = HttpServer.create(TestHttp.engine(),
+            HttpServerConfig.defaults().withHost("127.0.0.1").withPort(0).withBacklog(0)
+                .withShutdownGrace(Duration.ofSeconds(1)),
+            HttpPipeline.of(
+                Route.post("/trailer", ctx -> {
+                    ctx.body();
+                    ctx.sendText(200, "ok");
+                }),
+                Route.get("/", ctx -> ctx.sendText(200, "ok"))));
+        server.start();
+        try {
+            try (var socket = new Socket("127.0.0.1", server.port())) {
+                socket.setSoTimeout(5000);
+                var out = socket.getOutputStream();
+                var in = socket.getInputStream();
+                out.write(PREFACE_BYTES);
+                out.flush();
+                byte[] header = new byte[9];
+                readFully(in, header);
+                readFully(in, new byte[length(header)]);
+
+                byte[] postTrailer = {
+                    (byte) 0x83, 0x04, 0x08,
+                    '/', 't', 'r', 'a', 'i', 'l', 'e', 'r',
+                    (byte) 0x86, 0x01, 0x09,
+                    'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't'
+                };
+                byte[] getRoot = {
+                    (byte) 0x82, (byte) 0x84, (byte) 0x86, 0x41, 0x09,
+                    'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't'
+                };
+                byte[] trailers = {0x00, 0x01, 'x', 0x01, 'v'};
+
+                // Stream 1 stays open awaiting its body.
+                writeFrame(out, postTrailer.length, 0x1, 0x4, 1, postTrailer);
+                // Stream 3 opens and completes while stream 1 is still open.
+                writeFrame(out, getRoot.length, 0x1, 0x5, 3, getRoot);
+                assertTrue(waitForStatus200(in, 3, 5000), "stream 3 must complete");
+
+                // Trailer on the older stream 1 must not kill the connection.
+                writeFrame(out, trailers.length, 0x1, 0x5, 1, trailers);
+                assertTrue(waitForStatus200(in, 1, 5000),
+                    "stream 1 must complete after the trailer on the older stream id");
+
+                writeFrame(out, getRoot.length, 0x1, 0x5, 5, getRoot);
+                assertTrue(waitForStatus200(in, 5, 5000),
+                    "connection must survive a trailer on an older open stream");
+            }
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void h2cHeadersAfterEndStreamResetOnlyThatStream() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        var server = HttpServer.create(TestHttp.engine(),
+            HttpServerConfig.defaults().withHost("127.0.0.1").withPort(0).withBacklog(0)
+                .withShutdownGrace(Duration.ofSeconds(1)),
+            HttpPipeline.of(Route.get("/slow", ctx -> {
+                entered.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                ctx.sendText(200, "ok");
+            })));
+        server.start();
+        try {
+            try (var socket = new Socket("127.0.0.1", server.port())) {
+                socket.setSoTimeout(5000);
+                var out = socket.getOutputStream();
+                var in = socket.getInputStream();
+                out.write(PREFACE_BYTES);
+                out.flush();
+                byte[] header = new byte[9];
+                readFully(in, header);
+                readFully(in, new byte[length(header)]);
+
+                byte[] getSlow = {
+                    (byte) 0x82, 0x04, 0x05,
+                    '/', 's', 'l', 'o', 'w',
+                    (byte) 0x86, 0x41, 0x09,
+                    'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't'
+                };
+                byte[] trailers = {0x00, 0x01, 'x', 0x01, 'v'};
+                // Request ends on the first HEADERS (GET, END_STREAM set).
+                writeFrame(out, getSlow.length, 0x1, 0x5, 1, getSlow);
+                assertTrue(entered.await(5, TimeUnit.SECONDS), "handler must start");
+
+                // A second HEADERS block on the same half-closed stream is a
+                // stream error, not a second trailer.
+                writeFrame(out, trailers.length, 0x1, 0x5, 1, trailers);
+
+                int errorCode = -1;
+                while (errorCode < 0) {
+                    readFully(in, header);
+                    int len = length(header);
+                    int type = header[3] & 0xff;
+                    int sid = streamId(header);
+                    byte[] payload = new byte[len];
+                    readFully(in, payload);
+                    if (type == 0x3 && sid == 1) {
+                        errorCode = int32(payload, 0);
+                    }
+                }
+                assertEquals(5, errorCode,
+                    "HEADERS after END_STREAM must reset the stream with STREAM_CLOSED");
+                release.countDown();
+            }
+        } finally {
+            release.countDown();
+            server.stop();
+        }
+    }
+
+    @Test
+    void h2cConnectionClosesAfterLastStreamFinishesAndIdleTimeoutElapses() throws Exception {
+        var server = HttpServer.create(TestHttp.engine(),
+            TestServerConfig.loopback().withReadTimeout(Duration.ofSeconds(1)),
+            HttpPipeline.of(Route.get("/", ctx -> ctx.sendText(200, "ok"))));
+        server.start();
+        try {
+            try (var socket = new Socket("127.0.0.1", server.port())) {
+                socket.setSoTimeout(5000);
+                var out = socket.getOutputStream();
+                var in = socket.getInputStream();
+                out.write(PREFACE_BYTES);
+                out.flush();
+                byte[] header = new byte[9];
+                readFully(in, header);
+                readFully(in, new byte[length(header)]);
+                byte[] getRoot = {
+                    (byte) 0x82, (byte) 0x84, (byte) 0x86, 0x41, 0x09,
+                    'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't'
+                };
+                writeFrame(out, getRoot.length, 0x1, 0x5, 1, getRoot);
+                assertTrue(waitForStatus200(in, 1, 5000), "stream 1 must respond");
+                // Drain until stream 1 ends, then leave the connection idle.
+                boolean ended = false;
+                while (!ended) {
+                    readFully(in, header);
+                    int len = length(header);
+                    int flags = header[4] & 0xff;
+                    int sid = streamId(header);
+                    readFully(in, new byte[len]);
+                    if (sid == 1 && (flags & 0x1) != 0) {
+                        ended = true;
+                    }
+                }
+                Thread.sleep(2500);
+                assertFalse(readFullyOrEof(in, header),
+                    "idle H2 connection must close after the last stream finishes");
+            }
         } finally {
             server.stop();
         }
