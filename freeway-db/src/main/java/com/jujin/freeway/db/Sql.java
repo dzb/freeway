@@ -161,6 +161,11 @@ public final class Sql {
      * interleave.
      */
     private final List<Object> headArgs;
+    /** True between join()/leftJoin()/innerJoin() and its on(). */
+    private boolean pendingJoin;
+    /** Operands of a compound SELECT, rendered with the caller's dialect. */
+    private Sql compoundLeft;
+    private Sql compoundRight;
 
     private Sql(
         String head,
@@ -186,6 +191,14 @@ public final class Sql {
         this.dmlTargets = dmlTargets;
         this.dmlValues = dmlValues;
         this.headArgs = headArgs;
+    }
+
+    /** Copies state that fluent methods must carry without exposing a setter. */
+    private Sql inherit(Sql next) {
+        next.pendingJoin = this.pendingJoin;
+        next.compoundLeft = this.compoundLeft;
+        next.compoundRight = this.compoundRight;
+        return next;
     }
 
     // ====================== static factories ======================
@@ -227,9 +240,9 @@ public final class Sql {
         }
         List<Cte> newCtes = new ArrayList<>(ctes);
         newCtes.add(new Cte(trimmed, columns, query));
-        return new Sql(head, conditions, clauses, args, havingArgs,
+        return inherit(new Sql(head, conditions, clauses, args, havingArgs,
             compoundQuery, newCtes,
-            dmlTable, dmlTargets, dmlValues, headArgs);
+            dmlTable, dmlTargets, dmlValues, headArgs));
     }
 
     // ====================== FROM / JOIN ======================
@@ -243,19 +256,19 @@ public final class Sql {
     public Sql join(String table) {
         requireSimpleSelect("JOIN");
         requireNoPendingJoin("JOIN");
-        return withHead(head + " JOIN " + table);
+        return withPendingJoin(head + " JOIN " + table);
     }
 
     public Sql leftJoin(String table) {
         requireSimpleSelect("LEFT JOIN");
         requireNoPendingJoin("LEFT JOIN");
-        return withHead(head + " LEFT JOIN " + table);
+        return withPendingJoin(head + " LEFT JOIN " + table);
     }
 
     public Sql innerJoin(String table) {
         requireSimpleSelect("INNER JOIN");
         requireNoPendingJoin("INNER JOIN");
-        return withHead(head + " INNER JOIN " + table);
+        return withPendingJoin(head + " INNER JOIN " + table);
     }
 
     public Sql on(String expr) {
@@ -275,7 +288,9 @@ public final class Sql {
         List<Object> merged = new ArrayList<>(headArgs.size() + parsed.args().length);
         merged.addAll(headArgs);
         Collections.addAll(merged, parsed.args());
-        return withHead(head + " ON " + parsed.expr(), Collections.unmodifiableList(merged));
+        Sql completed = withHead(head + " ON " + parsed.expr(), Collections.unmodifiableList(merged));
+        completed.pendingJoin = false;
+        return completed;
     }
 
     // ====================== WHERE conditions ======================
@@ -329,12 +344,12 @@ public final class Sql {
         List<Condition> newConds = new ArrayList<>(conditions);
         newConds.add(new Condition(connector, parsed.expr()));
 
-        return new Sql(
+        return inherit(new Sql(
             head, newConds, clauses,
             concat(args, parsed.args()), havingArgs,
             compoundQuery,
             ctes,
-            dmlTable, dmlTargets, dmlValues, headArgs);
+            dmlTable, dmlTargets, dmlValues, headArgs));
     }
 
     private Sql addGroupedCondition(String connector, Consumer<Group> builder) {
@@ -602,8 +617,8 @@ public final class Sql {
         } else {
             newValues.add(value);
         }
-        return new Sql(head, conditions, clauses, args, havingArgs,
-            compoundQuery, ctes, dmlTable, newTargets, newValues, headArgs);
+        return inherit(new Sql(head, conditions, clauses, args, havingArgs,
+            compoundQuery, ctes, dmlTable, newTargets, newValues, headArgs));
     }
 
     /**
@@ -814,8 +829,8 @@ public final class Sql {
         List<Object> newValues = new ArrayList<>(dmlValues);
         appendArgs(newValues, parsed.args());
 
-        return new Sql(head, conditions, clauses, args, havingArgs,
-            compoundQuery, ctes, dmlTable, newTargets, newValues, headArgs);
+        return inherit(new Sql(head, conditions, clauses, args, havingArgs,
+            compoundQuery, ctes, dmlTable, newTargets, newValues, headArgs));
     }
 
     // ====================== output ======================
@@ -847,6 +862,14 @@ public final class Sql {
 
     private String buildSql(Dialect dialect) {
         requireNoPendingJoin("render SQL");
+        if (compoundLeft != null) {
+            String left = compoundLeft.toSql(dialect);
+            if (compoundLeft.compoundQuery == null) {
+                left = "(" + left + ")";
+            }
+            return left + " " + compoundQuery + " ("
+                + compoundRight.toSql(dialect) + ")" + renderClauses(dialect);
+        }
         String withClause = renderWithClause(dialect);
         if (isInsert()) {
             if (dmlTargets.isEmpty()) {
@@ -981,9 +1004,15 @@ public final class Sql {
     }
 
     private Sql withHead(String newHead, List<Object> newHeadArgs) {
-        return new Sql(newHead, conditions, clauses, args, havingArgs,
+        return inherit(new Sql(newHead, conditions, clauses, args, havingArgs,
             compoundQuery, ctes,
-            dmlTable, dmlTargets, dmlValues, newHeadArgs);
+            dmlTable, dmlTargets, dmlValues, newHeadArgs));
+    }
+
+    private Sql withPendingJoin(String newHead) {
+        Sql joined = withHead(newHead);
+        joined.pendingJoin = true;
+        return joined;
     }
 
     private Sql withClauses(Clauses newClauses) {
@@ -992,9 +1021,9 @@ public final class Sql {
 
     private Sql withClausesAndArgs(Clauses newClauses, Object[] newArgs,
             Object[] newHavingArgs) {
-        return new Sql(head, conditions, newClauses, newArgs, newHavingArgs,
+        return inherit(new Sql(head, conditions, newClauses, newArgs, newHavingArgs,
             compoundQuery, ctes,
-            dmlTable, dmlTargets, dmlValues, headArgs);
+            dmlTable, dmlTargets, dmlValues, headArgs));
     }
 
     private String returningClause() {
@@ -1076,14 +1105,12 @@ public final class Sql {
         // call. The right side does need them — `A ∪ (B ∪ C)` is not
         // `A ∪ B ∪ C`, and dropping them would silently re-associate what the
         // caller grouped.
-        String combined = (compoundQuery == null ? "(" + toSql() + ")" : toSql())
-            + " " + operator + " (" + other.toSql() + ")";
-        Object[] combinedArgs = concat(args(), other.args());
-        // The combined text already contains both sides' ON clauses and
-        // combinedArgs already holds every bind, so a head list here would
-        // bind them twice.
-        return new Sql(combined, List.of(), Clauses.NONE, combinedArgs, new Object[0],
+        Sql combined = new Sql(null, List.of(), Clauses.NONE,
+            concat(args(), other.args()), new Object[0],
             operator, List.of(), null, List.of(), List.of(), List.of());
+        combined.compoundLeft = this;
+        combined.compoundRight = other;
+        return combined;
     }
 
     private void requireSimpleSelect(String operation) {
@@ -1167,17 +1194,7 @@ public final class Sql {
     }
 
     private boolean hasPendingJoin() {
-        if (!isSelect() || head == null || compoundQuery != null) {
-            return false;
-        }
-        int joinIndex = Math.max(
-            Math.max(head.lastIndexOf(" LEFT JOIN "), head.lastIndexOf(" INNER JOIN ")),
-            head.lastIndexOf(" JOIN ")
-        );
-        if (joinIndex < 0) {
-            return false;
-        }
-        return head.indexOf(" ON ", joinIndex) < 0;
+        return pendingJoin;
     }
 
     private static String renderConditions(List<Condition> conditions) {

@@ -534,6 +534,11 @@ public final class MigrationRunner {
                     || "40001".equals(state)) {
                 return true;
             }
+            if (state != null) {
+                // A driver that reports a concrete non-duplicate SQLState has
+                // answered the question; do not guess from message substrings.
+                return false;
+            }
         }
         if (e.getCause() != null) {
             String msg = e.getCause().getMessage();

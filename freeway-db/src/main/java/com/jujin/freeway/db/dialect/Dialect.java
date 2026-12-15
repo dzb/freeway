@@ -173,7 +173,8 @@ public interface Dialect {
     default String quoteName(String name) {
         if (needsQuoting(name)) {
             char q = quoteChar();
-            return q + name + q;
+            String doubled = String.valueOf(q) + q;
+            return q + name.replace(String.valueOf(q), doubled) + q;
         }
         return name;
     }

@@ -857,6 +857,8 @@ class MigrationRunnerTest {
                 "ERROR: new row for relation violates check constraint \"positive\"", false),
             new Case("syntax error", "42000",
                 "Syntax error in SQL statement", false),
+            new Case("non-duplicate state with duplicate wording", "42000",
+                "duplicate keyword in malformed syntax", false),
             new Case("null cause", null, null, false)
         );
         for (Case c : cases) {

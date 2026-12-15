@@ -29,6 +29,29 @@ class SqlTest {
     }
 
     @Test
+    void joinKeywordsInsideStringLiteralsDoNotLookLikeAPendingJoin() {
+        Sql q = Sql.select("*").from("a").join("b")
+            .on("b.note = ' JOIN '")
+            .orderBy("a.id");
+        assertTrue(q.toSql().contains("ORDER BY a.id"));
+    }
+
+    @Test
+    void compoundQueryRendersOperandsWithTheRequestedDialect() {
+        Sql sub = Sql.select("id").from("b").offset(10);
+        Sql left = Sql.select("id").from("a").where("id in (?)", sub);
+        Sql right = Sql.select("id").from("c");
+        String mysql = left.union(right).toSql(new MySqlDialect());
+        assertTrue(mysql.contains("LIMIT 18446744073709551615 OFFSET 10"), mysql);
+    }
+
+    @Test
+    void quoteNameEscapesEmbeddedQuoteCharacters() {
+        assertEquals("\"we\"\"ird\"", new PostgresDialect().quoteName("we\"ird"));
+        assertEquals("`we``ird`", new MySqlDialect().quoteName("we`ird"));
+    }
+
+    @Test
     void returnedArgumentsCannotChangeAnExistingQuery() {
         Sql original = Sql.select("*").from("users").where("id = ?", 7);
         Sql derived = original.limit(1);

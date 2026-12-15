@@ -588,7 +588,12 @@ public final class SqlTextParser {
             return skipQuoted(sql, i, '\'', config.backslashEscapesStrings());
         }
         if (config.isQuoteChar(c)) {
-            return skipQuoted(sql, i, c);
+            // MySQL treats a double-quoted run as a string by default, where
+            // backslash escapes apply; ANSI double-quoted identifiers are only
+            // in play with ANSI_QUOTES. Other dialects keep identifier quotes
+            // backslash-literal.
+            boolean backslash = c == '"' && config.backslashEscapesStrings();
+            return skipQuoted(sql, i, c, backslash);
         }
         if (config.bracketQuoting() && c == '[') {
             return skipBracketQuote(sql, i);

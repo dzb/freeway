@@ -493,6 +493,14 @@ class SqlTextParserTest {
     }
 
     @Test
+    void mysqlDoubleQuotedBackslashEscapeDoesNotEndTheStringEarly() {
+        var r = SqlTextParser.parseNamed(
+            "select \"say \\\" :hidden\\\"\" from t where id = :id",
+            new MySqlDialect());
+        assertEquals(List.of("id"), r.names());
+    }
+
+    @Test
     void postgresNestedBlockCommentsHidePlaceholdersAndSemicolons() {
         String sql = "select 1 /* outer /* inner */ :hidden; */ where x = :shown";
         var r = SqlTextParser.parseNamed(sql, new PostgresDialect());

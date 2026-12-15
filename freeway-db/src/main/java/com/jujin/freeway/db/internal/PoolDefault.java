@@ -498,15 +498,17 @@ public final class PoolDefault implements Pool {
         }
         try {
             PooledConnectionImpl conn = createConnection();
-            if (closed) {
-                // Pool shut down while we were dialing (e.g. the cleaner was
-                // mid-create during close()) — do not strand the new
-                // connection in the closed pool's idle deque.
-                closePhysical(conn);
-                return false;
+            synchronized (lifecycleLock) {
+                if (closed) {
+                    // Pool shut down while we were dialing (e.g. the cleaner was
+                    // mid-create during close()) — do not strand the new
+                    // connection in the closed pool's idle deque.
+                    closePhysical(conn);
+                    return false;
+                }
+                total.incrementAndGet();
+                idle.offerFirst(conn);
             }
-            total.incrementAndGet();
-            idle.offerFirst(conn);
             return true;
         } catch (Exception e) {
             LOG.debug("Failed to create idle connection", e);
