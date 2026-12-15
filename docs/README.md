@@ -36,12 +36,38 @@ jeno --json --help    # machine-readable command catalog (names, usage, capabili
 ```
 
 The repository and CI always use the **latest Jeno release**; no Jeno version
-is pinned in the repository. CI compares the installed CLI against the latest
-release metadata first and runs the installer only when Jeno is missing or
-outdated (`ci/install-jeno.sh`), using the latest release installer. Use the
-latest available version locally as well, and run `jeno --version` to confirm
-what is actually running. If a newer Jeno release changes a command or its
-JSON shape, trust the installed CLI's `--help` / `--json --help` output.
+is pinned in the repository. Use the latest available version locally as well,
+and run `jeno --version` to confirm what is actually running. If a newer Jeno
+release changes a command or its JSON shape, trust the installed CLI's
+`--help` / `--json --help` output.
+
+### CI Jeno version check (`ci/install-jeno.sh`)
+
+CI runs [`ci/install-jeno.sh`](../ci/install-jeno.sh) before building:
+
+```bash
+bash ci/install-jeno.sh
+```
+
+The script checks before installing anything:
+
+1. Resolves the CLI path from `$JENO`, defaulting to `$HOME/.jeno/bin/jeno`.
+2. If the CLI is executable, runs `jeno --version` and reads the latest
+   release version from
+   `https://github.com/dzb/jeno-cargo/releases/latest/download/release.json`.
+3. If the installed version equals the latest release, it logs
+   `Jeno <version> is already the latest release; skipping install` and does
+   not download or install anything.
+4. If the CLI is missing, or its version differs from the latest release, it
+   installs the latest release with the official
+   `releases/latest/download/install.sh` installer (installing `minisign` via
+   `apt-get` first when available on the runner).
+5. Appends `$HOME/.jeno/bin` to `$GITHUB_PATH` when running in GitHub Actions
+   and prints `jeno --version` for the job log.
+
+The script exits non-zero if the version lookup, signature-verified install or
+final `jeno --version` check fails, so CI cannot silently build with a stale or
+missing toolchain.
 
 ### Build metadata
 
