@@ -28,7 +28,7 @@ public interface Tracer {
         }
     };
 
-    /** An active span; closed in the same scope it was started. */
+    /** An active span; opened and closed on the same thread and in the same scope. */
     interface Span extends AutoCloseable {
         Span NOOP = new Span() {
             @Override

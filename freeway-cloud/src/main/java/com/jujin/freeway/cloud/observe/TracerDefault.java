@@ -22,6 +22,13 @@ import java.util.ArrayDeque;
  * tier is same-thread only; cross-thread propagation still requires
  * {@code ContextFilter}/{@code runWith}.
  *
+ * <p><b>Thread ownership.</b> A span's ambient context and MDC mirror belong
+ * to the thread that opened it. Closing a span from another thread cannot
+ * restore that owner thread's ThreadLocals (and would corrupt its span stack),
+ * so it is refused with {@link IllegalStateException}; async work propagates
+ * the context with {@code ContextExecutor}/{@code InvocationContext} and opens
+ * and closes its own child span on the worker.
+ *
  * <p><b>Restore semantics.</b> A span must not restore the snapshot it saved
  * at start: under out-of-order closes that resurrects a stale context on
  * pooled threads (an inner span's close would re-install an outer span's
@@ -97,11 +104,8 @@ public final class TracerDefault implements Tracer {
 
         private final ActiveSpan active;
         private final Metrics metrics;
-        /** The frame of the thread that opened this span. A span may be closed
-         *  on a different thread (e.g. an async continuation); restoring must
-         *  target the owning thread's stack, not the closing thread's, or the
-         *  owner's span stack is left with a stale entry and its MDC/diagId
-         *  drift afterwards. */
+        /** The frame of the thread that opened this span — the only thread
+         *  allowed to close it. */
         private final Frame frame;
         private final long startNanos = System.nanoTime();
         // Frozen by close(); elapsedNanos() reads live before that.
@@ -157,6 +161,13 @@ public final class TracerDefault implements Tracer {
 
         @Override
         public void close() {
+            if (Thread.currentThread() != frame.owner) {
+                throw new IllegalStateException(
+                    "Span '" + active.name() + "' was started on thread '"
+                        + frame.owner.getName() + "' and must be closed on that thread;"
+                        + " propagate the InvocationContext and open a child span on"
+                        + " the worker instead");
+            }
             if (durationNanos < 0) {
                 durationNanos = System.nanoTime() - startNanos;
                 if (metrics != null) {
@@ -181,12 +192,6 @@ public final class TracerDefault implements Tracer {
                     return; // already closed — never restore twice
                 }
                 top = frame.stack.peekLast();
-            }
-            if (Thread.currentThread() != frame.owner) {
-                // A cross-thread close pops the span (under the frame lock) but
-                // must not replace the closing thread's ambient context/MDC with
-                // the opener's — that belongs to the opening thread.
-                return;
             }
             if (top == null) {
                 InvocationContext.replaceAmbient(frame.baseAmbient);

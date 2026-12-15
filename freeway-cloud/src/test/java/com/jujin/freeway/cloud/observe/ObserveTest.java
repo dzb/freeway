@@ -206,6 +206,30 @@ class ObserveTest {
     }
 
     @Test
+    void closingSpanFromAnotherThreadIsRefusedAndLeavesOwnerStateIntact() throws Exception {
+        TracerDefault tracer = new TracerDefault();
+        Tracer.Span span = tracer.start("owner");
+        String spanId = MDC.get("spanId");
+        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        Thread worker = new Thread(() -> {
+            try {
+                span.close();
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        }, "worker");
+        worker.start();
+        worker.join(5_000);
+        assertTrue(failure.get() instanceof IllegalStateException,
+            "cross-thread close must fail loudly, got: " + failure.get());
+        assertEquals(spanId, MDC.get("spanId"),
+            "the owner thread's span state stays intact until it closes the span");
+        span.close();
+        assertNull(MDC.get("spanId"), "the owner close restores the pre-span MDC");
+        assertTrue(InvocationContext.current().isEmpty());
+    }
+
+    @Test
     void spanStartInheritsAmbientBaggageAndPrincipal() {
         // Regression: starting a span replaced the ambient with an empty
         // baggage and no principal, silently dropping identity/business

@@ -21,6 +21,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -99,6 +102,79 @@ class HealthEndpointsTest {
                 "the external adapter's own readiness contributor must be present");
             assertTrue(ready.body().contains("\"member\""),
                 "core keeps reporting registration/drain state alongside it");
+        }
+    }
+
+    @Test
+    void blockedContributorDoesNotAccumulateChecksAcrossProbes() throws Exception {
+        var module = new BlockingContributorModule();
+        try (AppRuntime app = FreewayApp.create(module, new HttpModule())
+                .add(CloudModule.class).add(new MemberModule()).add(new TestDiscoveryModule()).start()) {
+            module.block = true;
+            HttpResponse<String> first = get(app, "/health/ready");
+            assertEquals(503, first.statusCode(), "a blocked contributor is unhealthy");
+            assertEquals(1, module.starts.get(), "the first probe starts one check");
+
+            long before = System.nanoTime();
+            HttpResponse<String> second = get(app, "/health/ready");
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - before);
+            assertEquals(503, second.statusCode(), "still unhealthy while the check is blocked");
+            assertEquals(1, module.starts.get(),
+                "a probe while the previous check is still running must not start another");
+            assertTrue(elapsedMs < 1_500,
+                "the repeated probe must fail fast instead of waiting another budget, took "
+                    + elapsedMs + "ms");
+
+            module.release.countDown();
+            assertTrue(module.finished.await(5, TimeUnit.SECONDS),
+                "the blocked contributor must finish after release");
+            HttpResponse<String> third = null;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline) {
+                third = get(app, "/health/ready");
+                if (third.statusCode() == 200 && module.starts.get() >= 2) {
+                    break;
+                }
+                Thread.sleep(50);
+            }
+            assertEquals(200, third == null ? 0 : third.statusCode(),
+                "after the blocked check returns, a later probe runs fresh and passes");
+        }
+    }
+
+    static class BlockingContributorModule implements ModuleEx {
+        volatile boolean block;
+        final AtomicInteger starts = new AtomicInteger();
+        final CountDownLatch release = new CountDownLatch(1);
+        final CountDownLatch finished = new CountDownLatch(1);
+
+        @Override
+        public void bind(Binder b) {
+            b.contribute(CloudHealthContributor.class).add("blocking", new CloudHealthContributor() {
+                @Override
+                public String name() {
+                    return "blocking";
+                }
+
+                @Override
+                public HealthResult check() {
+                    if (!block) {
+                        return HealthResult.ok();
+                    }
+                    starts.incrementAndGet();
+                    while (true) {
+                        try {
+                            if (release.await(50, TimeUnit.MILLISECONDS)) {
+                                break;
+                            }
+                        } catch (InterruptedException ignored) {
+                            // deliberately non-interruptible
+                        }
+                    }
+                    finished.countDown();
+                    return HealthResult.ok();
+                }
+            });
         }
     }
 

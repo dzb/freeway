@@ -11,9 +11,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
@@ -38,6 +40,14 @@ public final class ReadyHandler implements RouteHandler {
         Executors.newVirtualThreadPerTaskExecutor();
     private static final long READINESS_CHECK_TIMEOUT_MS = 2_000;
     private final List<CloudHealthContributor> contributors;
+    /**
+     * One outstanding check per contributor. A timed-out task is interrupted
+     * but may ignore interruption; without this bound every probe would spawn
+     * another blocked virtual thread. While the previous check is still
+     * running, a new probe reports that contributor unhealthy immediately
+     * instead of starting a second task.
+     */
+    private final Map<String, ProbeSlot> slots = new ConcurrentHashMap<>();
 
     /**
      * @throws IllegalStateException on duplicate contributor names — a wiring
@@ -51,8 +61,13 @@ public final class ReadyHandler implements RouteHandler {
                 throw new IllegalStateException(
                     "Duplicate health contributor name '" + contributor.name() + "'");
             }
+            slots.put(contributor.name(), new ProbeSlot());
         }
         this.contributors = List.copyOf(contributors);
+    }
+
+    private static final class ProbeSlot {
+        boolean running;
     }
 
     @Override
@@ -93,7 +108,30 @@ public final class ReadyHandler implements RouteHandler {
     }
 
     private HealthResult withTimeout(CloudHealthContributor contributor) throws Exception {
-        Future<HealthResult> future = PROBE_EXECUTOR.submit(contributor::check);
+        ProbeSlot slot = slots.get(contributor.name());
+        Future<HealthResult> future;
+        synchronized (slot) {
+            if (slot.running) {
+                throw new IllegalStateException(
+                    "health contributor '" + contributor.name()
+                        + "' still has an outstanding check from an earlier probe");
+            }
+            slot.running = true;
+            try {
+                future = PROBE_EXECUTOR.submit(() -> {
+                    try {
+                        return contributor.check();
+                    } finally {
+                        synchronized (slot) {
+                            slot.running = false;
+                        }
+                    }
+                });
+            } catch (RejectedExecutionException e) {
+                slot.running = false;
+                throw e;
+            }
+        }
         try {
             return future.get(READINESS_CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
