@@ -42,6 +42,8 @@ public final class SqlTextParser {
         private final boolean dollarQuoting;
         private final boolean escapeStringPrefix;
         private final boolean backslashEscapesStrings;
+        private final boolean nestedBlockComments;
+        private final boolean mysqlExecutableComments;
 
         private LexerConfig(
             String identifierQuoteChars,
@@ -49,7 +51,9 @@ public final class SqlTextParser {
             boolean bracketQuoting,
             boolean dollarQuoting,
             boolean escapeStringPrefix,
-            boolean backslashEscapesStrings
+            boolean backslashEscapesStrings,
+            boolean nestedBlockComments,
+            boolean mysqlExecutableComments
         ) {
             this.identifierQuoteChars = identifierQuoteChars;
             this.hashLineComments = hashLineComments;
@@ -57,6 +61,8 @@ public final class SqlTextParser {
             this.dollarQuoting = dollarQuoting;
             this.escapeStringPrefix = escapeStringPrefix;
             this.backslashEscapesStrings = backslashEscapesStrings;
+            this.nestedBlockComments = nestedBlockComments;
+            this.mysqlExecutableComments = mysqlExecutableComments;
         }
 
         /**
@@ -65,10 +71,13 @@ public final class SqlTextParser {
          * supported dialect) treats {@code \} as an escape inside ordinary
          * string literals; in the no-dialect case the union errs on the side
          * of skipping more text, so a {@code :name} after {@code 'it\'s'} is
-         * still recognized.
+         * still recognized. Nested block comments and MySQL executable
+         * comments follow the same lenient union.
          */
         public static final LexerConfig SUPERSET = new LexerConfig(
             "\"`",
+            true,
+            true,
             true,
             true,
             true,
@@ -99,7 +108,9 @@ public final class SqlTextParser {
                 dialect.bracketQuoting(),
                 dialect.dollarQuoting(),
                 dialect.escapeStringPrefix(),
-                dialect.backslashEscapesStrings()
+                dialect.backslashEscapesStrings(),
+                dialect.nestedBlockComments(),
+                dialect.mysqlExecutableComments()
             );
         }
 
@@ -125,6 +136,14 @@ public final class SqlTextParser {
 
         boolean backslashEscapesStrings() {
             return backslashEscapesStrings;
+        }
+
+        boolean nestedBlockComments() {
+            return nestedBlockComments;
+        }
+
+        boolean mysqlExecutableComments() {
+            return mysqlExecutableComments;
         }
     }
 
@@ -434,13 +453,15 @@ public final class SqlTextParser {
         if (sql.isEmpty()) {
             return List.of();
         }
+        String effective = config.mysqlExecutableComments()
+            ? expandExecutableComments(sql, config) : sql;
         List<String> statements = new ArrayList<>();
-        StringBuilder current = new StringBuilder(sql.length());
-        int len = sql.length();
+        StringBuilder current = new StringBuilder(effective.length());
+        int len = effective.length();
         int i = 0;
         while (i < len) {
-            char c = sql.charAt(i);
-            int after = skipCommentish(sql, i, config);
+            char c = effective.charAt(i);
+            int after = skipCommentish(effective, i, config);
             if (after > i) {
                 // A comment is a token separator: deleting it outright turned
                 // SELECT/*c*/1 into SELECT1. One space keeps the tokens apart.
@@ -450,9 +471,9 @@ public final class SqlTextParser {
                 i = after;
                 continue;
             }
-            after = skipQuotedish(sql, i, config);
+            after = skipQuotedish(effective, i, config);
             if (after > i) {
-                current.append(sql, i, after);
+                current.append(effective, i, after);
                 i = after;
                 continue;
             }
@@ -466,6 +487,53 @@ public final class SqlTextParser {
         }
         addStatement(statements, current);
         return List.copyOf(statements);
+    }
+
+    /**
+     * Replaces each MySQL executable comment {@code /*! ... *&#47;} with its
+     * content (dropping the marker and optional version digits) for statement
+     * splitting, so a semicolon inside it separates statements as the server
+     * would see it. Quoted regions are copied verbatim.
+     */
+    private static String expandExecutableComments(String sql, LexerConfig config) {
+        int len = sql.length();
+        StringBuilder out = new StringBuilder(len);
+        int i = 0;
+        while (i < len) {
+            int after = skipCommentish(sql, i, config);
+            if (after > i) {
+                out.append(sql, i, after);
+                i = after;
+                continue;
+            }
+            after = skipQuotedish(sql, i, config);
+            if (after > i) {
+                out.append(sql, i, after);
+                i = after;
+                continue;
+            }
+            char c = sql.charAt(i);
+            if (c == '/' && i + 2 < len && sql.charAt(i + 1) == '*'
+                    && sql.charAt(i + 2) == '!') {
+                int close = sql.indexOf("*/", i + 3);
+                if (close < 0) {
+                    close = len;
+                }
+                int contentStart = i + 3;
+                while (contentStart < close && Character.isDigit(sql.charAt(contentStart))) {
+                    contentStart++;
+                }
+                if (contentStart < close && Character.isWhitespace(sql.charAt(contentStart))) {
+                    contentStart++;
+                }
+                out.append(sql, contentStart, close);
+                i = close < len ? close + 2 : len;
+                continue;
+            }
+            out.append(c);
+            i++;
+        }
+        return out.toString();
     }
 
     // ====================== skip primitives ======================
@@ -493,7 +561,13 @@ public final class SqlTextParser {
             return skipHashComment(sql, i);
         }
         if (c == '/' && i + 1 < len && sql.charAt(i + 1) == '*') {
-            return skipBlockComment(sql, i);
+            if (config.mysqlExecutableComments()
+                    && i + 2 < len && sql.charAt(i + 2) == '!') {
+                // MySQL executes the enclosed text; scan through it as SQL
+                // instead of skipping it as a comment.
+                return i;
+            }
+            return skipBlockComment(sql, i, config.nestedBlockComments());
         }
         return i;
     }
@@ -586,11 +660,26 @@ public final class SqlTextParser {
         return start;
     }
 
-    private static int skipBlockComment(String sql, int start) {
+    private static int skipBlockComment(String sql, int start, boolean nested) {
         int i = start;
         int len = sql.length();
         if (i + 1 < len && sql.charAt(i) == '/' && sql.charAt(i + 1) == '*') {
             i += 2;
+            if (nested) {
+                int depth = 1;
+                while (i < len && depth > 0) {
+                    if (i + 1 < len && sql.charAt(i) == '/' && sql.charAt(i + 1) == '*') {
+                        depth++;
+                        i += 2;
+                    } else if (i + 1 < len && sql.charAt(i) == '*' && sql.charAt(i + 1) == '/') {
+                        depth--;
+                        i += 2;
+                    } else {
+                        i++;
+                    }
+                }
+                return i;
+            }
             while (i < len) {
                 char c = sql.charAt(i);
                 i++;

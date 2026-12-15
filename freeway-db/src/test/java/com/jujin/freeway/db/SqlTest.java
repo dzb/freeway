@@ -41,6 +41,47 @@ class SqlTest {
     }
 
     @Test
+    void nestedQueryRendersWithOuterDialectInEveryFragmentPosition() {
+        Sql sub = Sql.select("id").from("orders")
+            .where("total > ?", 10).offset(10);
+        Sql insert = Sql.insert("users").value("id", sub).value("name", "x");
+        assertTrue(insert.toSql(new MySqlDialect())
+                .contains("LIMIT 18446744073709551615 OFFSET 10"),
+            insert.toSql(new MySqlDialect()));
+        assertArrayEquals(new Object[]{10, "x"}, insert.args());
+
+        Sql selected = Sql.select("*").from("users")
+            .where("id in (?)", sub).where("name = ?", "x");
+        assertTrue(selected.toSql(new MySqlDialect())
+                .contains("LIMIT 18446744073709551615 OFFSET 10"),
+            selected.toSql(new MySqlDialect()));
+        assertArrayEquals(new Object[]{10, "x"}, selected.args());
+
+        Sql updated = Sql.update("users")
+            .setExpression("order_id = (?)", sub).where("id = ?", 7);
+        assertTrue(updated.toSql(new MySqlDialect())
+                .contains("LIMIT 18446744073709551615 OFFSET 10"),
+            updated.toSql(new MySqlDialect()));
+        assertArrayEquals(new Object[]{10, 7}, updated.args());
+
+        Sql joined = Sql.select("*").from("a").join("b")
+            .on("b.id = (?)", Sql.select("id").from("b2").offset(1))
+            .where("a.x = ?", 5);
+        assertTrue(joined.toSql(new MySqlDialect())
+                .contains("LIMIT 18446744073709551615 OFFSET 1"),
+            joined.toSql(new MySqlDialect()));
+        assertArrayEquals(new Object[]{5}, joined.args());
+
+        Sql having = Sql.select("count(*)").from("users").groupBy("x")
+            .having("count(*) > (?)", Sql.select("count(*)").from("y")
+                .where("a = ?", 1).offset(2));
+        assertTrue(having.toSql(new MySqlDialect())
+                .contains("LIMIT 18446744073709551615 OFFSET 2"),
+            having.toSql(new MySqlDialect()));
+        assertArrayEquals(new Object[]{1}, having.args());
+    }
+
+    @Test
     void dialectRenderingAlsoRejectsUnfinishedJoin() {
         Sql q = Sql.select("a.id").from("accounts a").leftJoin("labels l");
         assertThrows(IllegalStateException.class, () -> q.toSql(new H2Dialect()));

@@ -493,6 +493,47 @@ class SqlTextParserTest {
     }
 
     @Test
+    void postgresNestedBlockCommentsHidePlaceholdersAndSemicolons() {
+        String sql = "select 1 /* outer /* inner */ :hidden; */ where x = :shown";
+        var r = SqlTextParser.parseNamed(sql, new PostgresDialect());
+        assertEquals(List.of("shown"), r.names());
+        assertEquals(List.of("select 1", "select 2"),
+            SqlTextParser.splitStatements(
+                "select 1 /* outer /* inner */ ; */ ; select 2",
+                new PostgresDialect()));
+    }
+
+    @Test
+    void mysqlBlockCommentsCloseAtFirstTerminator() {
+        var r = SqlTextParser.parseNamed(
+            "select /* outer /* inner */ :shown */ from t",
+            new MySqlDialect());
+        assertEquals(List.of("shown"), r.names());
+    }
+
+    @Test
+    void mysqlExecutableCommentContentsAreScannedAsSql() {
+        var r = SqlTextParser.parseNamed(
+            "select /*!40101 :id */ ? from t",
+            new MySqlDialect());
+        assertEquals(List.of("id"), r.names());
+        assertEquals("select /*!40101 ? */ ? from t", r.sql());
+
+        var pg = SqlTextParser.parseNamed(
+            "select /*!40101 :id */ ? from t",
+            new PostgresDialect());
+        assertEquals(List.of(), pg.names());
+    }
+
+    @Test
+    void mysqlExecutableCommentSemicolonSplitsAsSql() {
+        var stmts = SqlTextParser.splitStatements(
+            "select /*!40101 1; */ 2",
+            new MySqlDialect());
+        assertEquals(List.of("select 1", "2"), stmts);
+    }
+
+    @Test
     void sqliteProfileRecognizesBackticks() {
         // SQLite accepts ANSI double quotes and MySQL-style backticks.
         var r = SqlTextParser.parseNamed(

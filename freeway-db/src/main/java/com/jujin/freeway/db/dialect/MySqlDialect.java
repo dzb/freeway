@@ -52,6 +52,11 @@ public final class MySqlDialect implements Dialect {
     }
 
     @Override
+    public boolean mysqlExecutableComments() {
+        return true;
+    }
+
+    @Override
     public boolean supportsIndexIfNotExists() {
         return false;
     }

@@ -67,6 +67,11 @@ public final class PostgresDialect implements Dialect {
     }
 
     @Override
+    public boolean nestedBlockComments() {
+        return true;
+    }
+
+    @Override
     public String defaultUUIDType() {
         return "UUID";
     }

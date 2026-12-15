@@ -598,7 +598,7 @@ public final class Sql {
         // grouping to its caller (setExpression("tenant_id = (?)", sub)).
         if (value instanceof Sql nested) {
             requireScalarSubquery(nested);
-            newValues.add(new InlineValue(nested.toSql(), nested.args()));
+            newValues.add(nested);
         } else {
             newValues.add(value);
         }
@@ -854,7 +854,7 @@ public final class Sql {
                     "INSERT requires at least one column — call value(\"column\", value) before building"
                 );
             }
-            var placeholders = renderInsertValues(dmlValues);
+            var placeholders = renderInsertValues(dmlValues, dialect);
             if (clauses.conflictColumns() != null && !clauses.conflictColumns().isEmpty()) {
                 String upsert = dialect.upsertStatement(new Upsert(
                     dmlTable, dmlTargets, placeholders,
@@ -873,16 +873,17 @@ public final class Sql {
                 "UPDATE requires at least one SET clause — call setExpression(\"col = ?\", value) before building"
             );
         }
-        var sb = new StringBuilder(head);
+        var sb = new StringBuilder(renderFragment(
+            head, headArgs.toArray(), new int[]{0}, dialect));
 
         if (!dmlTargets.isEmpty()) {
             sb.append(" SET ");
-            sb.append(String.join(", ", dmlTargets));
+            sb.append(renderDmlTargets(dmlTargets, dmlValues.toArray(), dialect));
         }
 
         if (!conditions.isEmpty()) {
             sb.append(" WHERE ");
-            sb.append(renderConditions(conditions));
+            sb.append(renderConditions(conditions, args, dialect));
         }
 
         sb.append(renderClauses(dialect));
@@ -896,19 +897,13 @@ public final class Sql {
     public Object[] args() {
         List<Object> bound = new ArrayList<>();
         for (Cte cte : ctes) {
-            appendArgs(bound, cte.query().args());
+            flattenInto(bound, cte.query().args());
         }
-        bound.addAll(headArgs);
-        for (Object value : dmlValues) {
-            if (value instanceof InlineValue inline) {
-                appendArgs(bound, inline.params());
-            } else {
-                bound.add(value);
-            }
-        }
+        flattenInto(bound, headArgs.toArray());
+        flattenInto(bound, dmlValues.toArray());
         if (!isInsert()) {
-            appendArgs(bound, args);
-            appendArgs(bound, havingArgs);
+            flattenInto(bound, args);
+            flattenInto(bound, havingArgs);
         }
         return bound.toArray();
     }
@@ -1017,7 +1012,8 @@ public final class Sql {
             out.append(" GROUP BY ").append(clauses.groupBy());
         }
         if (clauses.having() != null) {
-            out.append(" HAVING ").append(clauses.having());
+            out.append(" HAVING ").append(renderFragment(
+                clauses.having(), havingArgs, new int[]{0}, dialect));
         }
         if (clauses.orderBy() != null) {
             out.append(" ORDER BY ").append(clauses.orderBy());
@@ -1188,16 +1184,82 @@ public final class Sql {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < conditions.size(); i++) {
             Condition c = conditions.get(i);
-            if (i == 0) {
-                if (!c.connector.isEmpty()) {
-                    sb.append(c.connector).append(' ');
-                }
-            } else {
-                sb.append(' ').append(c.connector).append(' ');
-            }
+            appendConditionConnector(sb, i, c);
             sb.append(c.expr);
         }
         return sb.toString();
+    }
+
+    private static String renderConditions(
+            List<Condition> conditions, Object[] args, Dialect dialect) {
+        StringBuilder sb = new StringBuilder();
+        int[] cursor = {0};
+        for (int i = 0; i < conditions.size(); i++) {
+            Condition c = conditions.get(i);
+            appendConditionConnector(sb, i, c);
+            sb.append(renderFragment(c.expr, args, cursor, dialect));
+        }
+        return sb.toString();
+    }
+
+    private static void appendConditionConnector(
+            StringBuilder sb, int index, Condition condition) {
+        if (index == 0) {
+            if (!condition.connector.isEmpty()) {
+                sb.append(condition.connector).append(' ');
+            }
+        } else {
+            sb.append(' ').append(condition.connector).append(' ');
+        }
+    }
+
+    private static String renderDmlTargets(
+            List<String> targets, Object[] args, Dialect dialect) {
+        StringBuilder sb = new StringBuilder();
+        int[] cursor = {0};
+        for (int i = 0; i < targets.size(); i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append(renderFragment(targets.get(i), args, cursor, dialect));
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Renders one normalized fragment in {@code dialect}: bound placeholders
+     * stay {@code ?}, while a nested {@link Sql} value is rendered with the
+     * outer statement's dialect so its dialect-specific clauses agree with
+     * the rest of the statement.
+     */
+    private static String renderFragment(
+            String fragment, Object[] args, int[] cursor, Dialect dialect) {
+        StringBuilder out = new StringBuilder(fragment.length());
+        class Renderer implements SqlTextParser.TokenSink {
+            @Override
+            public void text(String sql, int from, int to) {
+                out.append(sql, from, to);
+            }
+
+            @Override
+            public void positional(int sourceIndex) {
+                Object arg = cursor[0] < args.length ? args[cursor[0]++] : null;
+                if (arg instanceof Sql nested) {
+                    out.append(nested.toSql(dialect));
+                } else {
+                    out.append('?');
+                }
+            }
+
+            @Override
+            public void named(String name, int sourceIndex) {
+                throw new IllegalStateException(
+                    "Unexpected named parameter ':" + name
+                        + "' in normalized SQL fragment: " + fragment);
+            }
+        }
+        SqlTextParser.scan(fragment, SqlTextParser.LexerConfig.SUPERSET, new Renderer());
+        return out.toString();
     }
 
     private static String andConnector(List<Condition> conditions) {
@@ -1221,6 +1283,17 @@ public final class Sql {
     private static void appendArgs(List<Object> target, Object[] values) {
         for (Object value : values) {
             target.add(value);
+        }
+    }
+
+    /** Public argument expansion: a nested Sql contributes its own args in place. */
+    private static void flattenInto(List<Object> target, Object[] values) {
+        for (Object value : values) {
+            if (value instanceof Sql nested) {
+                flattenInto(target, nested.args());
+            } else {
+                target.add(value);
+            }
         }
     }
 
@@ -1308,8 +1381,8 @@ public final class Sql {
     private static void appendValue(StringBuilder sb, List<Object> matched, Object value) {
         if (value instanceof Sql sql) {
             requireParens(sb, sql);
-            sb.append(sql.toSql());
-            appendArgs(matched, sql.args());
+            sb.append('?');
+            matched.add(sql);
             return;
         }
         sb.append('?');
@@ -1357,35 +1430,11 @@ public final class Sql {
     }
 
     /**
-     * A value that is already SQL text, not a bind parameter — the INSERT-side
-     * counterpart of what {@link #appendValue} does for a {@link Sql} inside a
-     * fragment.
-     *
-     * <p>INSERT is positional: {@code dmlTargets} and {@code dmlValues} are
-     * parallel, one column per entry, and {@code buildSql} joins them with
-     * commas. A {@code Sql} value cannot ride in as an object — it would be
-     * bound as a parameter and the statement would mean something else. So the
-     * rendered text becomes the entry, and the nested query's own placeholders
-     * ride along inside that same text. {@link #renderInsertValues} wraps that
-     * text in parentheses, which is what makes it a scalar subquery rather than
-     * a bare {@code SELECT} sitting in a VALUES row.
-     * </p>
-     *
-     * <p>The nested parameters must not be added to {@code dmlValues} as
-     * separate entries: that list is the column list, and an extra entry would
-     * render an extra {@code ?} and shift every later column. They belong to
-     * the text, so {@link #args()} reads them back off the wrapper.
-     * </p>
-     */
-    private record InlineValue(String text, Object[] params) {
-    }
-
-    /**
      * Renders the VALUES list. Each entry is one column, so an inlined query
-     * contributes its own text (placeholders included) and every other value
-     * contributes exactly one {@code ?}.
+     * contributes its own dialect-rendered text (placeholders included) and
+     * every other value contributes exactly one {@code ?}.
      */
-    private static String renderInsertValues(List<Object> dmlValues) {
+    private static String renderInsertValues(List<Object> dmlValues, Dialect dialect) {
         var out = new StringBuilder();
         for (int i = 0; i < dmlValues.size(); i++) {
             if (i > 0) {
@@ -1395,7 +1444,9 @@ public final class Sql {
             // The parentheses are what make this a scalar subquery: a bare
             // `VALUES (SELECT ...)` is not an expression in PostgreSQL, MySQL
             // or SQLite, while `VALUES ((SELECT ...))` is.
-            out.append(value instanceof InlineValue inline ? "(" + inline.text() + ")" : "?");
+            out.append(value instanceof Sql nested
+                ? "(" + nested.toSql(dialect) + ")"
+                : "?");
         }
         return out.toString();
     }

@@ -286,6 +286,24 @@ public interface Dialect {
         return false;
     }
 
+    /**
+     * Whether block comments nest ({@code /* outer /* inner *&#47; *&#47;}).
+     * PostgreSQL nests them; MySQL, SQLite and H2 close at the first
+     * {@code *&#47;}.
+     */
+    default boolean nestedBlockComments() {
+        return false;
+    }
+
+    /**
+     * Whether {@code /*! ... *&#47;} is executable SQL (MySQL/MariaDB) rather
+     * than an ordinary comment: the server executes the enclosed text, so the
+     * scanner must see placeholders and separators inside it.
+     */
+    default boolean mysqlExecutableComments() {
+        return false;
+    }
+
     // ====================== DDL syntax features ======================
 
     /**
