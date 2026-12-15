@@ -26,15 +26,19 @@ class ObjectStorageTest {
     Path dir;
 
     @Test
-    void listPreservesBackslashInAnObjectNameOnUnix() {
-        org.junit.jupiter.api.Assumptions.assumeTrue(dir.getFileSystem().getSeparator().equals("/"));
+    void backslashInObjectKeyIsLiteralOnUnixAndSeparatorOnWindows() {
         var storage = new ObjectStorageDefault(dir);
         String key = "reports/Q1\\final.txt";
         byte[] data = {1, 2, 3};
         storage.put("assets", key, data, null);
         var listed = storage.list("assets", "reports/").getFirst();
-        assertEquals(key, listed.key());
+        String expectedKey = "/".equals(dir.getFileSystem().getSeparator())
+            ? key
+            : "reports/Q1/final.txt";
+        assertEquals(expectedKey, listed.key(),
+            "Unix keeps backslash as a literal name character; Windows maps it as a path separator");
         assertArrayEquals(data, storage.find("assets", listed.key()).orElseThrow());
+        assertArrayEquals(data, storage.find("assets", key).orElseThrow());
     }
 
     @Test

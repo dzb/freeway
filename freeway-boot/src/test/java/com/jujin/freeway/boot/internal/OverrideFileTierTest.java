@@ -2,8 +2,12 @@ package com.jujin.freeway.boot.internal;
 
 import com.jujin.freeway.ioc.symbol.SymbolProvider;
 
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -13,7 +17,6 @@ import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -236,18 +239,29 @@ class OverrideFileTierTest {
 
     @Test
     void unreadableOverrideFileFailsInsteadOfDroppingItsKeys(@TempDir Path dir) throws Exception {
-        Assumptions.assumeFalse("root".equals(System.getProperty("user.name")),
-            "root reads a file with no permissions");
-        Assumptions.assumeTrue(
-            dir.getFileSystem().supportedFileAttributeViews().contains("posix"),
-            "test needs POSIX file permissions");
-        Path file = Files.writeString(
-            dir.resolve("application.properties"), "app.name=demo\n");
-        Files.setPosixFilePermissions(file, Set.of());
+        Path file = dir.resolve("application.properties");
+        boolean posix = dir.getFileSystem().supportedFileAttributeViews().contains("posix");
+        if (posix && !"root".equals(System.getProperty("user.name"))) {
+            Files.writeString(file, "app.name=demo\n");
+            Files.setPosixFilePermissions(file, Set.of());
+        } else {
+            // Windows/root cannot revoke read permission this way; make the
+            // read itself fail portably by exceeding the config read cap.
+            writeOverReadCap(file);
+        }
         IllegalStateException ex = assertThrows(IllegalStateException.class,
             () -> of(List.of(file)));
         assertTrue(ex.getMessage().contains("Unable to load"), ex.getMessage());
         assertTrue(ex.getMessage().contains(file.getFileName().toString()), ex.getMessage());
+    }
+
+    private static void writeOverReadCap(Path file) throws IOException {
+        try (FileChannel channel = FileChannel.open(file,
+                StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                StandardOpenOption.WRITE)) {
+            channel.position(ConfigFilePlan.Reader.MAX_BYTES);
+            channel.write(ByteBuffer.wrap(new byte[] {'#'}));
+        }
     }
 
     @Test
