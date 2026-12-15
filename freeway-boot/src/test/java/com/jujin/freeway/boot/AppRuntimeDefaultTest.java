@@ -12,9 +12,11 @@ import com.jujin.freeway.ioc.Freeway;
 import com.jujin.freeway.ioc.ModuleEx;
 import com.jujin.freeway.ioc.RuntimeHook;
 import com.jujin.freeway.ioc.annotation.PreDestroy;
+import com.jujin.freeway.ioc.symbol.SymbolProvider;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -163,6 +165,47 @@ class AppRuntimeDefaultTest {
     public static final class NoopModule implements ModuleEx {
         @Override
         public void bind(Binder binder) {
+        }
+    }
+
+    @Test
+    void errorClosingConfigStillClosesContainerAndFailsShutdown() {
+        DestroyMarker.destroyed.set(0);
+        AppConfig failing = new AppConfig() {
+            @Override
+            public List<String> profiles() {
+                return List.of();
+            }
+
+            @Override
+            public List<SymbolProvider> providers() {
+                return List.of();
+            }
+
+            @Override
+            public void close() {
+                throw new AssertionError("config close boom");
+            }
+        };
+        Container container = Freeway.create(new BootModule(failing),
+            binder -> binder.bind(DestroyMarker.class).to(DestroyMarker.class));
+        AppRuntime app = new AppRuntimeDefault(container, failing);
+        app.get(DestroyMarker.class);
+
+        RuntimeException ex = assertThrows(RuntimeException.class, app::close);
+        assertTrue(ex.getMessage().contains("Error closing config"), ex.getMessage());
+        assertInstanceOf(AssertionError.class, ex.getCause());
+        assertEquals(1, DestroyMarker.destroyed.get(),
+            "container cleanup must still run after config.close() throws an Error");
+        assertEquals(AppState.FAILED, app.state());
+    }
+
+    static class DestroyMarker {
+        static final AtomicInteger destroyed = new AtomicInteger();
+
+        @PreDestroy
+        void destroy() {
+            destroyed.incrementAndGet();
         }
     }
 

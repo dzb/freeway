@@ -1,15 +1,23 @@
 package com.jujin.freeway.boot.internal;
 
+import java.io.IOException;
+import java.nio.file.ClosedWatchServiceException;
 import java.nio.file.Path;
 import java.nio.file.StandardWatchEventKinds;
 import java.nio.file.WatchEvent;
 import java.nio.file.WatchKey;
+import java.nio.file.WatchService;
 import java.nio.file.Watchable;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -53,6 +61,73 @@ class ConfigFileWatcherTest {
             WATCHED_FILES));
     }
 
+    @Test
+    void deletingOneWatchedDirectoryDoesNotStopWatchingOthers() throws Exception {
+        Path dir = Path.of("watched").toAbsolutePath().normalize();
+        Path file = dir.resolve("application.properties");
+        FakeWatchService service = new FakeWatchService();
+        AtomicInteger reloads = new AtomicInteger();
+        ConfigFileWatcher watcher = new ConfigFileWatcher(
+            Set.of(file), reloads::incrementAndGet, service);
+        Thread loop = Thread.ofVirtual().start(watcher::watchLoop);
+        try {
+            // First batch is the deleted directory (reset returns false);
+            // second batch belongs to another still-live watched directory.
+            service.keys.offer(key(dir, false));
+            service.keys.offer(key(dir, true,
+                event(StandardWatchEventKinds.ENTRY_MODIFY, "application.properties")));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (reloads.get() == 0 && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(1, reloads.get(),
+                "a deleted watched directory must not stop the watcher for other directories");
+        } finally {
+            watcher.close();
+            loop.join(5000);
+        }
+    }
+
+    private static final class FakeWatchService implements WatchService {
+        final BlockingQueue<WatchKey> keys = new LinkedBlockingQueue<>();
+        volatile boolean closed;
+
+        @Override
+        public WatchKey poll() {
+            return keys.poll();
+        }
+
+        @Override
+        public WatchKey poll(long timeout, TimeUnit unit) throws InterruptedException {
+            WatchKey key = keys.poll(timeout, unit);
+            if (key != null) {
+                return key;
+            }
+            if (closed) {
+                throw new ClosedWatchServiceException();
+            }
+            return null;
+        }
+
+        @Override
+        public WatchKey take() throws InterruptedException {
+            while (true) {
+                if (closed) {
+                    throw new ClosedWatchServiceException();
+                }
+                WatchKey key = keys.poll(20, TimeUnit.MILLISECONDS);
+                if (key != null) {
+                    return key;
+                }
+            }
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+    }
+
     // ── fakes: the decision is pure over the event batch ────────────────────
 
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -78,6 +153,10 @@ class ConfigFileWatcherTest {
     }
 
     private static WatchKey key(WatchEvent<?>... events) {
+        return key(DIR, true, events);
+    }
+
+    private static WatchKey key(Path watchable, boolean resetResult, WatchEvent<?>... events) {
         return new WatchKey() {
             @Override
             public boolean isValid() {
@@ -91,7 +170,7 @@ class ConfigFileWatcherTest {
 
             @Override
             public boolean reset() {
-                return true;
+                return resetResult;
             }
 
             @Override
@@ -100,7 +179,7 @@ class ConfigFileWatcherTest {
 
             @Override
             public Watchable watchable() {
-                return DIR;
+                return watchable;
             }
         };
     }

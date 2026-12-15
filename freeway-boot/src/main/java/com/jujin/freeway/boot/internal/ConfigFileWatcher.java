@@ -46,7 +46,7 @@ final class ConfigFileWatcher implements AutoCloseable {
     private final Thread thread;
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    private ConfigFileWatcher(Set<Path> files, Runnable reload, WatchService watchService) {
+    ConfigFileWatcher(Set<Path> files, Runnable reload, WatchService watchService) {
         this.files = files;
         this.reload = reload;
         this.watchService = watchService;
@@ -119,40 +119,46 @@ final class ConfigFileWatcher implements AutoCloseable {
         closeQuietly(watchService);
     }
 
-    private void watchLoop() {
-        while (!Thread.currentThread().isInterrupted()) {
-            WatchKey key;
-            try {
-                key = watchService.take();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return; // close() interrupts — the only expected exit
-            } catch (ClosedWatchServiceException e) {
-                return; // close() raced the loop
-            } catch (RuntimeException e) {
-                LOG.warn("Config watch stopped: {}", e.getMessage());
-                return;
-            }
-            try {
-                if (touched(key)) {
-                    reload.run();
+    void watchLoop() {
+        try {
+            while (!Thread.currentThread().isInterrupted()) {
+                WatchKey key;
+                try {
+                    key = watchService.take();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return; // close() interrupts — the only expected exit
+                } catch (ClosedWatchServiceException e) {
+                    return; // close() raced the loop
+                } catch (RuntimeException e) {
+                    LOG.warn("Config watch stopped: {}", e.getMessage());
+                    return;
                 }
-            } catch (RuntimeException e) {
-                // One failed iteration must not silently end hot reload.
-                LOG.warn(
-                    "Config reload failed, keeping the previous snapshot: {}",
-                    e.getMessage()
-                );
+                try {
+                    if (touched(key)) {
+                        reload.run();
+                    }
+                } catch (RuntimeException e) {
+                    // One failed iteration must not silently end hot reload.
+                    LOG.warn(
+                        "Config reload failed, keeping the previous snapshot: {}",
+                        e.getMessage()
+                    );
+                }
+                boolean valid;
+                try {
+                    valid = key.reset();
+                } catch (RuntimeException e) {
+                    return; // WatchService closed underneath us
+                }
+                if (!valid) {
+                    // One watched directory was deleted; other watched
+                    // directories remain live. Keep consuming their events.
+                    LOG.debug("Config watch: a watched directory is gone; continuing with the rest");
+                }
             }
-            boolean valid;
-            try {
-                valid = key.reset();
-            } catch (RuntimeException e) {
-                return; // WatchService closed underneath us
-            }
-            if (!valid) {
-                return; // the watched directory no longer exists
-            }
+        } finally {
+            close();
         }
     }
 

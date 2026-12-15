@@ -175,7 +175,7 @@ public final class AppRuntimeDefault implements AppRuntime {
             // abort an already-succeeded startup.
             try {
                 container.get(EventBus.class).publishEvent(new AppLifecycleEvent(container, AppState.STOPPING));
-            } catch (Exception ex) {
+            } catch (Throwable ex) {
                 failure = accumulate(failure, "Failed to publish AppLifecycleEvent(STOPPING)", ex);
                 LOG.warn("Failed to publish AppLifecycleEvent(STOPPING)", ex);
             }
@@ -183,7 +183,7 @@ public final class AppRuntimeDefault implements AppRuntime {
         if (ran || previous == AppState.FAILED) {
             try {
                 hooks.stop();
-            } catch (RuntimeException ex) {
+            } catch (Throwable ex) {
                 failure = accumulate(failure, "Error during hook shutdown", ex);
                 LOG.error("Error during hook shutdown", ex);
             }
@@ -194,13 +194,13 @@ public final class AppRuntimeDefault implements AppRuntime {
         // any other, and the config itself makes repeated close() a no-op.
         try {
             config.close();
-        } catch (RuntimeException ex) {
+        } catch (Throwable ex) {
             failure = accumulate(failure, "Error closing config", ex);
             LOG.error("Error closing config", ex);
         }
         try {
             container.close();
-        } catch (RuntimeException ex) {
+        } catch (Throwable ex) {
             failure = accumulate(failure, "Error closing container", ex);
             LOG.error("Error closing container", ex);
         }
@@ -221,7 +221,7 @@ public final class AppRuntimeDefault implements AppRuntime {
         for (Runnable action : closeActions) {
             try {
                 action.run();
-            } catch (RuntimeException ex) {
+            } catch (Throwable ex) {
                 LOG.warn("Application close action failed", ex);
             }
         }
@@ -250,7 +250,7 @@ public final class AppRuntimeDefault implements AppRuntime {
     }
 
     private static RuntimeException accumulate(
-        RuntimeException failure, String message, Exception ex
+        RuntimeException failure, String message, Throwable ex
     ) {
         if (failure == null) return new RuntimeException(message, ex);
         failure.addSuppressed(ex);
