@@ -135,6 +135,20 @@ class ContainerCloseTest {
     }
 
     @Test
+    void serviceRealizedInCloseCallbackReceivesPreDestroyBeforeClose() {
+        closePhaseEvents = new CopyOnWriteArrayList<>();
+        containerRef = Freeway.create(binder -> {
+            binder.bind(ClosePhaseRealized.class).to(ClosePhaseRealized.class);
+            binder.bind(ClosePhaseTrigger.class).to(c -> new ClosePhaseTrigger(c));
+        });
+        containerRef.get(ClosePhaseTrigger.class);
+        containerRef.close();
+        assertEquals(List.of("preDestroy", "close"), closePhaseEvents,
+            "a service realized during a close() callback must still run"
+                + " @PreDestroy before its own close()");
+    }
+
+    @Test
     void failingPreDestroyDoesNotBlockOtherServices() {
         // A throwing @PreDestroy must not prevent other services from
         // receiving their own @PreDestroy; the failure accumulates into the
@@ -307,6 +321,7 @@ class ContainerCloseTest {
     private static boolean preDestroyAccessed;
     private static boolean drainRealized;
     private static boolean drainClosed;
+    private static List<String> closePhaseEvents;
     private static boolean preDestroyFailureObserved;
     private static boolean autoCloseErrorObserved;
     private static CountDownLatch raceEntered;
@@ -369,6 +384,31 @@ class ContainerCloseTest {
         @Override
         public void close() {
             drainClosed = true;
+        }
+    }
+
+    static class ClosePhaseTrigger implements AutoCloseable {
+        private final Container container;
+
+        ClosePhaseTrigger(Container container) {
+            this.container = container;
+        }
+
+        @Override
+        public void close() {
+            container.get(ClosePhaseRealized.class);
+        }
+    }
+
+    static class ClosePhaseRealized implements AutoCloseable {
+        @PreDestroy
+        void cleanup() {
+            closePhaseEvents.add("preDestroy");
+        }
+
+        @Override
+        public void close() {
+            closePhaseEvents.add("close");
         }
     }
 

@@ -108,36 +108,84 @@ final class Shutdown {
      * callbacks, and a callback that resolves a service needs the lock.
      */
     RuntimeException drainRemaining(RuntimeException failure) {
-        failure = drainPhase(failure, true);
-        failure = drainPhase(failure, false);
-        return failure;
+        int rounds = 0;
+        while (true) {
+            failure = drainPreDestroyPhase(failure);
+            failure = drainClosePhase(failure);
+            boolean allDone = true;
+            for (Object target : snapshotTargets()) {
+                if (!preDestroyed.contains(target) || !closed.contains(target)) {
+                    allDone = false;
+                    break;
+                }
+            }
+            if (allDone) {
+                return failure;
+            }
+            if (++rounds > MAX_DRAIN_ITERATIONS) {
+                return accumulateFailure(failure,
+                    "Container shutdown exceeded the drain iteration limit; "
+                        + "remaining targets were skipped", null);
+            }
+        }
     }
 
-    private RuntimeException drainPhase(RuntimeException failure, boolean preDestroy) {
-        Set<Object> done = preDestroy ? preDestroyed : closed;
-        List<Object> batch = snapshotTargets();
-        // Iteration budget per phase: the cap guards ONE loop against a
-        // pathological callback chain that realizes a fresh service on every
-        // pass. Phases count independently so a healthy first phase can never
-        // consume the budget a later phase needs (the final locked drain is
-        // bounded to two passes anyway).
+    private RuntimeException drainPreDestroyPhase(RuntimeException failure) {
         int iterations = 0;
-        while (!batch.isEmpty()) {
+        while (true) {
+            List<Object> batch = snapshotTargets();
+            boolean processedAny = false;
+            for (Object value : batch) {
+                if (!preDestroyed.add(value)) {
+                    continue;
+                }
+                processedAny = true;
+                try {
+                    Lifecycle.invokePreDestroy(value);
+                } catch (Throwable ex) {
+                    // Errors included (AssertionError, OOM, ...): one failing
+                    // callback must not abort the drain — closed=true, the
+                    // cache clear and the remaining services' cleanup all
+                    // depend on drain running to completion. Matches the
+                    // ScopeSession/ScopedCache Throwable handling.
+                    failure = accumulateFailure(failure,
+                        "Unable to invoke @PreDestroy", ex);
+                }
+            }
+            if (!processedAny) {
+                return failure;
+            }
             if (++iterations > MAX_DRAIN_ITERATIONS) {
                 return accumulateFailure(failure,
                     "Container shutdown exceeded the drain iteration limit; "
                         + "remaining targets were skipped", null);
             }
+        }
+    }
+
+    private RuntimeException drainClosePhase(RuntimeException failure) {
+        int iterations = 0;
+        while (true) {
+            List<Object> batch = new ArrayList<>();
+            for (Object value : snapshotTargets()) {
+                // Only targets that already ran @PreDestroy are closed here;
+                // a service realized by a close() callback waits for the next
+                // pre-destroy pass, so its @PreDestroy always precedes close().
+                if (preDestroyed.contains(value) && !closed.contains(value)) {
+                    batch.add(value);
+                }
+            }
+            if (batch.isEmpty()) {
+                return failure;
+            }
             boolean processedAny = false;
             for (Object value : batch) {
-                if (!done.add(value)) {
+                if (!closed.add(value)) {
                     continue;
                 }
                 processedAny = true;
                 try {
-                    if (preDestroy) {
-                        Lifecycle.invokePreDestroy(value);
-                    } else switch (value) {
+                    switch (value) {
                         // Bus services outlive the drain (a @PreDestroy may
                         // still publish); arm order is load-bearing and
                         // compiler-checked — AutoCloseable last.
@@ -146,26 +194,19 @@ final class Shutdown {
                         default -> {}
                     }
                 } catch (Throwable ex) {
-                    // Errors included (AssertionError, OOM, ...): one failing
-                    // callback must not abort the drain — closed=true, the
-                    // cache clear and the remaining services' cleanup all
-                    // depend on drain running to completion. Matches the
-                    // ScopeSession/ScopedCache Throwable handling.
-                    failure = accumulateFailure(
-                        failure,
-                        preDestroy
-                            ? "Unable to invoke @PreDestroy"
-                            : "Unable to close container-managed resource",
-                        ex
-                    );
+                    failure = accumulateFailure(failure,
+                        "Unable to close container-managed resource", ex);
                 }
             }
             if (!processedAny) {
-                break;
+                return failure;
             }
-            batch = snapshotTargets();
+            if (++iterations > MAX_DRAIN_ITERATIONS) {
+                return accumulateFailure(failure,
+                    "Container shutdown exceeded the drain iteration limit; "
+                        + "remaining targets were skipped", null);
+            }
         }
-        return failure;
     }
 
     private List<Object> snapshotTargets() {
