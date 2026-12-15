@@ -200,10 +200,10 @@ assert bounded shutdown and no leaked worker/stream state.
 
 **Status: design recorded, not implemented.** See
 [construction-failure-cleanup.md](construction-failure-cleanup.md): the
-proposal defines the ownership boundary for allocation vs initialization
-failure, container cleanup of instances whose `@PostConstruct`/field injection
-fails, and an optional `ConstructionScope` helper for allocation-time
-resources.
+revised proposal keeps lifecycle ownership on the container, has no public
+tracking helper, and defines container cleanup of instances whose
+`@PostConstruct`/field injection fails; allocation failure remains ordinary
+Java responsibility.
 
 **Finding:** the lifecycle contract begins once a target exists: `Shutdown`
 owns realized targets, while a constructor or provider that throws after

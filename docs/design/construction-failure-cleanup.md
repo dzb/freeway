@@ -75,54 +75,50 @@ For an initialization failure the container uses the same ordered cleanup as
 Dependencies realized while evaluating constructor arguments, `@Inject` fields,
 or `@PostConstruct` stay alive and owned by their bindings.
 
-## 3. Making allocation failure manageable
+## 3. No tracking helper: allocation failure stays ordinary Java
 
-The allocation rule is easy to state and hard to follow with manual `try/catch`
-around every acquisition. The design offers one small, explicit composition
-helper rather than constructor magic or bytecode:
+An earlier draft proposed a `ConstructionScope` helper that binding authors
+would open and register resources into during allocation. That proposal is
+rejected.
 
-### 3.1 Recommended helper: `ConstructionScope` (ioc internal/public utility)
+The container already owns the object lifecycle: an object constructed by the
+container is a managed object, and `@PostConstruct` / `@PreDestroy` /
+`AutoCloseable` are the single lifecycle vocabulary. A `ConstructionScope`
+would introduce a **second, manual lifecycle rule** beside that vocabulary: a
+tracking call, a commit point, and an ownership-transfer moment that every
+binding author would have to learn and remember. It would also be unable to
+help the case it was meant for unless the binding author opted into it, so it
+would add a public concept without closing the constructor-gap automatically.
+If such a helper ever became necessary inside framework code, it would be a
+private implementation detail (plain `try/finally` is already the internal
+form); it must not appear in the user-facing IoC surface.
 
-A caller that must acquire resources during allocation can opt into structured
-cleanup:
+The contract instead keeps the lifecycle boundary at the only point the
+container can observe: **the instance returned by construction**.
 
-```java
-binder.bind(Service.class).to(c -> {
-    try (var scope = ConstructionScope.open()) {
-        Connection conn = scope.track(openConnection());
-        Cache cache = scope.track(new Cache(conn));
-        Service service = new Service(conn, cache);
-        scope.commit(); // ownership moves to the container's normal lifecycle
-        return service;
-    }
-});
-```
+- **Binding authors:** keep constructors and providers free of resources whose
+  cleanup they cannot guarantee, or release them with ordinary Java
+  `try/catch` before rethrowing. Where a service needs resources, acquire them
+  in `@PostConstruct` (or a provider that returns them to the container) so the
+  container owns the instance and its lifecycle.
+- **Framework:** never tracks individual acquisitions or guesses which fields
+  are resources. It cleans up exactly the instances it received and failed to
+  initialize, using the existing lifecycle callbacks.
+- **No new public types or annotations.** The only observable change is that
+  initialization failure now tears down the created instance instead of
+  dropping it.
 
-- `track(T resource)` returns the resource unchanged and records a close action
-  (`AutoCloseable.close`, or a supplied `Runnable` for non-`AutoCloseable`
-  resources).
-- If the scope exits without `commit()` — any exception thrown by allocation —
-  tracked resources close in reverse acquisition order, each independently so a
-  failing close cannot skip the rest.
-- `commit()` disarms the scope; the returned instance's resources are now owned
-  by the container's lifecycle. A resource released by `commit` is released by
-  container shutdown/initialization-failure cleanup, not twice.
-- Nested scopes are independent; an inner scope committed inside an outer scope
-  hands its tracked resources to the outer scope, and an outer failure closes
-  them.
+### Rejected alternatives
 
-`ConstructionScope` is an optional mechanism for bindings that need it. It does
-not change the fact that a raw constructor that throws with no scope has no
-instance to clean up.
-
-### 3.2 Rejected alternatives
-
+- **`ConstructionScope` / resource-tracking helper** as a public or internal
+  lifecycle concept: adds a second contract beside container-managed lifecycle
+  and forces manual registration; users should see only `@PostConstruct`,
+  `@PreDestroy` and `AutoCloseable`.
 - **Reflection or bytecode to obtain a failed constructor's `this`.** Unsafe,
   breaks encapsulation, and conflicts with the no-bytecode-weaving rule.
 - **Factory methods returning a handle type** (`Construction<T>` /
   `Resource<T>`). Forces every binding API to carry a second return channel and
-  changes the binding surface for one failure path; a scoped helper gives the
-  same guarantee where it is actually needed.
+  changes the binding surface for one failure path.
 - **Automatic rollback of dependencies realized during a failed attempt.**
   Wrong ownership: those are shared singletons with their own lifecycle and may
   already be held by other consumers.
@@ -175,23 +171,17 @@ change its caller-owned contract.
    cleanup as (3).
 5. `@PostConstruct` failure on a PROTOTYPE and on a BOUNDARY service: cleanup
    runs on the local instance; no shared singleton is touched.
-6. `ConstructionScope`: tracked resources close in reverse order on an exception
-   before `commit`, a failing close does not skip the rest, and committed
-   resources are not closed by the scope (container shutdown closes them).
+6. A `@PreDestroy` that throws does not skip `AutoCloseable.close`, and both
+   failures are suppressed under the initialization failure.
 7. `Container.create(Class)` failure after construction: no lifecycle callback
    runs (caller-owned contract unchanged).
-8. Nested `ConstructionScope` and a failed outer scope closing resources tracked
-   through a committed inner scope.
 
 ## 6. Open decisions
 
-- Whether `ConstructionScope` should live in `freeway-ioc` public API or only be
-  an internal helper for framework bindings; exposing it gives application
-  providers the same structured cleanup primitive.
-- Whether initialization-failure cleanup belongs in the contract for all
-  `PROTOTYPE`/`BOUNDARY` realizations or only managed singletons (the ownership
-  rule says all instances the container initializes, but the boundary-scoped
-  path runs inside `ScopedCache` and needs a matching failure hook).
-- Whether a provider returning a resource that is already `AutoCloseable` should
-  be tracked implicitly by the container (rejected in this draft: explicit
-  tracking keeps ownership transfer visible).
+- Whether initialization-failure cleanup applies to all container-initialized
+  scopes (recommended: yes — singleton, PROTOTYPE and BOUNDARY; the boundary
+  path goes through the same materialize step before entering the scoped
+  cache), or only to managed singletons.
+- Whether `@PostConstruct` failure should run the full teardown (`@PreDestroy`
+  then `AutoCloseable.close`, recommended, symmetric with shutdown) or only
+  `AutoCloseable.close`.
