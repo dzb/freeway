@@ -363,6 +363,28 @@ class ConstructionFailureCleanupTest {
     }
 
     @Test
+    void postConstructErrorFollowsSameCleanupPathAndSuppressionAsException() {
+        cleanupFails = true;
+        Container container = Freeway.create(binder ->
+            binder.bind(PostConstructErrorBean.class).to(PostConstructErrorBean.class));
+
+        RuntimeException outer = assertThrows(RuntimeException.class,
+            () -> container.get(PostConstructErrorBean.class));
+        assertEquals(List.of("post", "pre", "close"), events,
+            "@PostConstruct throwing an Error still runs the full teardown");
+        assertTrue(outer.getMessage().contains("Unable to initialize"),
+            outer.getMessage());
+        Throwable initFailure = outer.getCause();
+        assertNotNull(initFailure);
+        assertTrue(initFailure.getMessage().contains("@PostConstruct invocation failed"),
+            initFailure.getMessage());
+        assertTrue(initFailure.getCause() instanceof AssertionError,
+            "the original Error is preserved as the cause: " + initFailure.getCause());
+        assertEquals(2, initFailure.getSuppressed().length,
+            "cleanup failures are suppressed on the same lifecycle wrapper as for a RuntimeException");
+    }
+
+    @Test
     void containerCreateFailureAfterConstructionRunsNoLifecycleCleanup() {
         Container container = Freeway.create();
         assertThrows(RuntimeException.class,
@@ -745,6 +767,30 @@ class ConstructionFailureCleanupTest {
         @Override
         public void close() {
             events.add("outer-close");
+        }
+    }
+
+    static class PostConstructErrorBean implements AutoCloseable {
+        @PostConstruct
+        void init() {
+            events.add("post");
+            throw new AssertionError("init error");
+        }
+
+        @PreDestroy
+        void destroy() {
+            events.add("pre");
+            if (cleanupFails) {
+                throw new IllegalStateException("pre boom");
+            }
+        }
+
+        @Override
+        public void close() {
+            events.add("close");
+            if (cleanupFails) {
+                throw new AssertionError("close boom");
+            }
         }
     }
 
