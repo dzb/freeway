@@ -22,9 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Schema DDL must not silently commit a surrounding user transaction on
- * databases without transactional DDL (MySQL/MariaDB). ensure()/drop() refuse
- * to run inside a transaction there; transactional-DDL databases (PostgreSQL,
- * H2, SQLite) keep working inside transactions.
+ * databases without transactional DDL (MySQL/MariaDB, H2). ensure()/drop()
+ * refuse to run inside a transaction there; transactional-DDL databases
+ * (PostgreSQL, SQLite) keep working inside transactions.
  */
 class SchemaTransactionalDdlGuardTest {
 

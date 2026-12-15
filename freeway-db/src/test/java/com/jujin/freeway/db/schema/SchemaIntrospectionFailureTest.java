@@ -18,6 +18,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -80,6 +81,19 @@ class SchemaIntrospectionFailureTest {
         assertEquals(0, applied);
         assertTrue(db.executedSql.isEmpty(),
             "no DDL may run when table introspection failed: " + db.executedSql);
+    }
+
+    @Test
+    void validateFailsClosedWhenIntrospectionFails() {
+        for (Dialect dialect : List.of(
+                new FailingTablesDialect(),
+                new FailingColumnsDialect(),
+                new FailingIndexesDialect())) {
+            assertThrows(SqlException.class,
+                () -> Schema.validate(new RecordingDb(dialect), IndexedEntity.class),
+                "validate must not report an unverifiable schema as clean: "
+                    + dialect.dialectId());
+        }
     }
 
     /** Postgres dialect without IF NOT EXISTS — forces the existingIndexes (pg_indexes) path. */

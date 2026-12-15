@@ -727,6 +727,7 @@ public final class MigrationRunner {
             if (!root.endsWith("/")) {
                 root = root + "/";
             }
+            connection.setUseCaches(false);
             try (JarFile jar = connection.getJarFile()) {
                 for (JarEntry entry : Collections.list(jar.entries())) {
                     String name = entry.getName();

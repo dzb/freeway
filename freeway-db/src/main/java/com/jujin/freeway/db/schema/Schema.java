@@ -276,6 +276,11 @@ public final class Schema {
         try {
             existingTables = new HashSet<>(dialect.existingTables(db));
         } catch (SqlException e) {
+            if (verifyIndexes) {
+                throw new SqlException(
+                    "Schema validation failed: unable to list existing tables (dialect '"
+                        + dialect.dialectId() + "'): " + e.getMessage(), e);
+            }
             LOG.warn(
                 "Schema introspection failed to list existing tables (dialect '{}')"
                     + " — skipping schema auto-DDL: {}",
@@ -304,6 +309,11 @@ public final class Schema {
             try {
                 existingCols = dialect.existingColumns(db, tableName);
             } catch (SqlException e) {
+                if (verifyIndexes) {
+                    throw new SqlException(
+                        "Schema validation failed: unable to list columns of table '"
+                            + tableName + "': " + e.getMessage(), e);
+                }
                 LOG.warn(
                     "Schema introspection failed to list columns of table '{}'"
                         + " — skipping column additions for this table: {}",
@@ -357,9 +367,14 @@ public final class Schema {
                 } catch (SqlException e) {
                     // An introspection failure (e.g. pg_indexes absent on an
                     // H2-in-PostgreSQL-mode database) must not be read as "no
-                    // indexes exist" — ensure would re-create every index as
-                    // duplicate DDL, and validate would report fabricated drift
-                    // and fail startup. Skip this table's indexes either way.
+                    // indexes exist": ensure skips the index DDL phase with a
+                    // warning, while validate must fail closed instead of
+                    // reporting an empty drift list for an unverifiable schema.
+                    if (verifyIndexes) {
+                        throw new SqlException(
+                            "Schema validation failed: unable to list indexes of table '"
+                                + table.name() + "': " + e.getMessage(), e);
+                    }
                     LOG.warn(
                         "Schema introspection failed to list indexes of table '{}'"
                             + " — skipping the index check for this table: {}",

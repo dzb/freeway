@@ -248,7 +248,8 @@ final class QueryImpl implements Query {
                     " value(s) provided. SQL: " +
                     originalSql +
                     ". Params: " +
-                    Arrays.toString(positionalParams) +
+                    positionalParams.length +
+                    " value(s)" +
                     jsonbQuestionMarkHint(originalSql)
             );
         }
@@ -397,7 +398,8 @@ final class QueryImpl implements Query {
                     "Too many positional parameters for SQL: " +
                         originalSql +
                         ". Params: " +
-                        Arrays.toString(positionalParams)
+                        positionalParams.length +
+                        " value(s)"
                 );
             }
             int q = placeholders.get(i);
@@ -410,7 +412,8 @@ final class QueryImpl implements Query {
                 "Too few positional parameters for SQL: " +
                     originalSql +
                     ". Params: " +
-                    Arrays.toString(positionalParams)
+                    positionalParams.length +
+                    " value(s)"
             );
         }
         int sqlIdx = placeholders.isEmpty() ? 0 : placeholders.getLast() + 1;

@@ -69,8 +69,8 @@ public final class DbModule implements ModuleEx {
             .id("builtin");
 
         // The selected dialect is one service. Its provider is the single
-        // config → named binding → URL detection path; a user .primary()
-        // binding substitutes the whole service.
+        // config → named binding → URL detection path; it is selected by id
+        // (configured dialect, then named binding, then URL detection).
         binder.bind(Dialect.class)
             .to(container -> resolveDialect(container))
             .id(SELECTED_DIALECT_ID);
@@ -431,8 +431,7 @@ public final class DbModule implements ModuleEx {
         /**
          * Retired: use {@link #SCHEMA_MODE} (true maps to auto, false maps to
          * off). Kept harvested so the unknown-key check stays silent — the
-         * startup notice in {@code reportRetiredSchemaAuto} owns the migration
-         * message.
+         * startup notice in {@code schemaMode} owns the migration message.
          */
         @Deprecated
         public static final String SCHEMA_AUTO   = "freeway.db.schema.auto";

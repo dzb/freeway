@@ -241,6 +241,16 @@ public final class Sql {
         if (trimmed.isEmpty()) {
             throw new IllegalArgumentException("CTE name must not be blank");
         }
+        requireColumnName(trimmed);
+        if (columns != null && !columns.isBlank()) {
+            for (String rawColumn : columns.split(",", -1)) {
+                String column = rawColumn.trim();
+                if (column.isEmpty()) {
+                    throw new IllegalArgumentException("CTE column name must not be blank");
+                }
+                requireColumnName(column);
+            }
+        }
         List<Cte> newCtes = new ArrayList<>(ctes);
         newCtes.add(new Cte(trimmed, columns, query));
         return inherit(new Sql(head, conditions, clauses, args, havingArgs,
@@ -1484,12 +1494,13 @@ public final class Sql {
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof Sql sql)) return false;
-        String s = toSql(); return Objects.equals(s, sql.toSql());
+        return Objects.equals(toSql(), sql.toSql())
+            && java.util.Arrays.equals(args(), sql.args());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(toSql());
+        return 31 * Objects.hash(toSql()) + java.util.Arrays.hashCode(args());
     }
 
     @Override

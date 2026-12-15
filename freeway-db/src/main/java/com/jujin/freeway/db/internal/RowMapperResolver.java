@@ -15,6 +15,7 @@ import com.jujin.freeway.db.schema.Column;
 import com.jujin.freeway.db.schema.SqlTypeMapping;
 
 import java.lang.reflect.Modifier;
+import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -161,8 +162,7 @@ public final class RowMapperResolver {
         List<BeanProperty> properties = plan.properties();
         ColumnCache columns = new ColumnCache(properties);
         return (rs, rowNum) -> {
-            ResultSetMetaData meta = rs.getMetaData();
-            int[] indexes = columns.resolve(meta);
+            int[] indexes = columns.resolve(rs);
             Object[] args = new Object[properties.size()];
             for (int i = 0; i < properties.size(); i++) {
                 BeanProperty property = properties.get(i);
@@ -209,8 +209,7 @@ public final class RowMapperResolver {
         }
         ColumnCache columns = new ColumnCache(properties);
         return (rs, rowNum) -> {
-            ResultSetMetaData meta = rs.getMetaData();
-            int[] indexes = columns.resolve(meta);
+            int[] indexes = columns.resolve(rs);
             Object instance;
             try {
                 instance = type.cast(constructor.newInstance());
@@ -291,8 +290,10 @@ public final class RowMapperResolver {
         private final String[] names;
         private final String[] columnOverrides;
         private volatile CacheEntry entry;
+        private volatile ResultCache lastResult;
 
         private record CacheEntry(Signature signature, int[] columns) {}
+        private record ResultCache(java.lang.ref.WeakReference<ResultSet> result, int[] columns) {}
 
         private ColumnCache(List<BeanProperty> properties) {
             int n = properties.size();
@@ -307,16 +308,26 @@ public final class RowMapperResolver {
             }
         }
 
-        int[] resolve(ResultSetMetaData meta) throws SQLException {
+        int[] resolve(ResultSet rs) throws SQLException {
+            ResultCache recent = lastResult;
+            if (recent != null && recent.result().get() == rs) {
+                return recent.columns();
+            }
+            ResultSetMetaData meta = rs.getMetaData();
+            Signature signature = Signature.of(meta);
             CacheEntry cached = entry;
-            if (cached != null && cached.signature().equals(Signature.of(meta))) {
+            if (cached != null && cached.signature().equals(signature)) {
+                lastResult = new ResultCache(
+                    new java.lang.ref.WeakReference<>(rs), cached.columns());
                 return cached.columns();
             }
             int[] resolved = new int[names.length];
             for (int i = 0; i < names.length; i++) {
                 resolved[i] = findColumn(meta, names[i], columnOverrides[i]);
             }
-            entry = new CacheEntry(Signature.of(meta), resolved);
+            entry = new CacheEntry(signature, resolved);
+            lastResult = new ResultCache(
+                new java.lang.ref.WeakReference<>(rs), resolved);
             return resolved;
         }
     }

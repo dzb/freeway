@@ -211,15 +211,28 @@ public final class DatabaseImpl implements Database {
 
     @Override
     public boolean ping() {
+        PooledConnection conn;
         try {
-            PooledConnection conn = pool.borrow();
-            try {
-                return conn.connection().isValid(5);
-            } finally {
-                pool.release(conn);
-            }
+            conn = pool.borrow();
         } catch (Exception e) {
             return false;
+        }
+        boolean healthy = false;
+        try {
+            healthy = conn.connection().isValid(5);
+            return healthy;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            try {
+                if (healthy) {
+                    pool.release(conn);
+                } else {
+                    pool.invalidate(conn);
+                }
+            } catch (RuntimeException ignored) {
+                // ping's boolean result is authoritative
+            }
         }
     }
 

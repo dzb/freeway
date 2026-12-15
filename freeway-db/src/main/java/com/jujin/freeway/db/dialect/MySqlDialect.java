@@ -13,8 +13,9 @@ import java.util.Set;
  *
  * <p>The upsert clause uses {@code ON DUPLICATE KEY UPDATE col = VALUES(col)},
  * which is compatible with MySQL 5.x through 8.0.x and all MariaDB versions.
- * For MySQL 8.0.20+, the {@code VALUES()} function is deprecated but still functional;
- * MySQL 9.0+ users should configure {@link PostgresDialect} or a custom dialect.
+ * For MySQL 8.0.20+, the {@code VALUES()} function is deprecated but still
+ * functional; a deployment targeting a server that removes it should provide
+ * a custom {@link Dialect} implementation with the replacement upsert syntax.
  */
 public final class MySqlDialect implements Dialect {
     private static final Set<String> RESERVED = Dialect.buildReserved(

@@ -559,7 +559,12 @@ public interface Dialect {
     /** Queries the set of existing column names for a given table. Results are lowercased. */
     Set<String> existingColumns(Database db, String tableName);
 
-    /** Queries the set of existing index names for a given table. Results are lowercased. */
+    /**
+     * Queries the set of existing index names for a given table. Results are
+     * lowercased. Override this when {@link #supportsIndexIfNotExists()} is
+     * {@code false} (used by {@code Schema.ensure}) and for any dialect used
+     * with {@code Schema.validate}, which always introspects existing indexes.
+     */
     default Set<String> existingIndexes(Database db, String tableName) {
         return Set.of();
     }
