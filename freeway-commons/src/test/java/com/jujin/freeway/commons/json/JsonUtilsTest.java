@@ -368,6 +368,31 @@ class JsonUtilsTest {
     }
 
     @Test
+    void nullValuesUseCallerSuppliedCoercer() {
+        Coercer custom = new Coercer() {
+            @Override
+            public <T> T coerce(Object input, Class<T> targetType) {
+                if (input == null && targetType == String.class) {
+                    return targetType.cast("from-custom");
+                }
+                return FALLBACK_COERCER.coerce(input, targetType);
+            }
+        };
+
+        assertEquals("from-custom", JsonUtils.coerce(null, String.class, custom));
+
+        record Entry(String name) {}
+        Entry missing = JsonUtils.coerce(JsonUtils.object(), Entry.class, custom);
+        assertEquals("from-custom", missing.name(),
+            "missing record components must go through the caller's coercer");
+
+        Entry nulled = JsonUtils.coerce(
+            JsonUtils.parseObject("{\"name\":null}"), Entry.class, custom);
+        assertEquals("from-custom", nulled.name(),
+            "explicit JSON null fields must go through the caller's coercer");
+    }
+
+    @Test
     void coercesJsonToBean() {
         JsonObject data = JsonUtils.object();
         data.put("title", "hello");

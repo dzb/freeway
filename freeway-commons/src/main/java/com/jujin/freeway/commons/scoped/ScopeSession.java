@@ -130,30 +130,50 @@ public final class ScopeSession {
 
     /** Mark this action scope for rollback; called only by {@code Defer.rollback()}. */
     void markRolledBack() {
-        rolledBack = true;
+        synchronized (lock) {
+            if (actions && actionsOpen) {
+                rolledBack = true;
+            }
+        }
     }
 
     // ==================== actions ====================
 
-    void addAction(DeferAction action) {
-        // A wrapped scope can register from its worker: the id set and the
-        // pending list are one structure, and both live under the same lock.
+    /**
+     * Atomically accepts a deferred action while the scope is open. Returns
+     * false when the scope is already closing/closed so the caller can run the
+     * action immediately; the check and the enqueue happen under the same lock
+     * as {@link #closeAfterSuccess()} / {@link #closeAfterFailure()}, so a
+     * wrapped worker cannot append after the drain snapshot or mutate the list
+     * while ordering runs.
+     */
+    boolean tryAddAction(DeferAction action) {
         synchronized (lock) {
+            if (!actions || !actionsOpen) {
+                return false;
+            }
             if (action.id() != null && !ids.add(action.id())) {
                 throw new IllegalStateException(
                     "Duplicate deferred action id '" + action.id() + "'"
                 );
             }
             pending.add(action);
+            return true;
         }
     }
 
     void closeAfterSuccess() {
-        actionsOpen = false;
+        List<DeferAction> snapshot;
+        boolean rollback;
+        synchronized (lock) {
+            actionsOpen = false;
+            rollback = rolledBack;
+            snapshot = new ArrayList<>(pending);
+        }
         IllegalStateException orderingFailure = null;
-        if (!rolledBack) {
+        if (!rollback) {
             try {
-                drain();
+                drain(snapshot);
             } catch (IllegalStateException ex) {
                 orderingFailure = ex;
             }
@@ -167,7 +187,9 @@ public final class ScopeSession {
     }
 
     void closeAfterFailure() {
-        actionsOpen = false;
+        synchronized (lock) {
+            actionsOpen = false;
+        }
         discard();
         closeValues();
     }
@@ -256,11 +278,11 @@ public final class ScopeSession {
 
     // ==================== drain ====================
 
-    private void drain() {
+    private void drain(List<DeferAction> actions) {
         IllegalStateException orderingFailure = null;
         List<Runnable> ordered;
         try {
-            ordered = sort(pending);
+            ordered = sort(actions);
         } catch (IllegalStateException ex) {
             // Ordering is impossible (circular before/after constraint). Never
             // drop the actions — cleanup must still run even when relative
@@ -271,8 +293,8 @@ public final class ScopeSession {
                 ex
             );
             orderingFailure = ex;
-            ordered = new ArrayList<>(pending.size());
-            for (DeferAction action : pending) {
+            ordered = new ArrayList<>(actions.size());
+            for (DeferAction action : actions) {
                 ordered.add(action.action());
             }
         }
@@ -297,8 +319,10 @@ public final class ScopeSession {
     }
 
     private void discard() {
-        pending.clear();
-        ids.clear();
+        synchronized (lock) {
+            pending.clear();
+            ids.clear();
+        }
     }
 
     /**

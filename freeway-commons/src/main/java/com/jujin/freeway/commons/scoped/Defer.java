@@ -97,7 +97,7 @@ public final class Defer {
      */
     public static void rollback() {
         ScopeSession current = ScopeSession.current();
-        if (current != null && current.acceptsActions()) {
+        if (current != null) {
             current.markRolledBack();
         }
     }
@@ -128,9 +128,7 @@ public final class Defer {
     public static void defer(Runnable action) {
         Objects.requireNonNull(action, "action");
         ScopeSession current = ScopeSession.current();
-        if (current != null && current.acceptsActions()) {
-            current.addAction(new DeferAction(null, action));
-        } else {
+        if (current == null || !current.tryAddAction(new DeferAction(null, action))) {
             action.run();
         }
     }
@@ -144,10 +142,11 @@ public final class Defer {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(action, "action");
         ScopeSession current = ScopeSession.current();
-        if (current != null && current.acceptsActions()) {
+        if (current != null) {
             DeferAction da = new DeferAction(id, action);
-            current.addAction(da);
-            return da;
+            if (current.tryAddAction(da)) {
+                return da;
+            }
         }
         action.run();
         return DeferAction.NOOP;
@@ -165,10 +164,11 @@ public final class Defer {
     public static <T> Supplier<T> supply(Callable<T> callable) {
         Objects.requireNonNull(callable, "callable");
         ScopeSession current = ScopeSession.current();
-        if (current != null && current.acceptsActions()) {
+        if (current != null) {
             DeferredSupplier<T> ds = new DeferredSupplier<>(callable);
-            current.addAction(new DeferAction(null, ds::compute));
-            return ds;
+            if (current.tryAddAction(new DeferAction(null, ds::compute))) {
+                return ds;
+            }
         }
         return () -> {
             try {
@@ -192,15 +192,14 @@ public final class Defer {
         Objects.requireNonNull(callable, "callable");
         DeferredSupplier<T> ds = new DeferredSupplier<>(callable);
         ScopeSession current = ScopeSession.current();
-        if (current != null && current.acceptsActions()) {
-            DeferAction da = new DeferAction(id, ds::compute, ds);
-            current.addAction(da);
+        DeferAction da = new DeferAction(id, ds::compute, ds);
+        if (current != null && current.tryAddAction(da)) {
             return da;
         }
-        // Outside an action scope, run immediately — a silently dropped
-        // callable would be a footgun. The value stays available via value().
+        // Outside or closing: run immediately — a silently dropped callable
+        // would be a footgun. The value stays available via value().
         ds.compute();
-        return new DeferAction(id, ds::compute, ds);
+        return da;
     }
 
     // ==================== internal ====================

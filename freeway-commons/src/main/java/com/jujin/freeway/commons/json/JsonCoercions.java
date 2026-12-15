@@ -168,7 +168,7 @@ final class JsonCoercions {
     ) {
         Object plain = normalize(value);
         if (plain == null) {
-            return DEFAULT_COERCER.coerce(null, rawType);
+            return coercer.coerce(null, rawType);
         }
         if (rawType.isInstance(plain)) {
             return rawType.cast(plain);

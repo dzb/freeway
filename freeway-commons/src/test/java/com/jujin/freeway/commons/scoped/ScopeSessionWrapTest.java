@@ -11,6 +11,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
@@ -107,6 +108,38 @@ class ScopeSessionWrapTest {
             await(done);
 
             assertNull(seen.get(), "an unbound extra key must not be bound on the worker");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentScopeCloseDoesNotLoseOrDoubleRunDeferredAction() throws Exception {
+        ExecutorService pool = Executors.newCachedThreadPool();
+        try {
+            for (int round = 0; round < 300; round++) {
+                Executor wrapped = ScopeSession.wrap(pool);
+                AtomicInteger runs = new AtomicInteger();
+                CountDownLatch start = new CountDownLatch(1);
+                CountDownLatch finished = new CountDownLatch(1);
+                Defer.within(() -> {
+                    wrapped.execute(() -> {
+                        try {
+                            start.await();
+                            Defer.defer(runs::incrementAndGet);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        } finally {
+                            finished.countDown();
+                        }
+                    });
+                    start.countDown();
+                });
+                assertTrue(finished.await(5, TimeUnit.SECONDS),
+                    "worker did not finish in round " + round);
+                assertEquals(1, runs.get(),
+                    "the racing defer must run exactly once in round " + round);
+            }
         } finally {
             pool.shutdownNow();
         }
