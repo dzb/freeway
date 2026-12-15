@@ -61,7 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Per-PR verification before merge: #7 2,699, #8 2,700, #9 2,703 tests,
   0 failures each (#8/#9 include #7's calendar-test fix).
 
-## [Unreleased]
+## [2.0.4] - 2026-12-15
 
 ### Changed
 
@@ -5448,7 +5448,8 @@ Behaviour changes (no call sites need changing, but worth knowing):
 - **freeway-db** — JDBC data access with ORM, connection pooling, transactions, and query builder with named parameters and collection expansion.
 - Extension adapters (robaho, undertow, jetty, hikari, kafka) available in [freeway-ext](https://github.com/dzb/freeway-ext).
 
-[Unreleased]: https://github.com/dzb/freeway/compare/v2.0.3...HEAD
+[Unreleased]: https://github.com/dzb/freeway/compare/v2.0.4...HEAD
+[2.0.4]: https://github.com/dzb/freeway/compare/v2.0.3...v2.0.4
 [2.0.3]: https://github.com/dzb/freeway/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/dzb/freeway/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/dzb/freeway/compare/v2.0.0...v2.0.1
