@@ -211,6 +211,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributor; nested `Sql` renders with the outer dialect, nested block
   comments follow the dialect, and MySQL executable comments are scanned and
   split as SQL.
+- **Full correctness sweep**: deferred-action registration is atomic with
+  `ScopeSession` close and JSON null coercion honors a caller-supplied coercer;
+  lifecycle callback validation respects true Java overrides, provider-returned
+  managed targets initialize once, and failed composition teardown covers
+  already-constructed contributions; a deleted config directory no longer stops
+  the watcher and runtime shutdown still drains after an `Error`; mesh sends are
+  serialized per socket and hello/ack require protocol version 1, RPC shutdown
+  interrupts blocked sync callers, caller-bounded timeouts do not open the
+  breaker, stale discovery reads are throttled, upload scratch files stay outside
+  buckets, and membership re-registration is serialized with stop; HTTP/2 HPACK
+  finishes decoding after a header-list overflow, request Content-Length is
+  enforced without a hidden fixed-length wrapper, response header encoding can
+  fail before commit, bodyless responses end on HEADERS, skipped streams close,
+  HEAD+gzip advertises the compressed length, identity responses still carry
+  `Vary: Accept-Encoding`, handler-less responses commit, WebSocket subprotocol
+  errors return HTTP 500, shutdown closes idle connections immediately, and
+  HTTP/2 Content-Length handling no longer double-wraps; SQL join detection is
+  structural, compound queries render operands with the requested dialect,
+  identifiers escape embedded quotes, MySQL double-quoted backslash escapes are
+  recognized, duplicate-key classification trusts a non-null SQLState, pool idle
+  creation is serialized with close, and Flow subgraphs isolate dead ends and
+  event subscriptions while exact numeric comparisons and extreme stepper ranges
+  are handled correctly.
 
 ## [2.0.2] - 2026-11-24
 
