@@ -20,6 +20,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ResilienceTest {
 
     @Test
+    void defaultRetryerUsesFourTotalAttempts() {
+        RetryerDefault retryer = RetryerDefault.withDefaults();
+        assertTrue(retryer.shouldRetry(0, null));
+        assertTrue(retryer.shouldRetry(2, null));
+        assertFalse(retryer.shouldRetry(3, null),
+            "4 total attempts = the initial call plus 3 retries");
+    }
+
+    @Test
     void retryerBacksOffExponentiallyWithCap() {
         RetryerDefault retryer = new RetryerDefault(3, 100, 5000);
         assertBackoffInRange(retryer, 0, 100);

@@ -165,7 +165,7 @@ class RpcHttpClientTest {
 
     @Test
     void serverErrorsRetriedAndOpenTheCircuit() {
-        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "0");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "1");
         System.setProperty(RpcModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD, "2");
         System.setProperty(RpcModule.ConfigKeys.RPC_CB_OPEN_WINDOW, "60");
         try (AppRuntime app = FreewayApp.create(new FailModule(), new HttpModule()).add(CloudModule.class).add(new TestDiscoveryModule()).start()) {
@@ -216,7 +216,7 @@ class RpcHttpClientTest {
 
     @Test
     void markedIdempotentRequestsReplayAmbiguousOutcomes() {
-        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "2");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "3");
         System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE, "10");
         // The retries below must not trip the default breaker (threshold 5)
         // mid-test — this test pins retry counts, not breaker accounting.
@@ -237,6 +237,29 @@ class RpcHttpClientTest {
             assertThrows(RpcException.class, () -> client.call("failing", RpcRequest.get("/api/fail")));
             assertEquals(3, CountingFailModule.gets.get(),
                 "GET derives to idempotent and is replayed without a marker");
+        } finally {
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE);
+            System.clearProperty(RpcModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD);
+            CountingFailModule.reset();
+        }
+    }
+
+    @Test
+    void retryMaxAttemptsCountsTheInitialAttempt() {
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "2");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE, "10");
+        System.setProperty(RpcModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD, "50");
+        try (AppRuntime app = FreewayApp.create(new CountingFailModule(), new HttpModule()).add(CloudModule.class).add(new TestDiscoveryModule()).start()) {
+            HttpServer server = app.get(HttpServer.class);
+            app.get(ServiceRegistry.class).register(
+                ServiceInstance.of("failing", "i1", ServiceEndpoint.of("http", server.host(), server.port()), Map.of()));
+            RpcHttpClient client = app.get(RpcHttpClient.class);
+
+            assertThrows(RpcException.class, () ->
+                client.call("failing", RpcRequest.get("/api/fail")));
+            assertEquals(2, CountingFailModule.gets.get(),
+                "max-attempts=2 means two total attempts: initial + one retry");
         } finally {
             System.clearProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS);
             System.clearProperty(RpcModule.ConfigKeys.RPC_RETRY_BACKOFF_BASE);
@@ -271,7 +294,7 @@ class RpcHttpClientTest {
         // Full breaker lifecycle over the wire: failures open the circuit,
         // the OPEN window elapses, the next call is the half-open probe, and
         // a recovered service closes the circuit again.
-        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "0");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "1");
         System.setProperty(RpcModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD, "2");
         System.setProperty(RpcModule.ConfigKeys.RPC_CB_OPEN_WINDOW, "1");
         try (AppRuntime app = FreewayApp.create(new FlippingModule(), new HttpModule()).add(CloudModule.class).add(new TestDiscoveryModule()).start()) {
@@ -345,7 +368,7 @@ class RpcHttpClientTest {
         // standard injection path (ResilienceModule binds one breaker):
         // exhausting the failure window on "failing" must leave "healthy"
         // fully servable.
-        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "0");
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "1");
         System.setProperty(RpcModule.ConfigKeys.RPC_CB_FAILURE_THRESHOLD, "2");
         System.setProperty(RpcModule.ConfigKeys.RPC_CB_OPEN_WINDOW, "60");
         try (AppRuntime app = FreewayApp.create(new TwoRouteModule(), new HttpModule()).add(CloudModule.class).add(new TestDiscoveryModule()).start()) {

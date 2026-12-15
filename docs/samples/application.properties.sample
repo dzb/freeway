@@ -330,7 +330,8 @@
 
 # Retry configuration for transient failures.
 # Scenario: network glitches, brief downstream unavailability.
-# freeway.cloud.rpc.retry.max-attempts=3
+# max-attempts counts total tries including the first (1 disables retry).
+# freeway.cloud.rpc.retry.max-attempts=4
 # freeway.cloud.rpc.retry.backoff-base=100
 # freeway.cloud.rpc.retry.backoff-max=5000
 

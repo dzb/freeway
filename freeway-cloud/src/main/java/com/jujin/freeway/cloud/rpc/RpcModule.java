@@ -255,6 +255,7 @@ public final class RpcModule implements ModuleEx {
         public static final String RPC_RESILIENCE = "freeway.cloud.rpc.resilience";
         public static final String RPC_RESILIENCE_AUTO = "auto";
         public static final String RPC_RESILIENCE_OFF = "off";
+        /** Total attempts including the initial call; 1 disables retry. */
         public static final String RPC_RETRY_MAX_ATTEMPTS = "freeway.cloud.rpc.retry.max-attempts";
         public static final int RPC_RETRY_MAX_ATTEMPTS_DEFAULT =
             ResilienceDefaults.RETRY_MAX_ATTEMPTS_DEFAULT;

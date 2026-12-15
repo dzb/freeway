@@ -12,7 +12,8 @@ import java.time.Duration;
  */
 public final class ResilienceDefaults {
 
-    public static final int RETRY_MAX_ATTEMPTS_DEFAULT = 3;
+    /** Maximum total attempts including the initial call (4 = 3 retries). */
+    public static final int RETRY_MAX_ATTEMPTS_DEFAULT = 4;
     public static final long RETRY_BACKOFF_BASE_DEFAULT = 100;
     public static final long RETRY_BACKOFF_MAX_DEFAULT = 5000;
     public static final int RETRY_BUDGET_DEFAULT = 20;

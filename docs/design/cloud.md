@@ -562,10 +562,10 @@ rateLimiter.tryAcquire()
   the escape hatch for mesh takeover and fault diagnosis; an illegal value fails at startup validation.
 - Timeouts are **not** governed by resilience and always apply (`rpc.connect-timeout` /
   `rpc.request-timeout`).
-- Without `ResilienceModule` installed, the client degrades to built-in defaults (3 retries / backoff starting at 100ms
-  / threshold 5 / unlimited rate limiting), and the default values share one source with the configuration layer:
-  `ResilienceDefaults` supplies the numbers, `RpcModule.ConfigKeys` names and defaults the RPC keys — one number,
-  one source.
+- Without `ResilienceModule` installed, the client degrades to built-in defaults (4 total attempts — initial + 3 retries /
+  backoff starting at 100ms / threshold 5 / unlimited rate limiting), and the default values share one source with the
+  configuration layer: `ResilienceDefaults` supplies the numbers, `RpcModule.ConfigKeys` names and defaults the RPC
+  keys — one number, one source.
 - The `@Retry` / `@CircuitBreak` / `@RateLimit` annotations + `Advisor` weaving are **not delivered**
   (§8.2).
 

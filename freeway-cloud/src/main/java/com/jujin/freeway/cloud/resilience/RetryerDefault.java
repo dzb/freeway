@@ -42,10 +42,11 @@ public final class RetryerDefault implements Retryer {
 
     /** The library default retry policy. The values come from the shared
      *  {@code freeway.cloud.rpc.retry.*} defaults ({@link ConfigKeys}),
-     *  the same source the config layer falls back to. */
+     *  the same source the config layer falls back to. The published default
+     *  counts total attempts, so it converts to the retry count here. */
     public static RetryerDefault withDefaults() {
         return new RetryerDefault(
-            ResilienceDefaults.RETRY_MAX_ATTEMPTS_DEFAULT,
+            ResilienceDefaults.RETRY_MAX_ATTEMPTS_DEFAULT - 1,
             ResilienceDefaults.RETRY_BACKOFF_BASE_DEFAULT,
             ResilienceDefaults.RETRY_BACKOFF_MAX_DEFAULT);
     }

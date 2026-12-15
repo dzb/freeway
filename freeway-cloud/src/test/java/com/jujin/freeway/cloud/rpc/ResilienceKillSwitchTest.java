@@ -113,6 +113,17 @@ class ResilienceKillSwitchTest {
             "the failure must show the offending value: " + rootMessage(failure));
     }
 
+    @Test
+    void zeroMaxAttemptsFailsStartupNamingTheKey() {
+        System.setProperty(RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS, "0");
+        RuntimeException failure = assertThrows(RuntimeException.class, () ->
+            FreewayApp.create(new RpcHttpClientTest.EchoModule(), new HttpModule()).add(CloudModule.class).add(new TestDiscoveryModule()).start());
+        assertTrue(rootMessage(failure).contains("rpc.retry.max-attempts"),
+            "the failure must name the key: " + rootMessage(failure));
+        assertTrue(rootMessage(failure).contains("0"),
+            "the failure must show the offending value: " + rootMessage(failure));
+    }
+
     /** Scans the exception chain — the container may wrap binding failures. */
     private static String rootMessage(Throwable failure) {
         StringBuilder seen = new StringBuilder();

@@ -247,7 +247,7 @@
 # enabled = true
 
 [freeway.cloud.rpc.retry]
-# max-attempts = 3
+# max-attempts = 4             # total tries including the first; 1 = no retry
 # backoff-base = 100           # milliseconds
 # backoff-max = 5000           # milliseconds
 # budget = 20                  # per-service retry tokens; 0 = unlimited

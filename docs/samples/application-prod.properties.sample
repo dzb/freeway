@@ -151,7 +151,7 @@ freeway.db.migration.enabled=true
 # RPC resilience — circuit breaker prevents cascade failures.
 # freeway.cloud.rpc.connect-timeout=3000
 # freeway.cloud.rpc.request-timeout=10000
-# freeway.cloud.rpc.retry.max-attempts=3
+# freeway.cloud.rpc.retry.max-attempts=4
 # freeway.cloud.rpc.circuit-breaker.enabled=true
 # freeway.cloud.rpc.rate-limit.enabled=false
 

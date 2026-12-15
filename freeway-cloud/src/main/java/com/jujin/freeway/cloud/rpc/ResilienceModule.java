@@ -92,8 +92,7 @@ public final class ResilienceModule implements ModuleEx {
         // would surface at the first RPC call instead of at startup.
         b.contribute(RuntimeHook.class)
             .add(CloudHookIds.RESILIENCE,
-                (Container container) ->
-                    mode(container.get(SymbolSource.class)))
+                ResilienceModule::validateStartup)
             ;
 
         b.bind(Retryer.class)
@@ -102,8 +101,9 @@ public final class ResilienceModule implements ModuleEx {
                 if (mode(symbols) == Mode.OFF) {
                     return Retryer.NO_RETRY;
                 }
+                int maxAttempts = resolveMaxAttempts(symbols);
                 return new RetryerDefault(
-                    symbols.resolve(RETRY_MAX_ATTEMPTS),
+                    maxAttempts - 1,
                     symbols.resolve(RETRY_BACKOFF_BASE),
                     symbols.resolve(RETRY_BACKOFF_MAX));
             })
@@ -160,6 +160,30 @@ public final class ResilienceModule implements ModuleEx {
     private static Mode mode(SymbolSource symbols) {
         return SymbolSpec.mode(RpcModule.ConfigKeys.RPC_RESILIENCE,
             symbols.resolve(RESILIENCE_MODE), BY_TOKEN, Mode.AUTO);
+    }
+
+    /** Validates the fine-grained retry bound at startup unless resilience is off. */
+    private static void validateStartup(Container container) {
+        SymbolSource symbols = container.get(SymbolSource.class);
+        if (mode(symbols) != Mode.OFF) {
+            resolveMaxAttempts(symbols);
+        }
+    }
+
+    /**
+     * The config value counts total attempts including the first, matching
+     * {@code @RemotePolicy.maxAttempts}; {@code RetryerDefault} takes retries,
+     * so the conversion happens only at this boundary.
+     */
+    private static int resolveMaxAttempts(SymbolSource symbols) {
+        int maxAttempts = symbols.resolve(RETRY_MAX_ATTEMPTS);
+        if (maxAttempts < 1) {
+            throw new IllegalArgumentException(
+                RpcModule.ConfigKeys.RPC_RETRY_MAX_ATTEMPTS
+                    + " must be >= 1 (total attempts including the first): "
+                    + maxAttempts);
+        }
+        return maxAttempts;
     }
 
     private static final java.util.Map<String, Mode> BY_TOKEN = java.util.Map.of(

@@ -99,6 +99,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CloudHookIds.HTTP_SERVER` was removed in favor of the owning
   `HttpModule.SERVER_HOOK` constant; framework modules now carry
   `@Marker(Builtin.class)` consistently.
+- **RPC retry `max-attempts` semantics**: `freeway.cloud.rpc.retry.max-attempts`
+  now counts total attempts including the initial call, matching
+  `@RemotePolicy.maxAttempts` and `RpcHttpClient.call(..., maxAttempts)`. The
+  default is `4` total attempts to preserve the previous effective maximum of
+  the initial call plus 3 retries; `2` now means two total attempts (previously
+  three), `1` disables retry, and values below `1` fail startup unless
+  `resilience=off`.
 
 ### Fixed
 

@@ -720,7 +720,7 @@ Fleet modules in **freeway-ext**.
 
 | Key | Class | Type | Default | Required | Meaning |
 |----|------|------|--------|------|------|
-| `freeway.cloud.rpc.retry.max-attempts` | tuning | Integer | `3` | no | Maximum retry attempts (ignored when `resilience=off`) |
+| `freeway.cloud.rpc.retry.max-attempts` | tuning | Integer | `4` | no | Maximum total attempts including the first (`1` = no retry; values below `1` fail startup; ignored when `resilience=off`) |
 | `freeway.cloud.rpc.retry.backoff-base` | tuning | Long | `100` | no | Retry backoff base (milliseconds) |
 | `freeway.cloud.rpc.retry.backoff-max` | tuning | Long | `5000` | no | Maximum backoff time (milliseconds) |
 | `freeway.cloud.rpc.retry.budget` | tuning | Integer | `20` | no | Per-service retry tokens; success adds one, retry consumes one, `0` = unlimited |
@@ -834,7 +834,7 @@ during composition — one declaration simultaneously produces the hello fetch p
           "enabled": true
         },
         "retry": {
-          "max-attempts": 3,
+          "max-attempts": 4,
           "backoff-base": 100,
           "backoff-max": 5000
         },
