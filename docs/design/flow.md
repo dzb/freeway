@@ -433,6 +433,35 @@ list to copy and the accumulation bug class this worked around is structurally g
 
 ---
 
+## Flow Token Model: Single-Token DAG
+
+**Decision:** Flow executes a single-token DAG per evaluation and per loop
+iteration unit. Each link carries at most one token, and a join (INCLUSIVE or
+PARALLEL with more than one incoming link) receives exactly one arrival from
+each incoming link per activation unit. Graph validation enforces the shape
+where it can: every branch of a join must be repeated by exactly the same chain
+of iterating loops (all inside the same loop nesting chain, or all outside every
+loop), and a nested loop that repeats only one side of a join is refused at
+build time. A conditional link that is not taken is a dead path and is reported
+to every reachable join (`skipAhead`), including conditions on a LOOP node's own
+outgoing links.
+
+**Why:** A join waits for `prevLinks().size()` arrivals; its counter and reset
+policy are correct only when that count matches one token per branch per
+activation unit. A branch repeated by a different loop — including an inner loop
+on one side of an outer-loop sibling — arrives a different number of times, and
+no reset policy can satisfy both sides. Duplicate or late token arrivals (for
+example from a reconvergent path without a join, or an out-of-model nested-loop
+shape) are explicitly outside the supported model: they are neither absorbed nor
+replayed as a second downstream run. One model with a clear supported shape is
+smaller and more predictable than a join state machine trying to infer intent
+from extra tokens.
+
+**See also:** `JoinDomains.java`, `FlowEngineDefault.java:loopRun()` /
+`skipAhead()`, `ExecState.java:join()` (`freeway-flow`)
+
+---
+
 ## Sub-Graph Per-Eval Interceptor Inheritance
 
 **Status: superseded.** The problem it solved (per-eval interceptors missing sub-graph nodes, and

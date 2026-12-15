@@ -2338,6 +2338,17 @@ true; `"10" == 10` is true), otherwise lexicographic; `"true"`/`"1"` are
 truthy and `"false"`/`"0"` falsy in boolean contexts. A `when` may also be a
 `@name` handler reference.
 
+**Token model:** Flow executes a single-token DAG per evaluation and per loop
+iteration unit — each link carries at most one token, and a join waits for
+exactly one arrival from each incoming link per activation unit. Every branch
+of a join must be repeated by the same chain of iterating loops (all inside the
+same loop nesting chain, or all outside every loop); a nested loop repeating
+only one side is refused at build. Duplicate or late token arrivals (a
+reconvergent fan-in without a join, or an out-of-model nested-loop shape) are
+not supported and are not absorbed or replayed. False link conditions, including
+conditions on a LOOP node's own outgoing links, are dead paths reported to joins
+so a join does not wait for a branch the iteration never took.
+
 **Branch isolation:** a `PARALLEL` fork defaults to `join: "merge"` — each
 branch runs over a scoped write buffer (a `ScopedValue` frame, carried to the
 worker) and merges into the context on clean completion; two branches that

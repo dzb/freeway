@@ -190,6 +190,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   closed; blank mesh topics are rejected; TLS material only publishes a
   material whose stamp still matches after loading; `freeway.app.name` is
   declared by `MemberModule`.
+- **Audit regression fixes**: Flow loop conditions report dead paths to joins
+  and join branches must share the same loop nesting chain (duplicate/late
+  tokens are outside the single-token model); HTTP/2 trailers on older open
+  streams are accepted, headers after `END_STREAM` reset only that stream, and
+  the idle timeout re-arms after the last stream closes; container close runs
+  `@PreDestroy` before `close()` for services realized by close callbacks;
+  `TracerDefault` refuses cross-thread span closes instead of leaving stale
+  owner-thread state; `ReadyHandler` bounds one outstanding check per
+  contributor; nested `Sql` renders with the outer dialect, nested block
+  comments follow the dialect, and MySQL executable comments are scanned and
+  split as SQL.
 
 ## [2.0.2] - 2026-11-24
 

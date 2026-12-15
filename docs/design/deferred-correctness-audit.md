@@ -1,15 +1,15 @@
 # Deferred Correctness Audit
 
-**Status:** deferred — recorded, not fixed in the current line. These findings
-were identified during the structural and correctness audit; each one touches a
-protocol, state machine, concurrency boundary or lifecycle ordering rule whose
-regression cost is higher than a routine cleanup.  
+**Status:** partially resolved — see each finding's status. Fixed findings carry
+regression tests in their module; 2.1 and 3.3 remain pending verification; 4.1
+is a recorded design proposal in
+[construction-failure-cleanup.md](construction-failure-cleanup.md).  
 **Snapshot:** repository after commit `73e1b399` (2026-12-15).  
 **Scope:** `freeway-flow`, HTTP/2 in `freeway-http`, `freeway-ioc`,
 `freeway-cloud` and `freeway-db`.  
-**Rule:** a green suite is not evidence that these findings are closed. Each
-item below needs a focused failing test or deterministic harness before a
-production change is attempted.
+**Rule:** a green suite is not evidence that a finding is closed. Each item
+needs a focused failing test or deterministic harness before a production
+change is attempted.
 
 Related record: [HTTP package boundaries audit](http-package-boundaries.md).
 
@@ -26,6 +26,9 @@ Related record: [HTTP package boundaries audit](http-package-boundaries.md).
 ## 2. Flow: Parallel Isolation and Loop Semantics
 
 ### 2.1 Parallel branch isolation and conflict timing
+
+**Status: pending verification.** Keep as a test-coverage item; no concrete
+defect has been confirmed in the current merge/conflict implementation.
 
 **Finding:** branch-local writes and conflict timing are the least obvious part
 of the PARALLEL model. The engine isolates branch writes through
@@ -49,6 +52,11 @@ fork/join, and an enclosing failure after a nested merge.
 
 ### 2.2 LOOP condition and dead-path interaction
 
+**Status: fixed.** `FlowEngineDefault.loopRun` now reports every false outgoing
+link condition through `skipAhead`, matching `fanOut`, so a join downstream of a
+skipped loop link records the absent flow and can still activate; regression
+`flowLinkConditionReportsDeadPathToJoin` in `FlowEngineTest`.
+
 **Finding:** LOOP conditions can make a body path unreachable while the loop
 also resets join bookkeeping for its body. The audit flagged the interaction
 between condition-driven dead paths and `resetLoopBodyJoins` /
@@ -65,6 +73,14 @@ loops, and a loop body with a nested conditional split feeding a join.
 
 ### 2.3 Late-arrival rerun
 
+**Status: closed — outside the supported model.** The Flow model is simplified
+to a single-token DAG: every edge carries at most one token per activation
+unit, every join waits for exactly one arrival from each incoming link per
+iteration unit, and duplicate/late token arrivals are not part of the model.
+Graphs or executions that would deliver a late or extra token are unsupported
+rather than absorbed or replayed; see the Flow token model entry in
+[flow.md](flow.md).
+
 **Finding:** a token that arrives after a join has already passed its arrival
 threshold can interact with the rerun path. The audit flagged the case where
 the join has fired and a later arrival causes downstream work to be visited
@@ -80,6 +96,14 @@ arrivals after normal completion, after a skipped path, and across a loop
 iteration boundary; assert exactly-once downstream execution where required.
 
 ### 2.4 Nested loop domain semantics
+
+**Status: fixed.** `JoinDomains` now requires every branch of a join to be
+repeated by exactly the same chain of iterating loops (and rejects independent
+loops sharing a branch); a nested loop repeating only one side is refused at
+graph construction. Regression tests
+`nestedLoopDeclarationOrderDoesNotChangeTheLoadVerdict` and
+`joinWhollyInsideInnerLoopRunsOncePerInnerIteration` in
+`JoinMarkerAtomicityTest`.
 
 **Finding:** `JoinDomains` assigns join branches to an outermost loop domain,
 and LOOP execution tracks per-loop join stacks/resets. The audit flagged nested
@@ -98,6 +122,14 @@ join fed by a sub-graph; then runtime tests for each accepted shape.
 ## 3. HTTP/2: Protocol State and Shutdown Ordering
 
 ### 3.1 Closed-stream and trailer ordering
+
+**Status: fixed.** `Http2Connection` no longer rejects a HEADERS block on an
+existing stream for having a lower stream id than a newer stream; trailers
+after `END_STREAM` reset only that stream, trailers without `END_STREAM` are
+rejected, and header blocks on closed streams are decoded to keep HPACK state
+in sync before the stream reset. Regression tests
+`h2cAcceptsTrailerOnOlderOpenStreamAfterHigherStreamOpened` and
+`h2cHeadersAfterEndStreamResetOnlyThatStream` in `Http2ProtocolTest`.
 
 **Finding:** the HTTP/2 connection must decide whether a HEADERS/DATA frame is
 a trailer, a new request, or a frame for an already-closed/reset stream. The
@@ -118,6 +150,13 @@ streams sharing the connection.
 
 ### 3.2 Idle-timeout re-arm
 
+**Status: fixed.** When the stream map drains, `Http2Connection` schedules an
+idle check for the configured read timeout that closes the connection unless a
+new stream or frame arrives; this covers the last stream closing on a handler
+thread while the reader is blocked with timeout 0. Regression test
+`h2cConnectionClosesAfterLastStreamFinishesAndIdleTimeoutElapses` in
+`Http2ProtocolTest`.
+
 **Finding:** `Http2Connection.updateReadTimeout` arms the socket read timeout
 only when the connection has no open streams and runs at frame boundaries.
 The audit flagged re-arm behavior across stream transitions (open → close,
@@ -134,6 +173,11 @@ assertion for `currentSoTimeout`; tests for idle → active → idle, multiple
 streams, and close during a blocked read.
 
 ### 3.3 `DataIn` linger and shutdown blocking writes
+
+**Status: pending verification.** The linger path is bounded (64KB/500ms), but
+the interaction between `DataIn`, peer reset, response close and connection
+shutdown still needs the deterministic harness below before a change is
+attempted.
 
 **Finding:** an already-answered request uses `Http2Stream.DataIn` linger
 close (bounded bytes and time) to drain or reset the upload. The audit flagged
@@ -154,6 +198,13 @@ assert bounded shutdown and no leaked worker/stream state.
 
 ### 4.1 Partial resource cleanup on constructor failure
 
+**Status: design recorded, not implemented.** See
+[construction-failure-cleanup.md](construction-failure-cleanup.md): the
+proposal defines the ownership boundary for allocation vs initialization
+failure, container cleanup of instances whose `@PostConstruct`/field injection
+fails, and an optional `ConstructionScope` helper for allocation-time
+resources.
+
 **Finding:** the lifecycle contract begins once a target exists: `Shutdown`
 owns realized targets, while a constructor or provider that throws after
 acquiring a resource leaves no managed instance to receive `@PreDestroy` or
@@ -173,6 +224,13 @@ throwing after opening a resource, provider throwing, and a dependency that
 was successfully realized before the failure.
 
 ### 4.2 Destruction order for entities completed during close callbacks
+
+**Status: fixed.** `Shutdown` now runs `@PreDestroy` and close as alternating
+phases until every target has both: a service realized by a `close()` callback
+is picked up by the next pre-destroy pass before it is closed, and the loop is
+bounded. Regression test
+`serviceRealizedInCloseCallbackReceivesPreDestroyBeforeClose` in
+`ContainerCloseTest`.
 
 **Finding:** `@PreDestroy` and close callbacks may resolve new services while
 the container is closing. `ContainerImpl.close` runs the main drain, seals the
@@ -196,6 +254,14 @@ and failure accumulation without re-running callbacks.
 
 ### 5.1 `TracerDefault` cross-thread span finish
 
+**Status: fixed by making thread ownership explicit.** A span's ambient context
+and MDC mirror belong to its opening thread; closing it from another thread is
+refused with `IllegalStateException` instead of leaving stale owner-thread
+state or racing the span stack. Async work propagates `InvocationContext` and
+opens/closes its own child span on the worker. Regression test
+`closingSpanFromAnotherThreadIsRefusedAndLeavesOwnerStateIntact` in
+`ObserveTest`.
+
 **Finding:** `TracerDefault` stores an opening-thread frame and MDC snapshot.
 `MdcSpan.restoreThreadState` pops the span under the frame lock when closed
 from another thread, but intentionally does not restore the closing thread's
@@ -215,6 +281,13 @@ order; close racing with owner-thread span creation; span metrics recorded
 once.
 
 ### 5.2 `ReadyHandler` timeout-check accumulation
+
+**Status: fixed.** `ReadyHandler` keeps one outstanding check per contributor;
+while a timed-out check is still running (for example, a contributor ignoring
+interruption), later probes immediately report that contributor unhealthy
+instead of spawning another virtual thread. Regression test
+`blockedContributorDoesNotAccumulateChecksAcrossProbes` in
+`HealthEndpointsTest`.
 
 **Finding:** `ReadyHandler.withTimeout` submits every contributor check to a
 virtual-thread executor and cancels on timeout, but a contributor that ignores
@@ -236,6 +309,11 @@ unblocks.
 
 ### 6.1 Nested `Sql` dialect rendering
 
+**Status: fixed.** Nested `Sql` values remain deferred in value/WHERE/JOIN/
+SET/HAVING positions and render with the outer statement's dialect; `args()`
+flattens their bind values in placeholder order. Regression test
+`nestedQueryRendersWithOuterDialectInEveryFragmentPosition` in `SqlTest`.
+
 **Finding:** `Sql.value` inlines a nested `Sql` as a value (scalar subquery)
 through `nested.toSql()` rather than rendering it with the outer dialect,
 whereas `renderWithClause` explicitly renders CTE queries with the outer
@@ -255,6 +333,12 @@ dialect.
 
 ### 6.2 Nested SQL block comments
 
+**Status: fixed.** `Dialect.nestedBlockComments()` declares the capability
+(PostgreSQL true; others false) and `SqlTextParser.skipBlockComment` tracks
+nesting depth when enabled. Regression tests
+`postgresNestedBlockCommentsHidePlaceholdersAndSemicolons` and
+`mysqlBlockCommentsCloseAtFirstTerminator` in `SqlTextParserTest`.
+
 **Finding:** `SqlTextParser.skipBlockComment` consumes up to the first `*/`.
 SQL dialect rules differ on nested block comments (PostgreSQL supports nested
 `/* ... */`), so a nested comment can end early and cause placeholders or
@@ -270,6 +354,12 @@ placeholders and semicolons, plus a decision on whether non-nesting dialects
 reject or treat the remainder differently.
 
 ### 6.3 MySQL executable comments in statement splitting
+
+**Status: fixed.** `Dialect.mysqlExecutableComments()` (MySQL true) makes the
+scanner see placeholders inside `/*! ... */` as SQL and makes statement
+splitting expand executable comments to their content before splitting.
+Regression tests `mysqlExecutableCommentContentsAreScannedAsSql` and
+`mysqlExecutableCommentSemicolonSplitsAsSql` in `SqlTextParserTest`.
 
 **Finding:** MySQL executable comments (`/*! ... */`) are executed by the
 server, but the scanner currently treats the whole region as an ordinary block
