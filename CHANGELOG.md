@@ -5,6 +5,54 @@ All notable changes to Freeway will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Commons logging, coercion and config**: reentrant `JULEnhancer.configure()`
+  no longer attaches the default file handler twice; archive compression is
+  registered before its task is queued so purge cannot delete the source, and
+  the shared compressor shutdown hook is removed only when the last handler
+  closes; `Float`/`Double` non-finite coercion to floating targets is symmetric;
+  UTF-8 BOM is stripped from `.properties` config files.
+- **IoC lifecycle and injection**: contributions are claimed before their
+  initialization turn so provider-returned contributions cannot run
+  `@PostConstruct` twice; closed containers release shutdown identity sets and
+  failure tracking; explicit-id `List`/`Map`/`Supplier` injection runs the same
+  scope validation as ordinary injection; repeated marker checks no longer
+  throw.
+- **DB SQL, schema and pooling**: `Sql.with()` on a compound query is rejected
+  instead of silently dropping the CTE while keeping its arguments;
+  `Schema.ensure`/`validate` deduplicate identical entity definitions by table
+  and reject conflicting ones; idle cleanup claims expired connections before
+  dialing replacements (no `maxSize` overshoot), and `Pool.close()` no longer
+  holds the lifecycle lock across cleaner join.
+- **Flow correctness**: `$for` LOOP claims persist until an enclosing iteration
+  or sub-graph invocation resets them, preventing double runs after completion
+  or with empty `$in`; `$in` resolves after the LOOP node's data/task; mixed
+  integral/floating comparisons keep exact precision above 2^53.
+- **HTTP/2, HTTP and SSE**: stream close no longer interrupts the handler
+  thread; reset/abort states are rechecked under the connection lock and no
+  DATA follows RST_STREAM; HPACK validates field names after decoding the whole
+  block (keeping the dynamic table synchronized), clears the table on oversized
+  insertions, and bounds-checks string lengths without int overflow; settings
+  initial-window overflow is rejected with `FLOW_CONTROL_ERROR`; streaming gzip
+  closes its compressor; `Connection` response handling reads all field values;
+  SSE write failures release heartbeat/pump/output resources.
+- **Cloud event mesh, RPC, readiness and storage**: inbound mesh acks are sent
+  before a connection becomes visible to publishers; outbound keepalive probes
+  never block the shared watchdog; dropped peers cannot be resurrected by an
+  in-flight dial; mesh discovery-feed validation runs before wiring/starting;
+  readiness probes recover from pre-start cancellation; member startup
+  compensates registrations on post-registration failure and retries gate
+  setup; metrics admission rolls back failed registrations; tracer close
+  restores context when metrics throw; malformed secret properties keep the
+  previous generation; negative TLS reload intervals are rejected and
+  sub-millisecond intervals are honored; RPC shutdown settles rejected async
+  calls and does not interrupt completed synchronous callers; reserved storage
+  bucket aliases are rejected case-insensitively and on Windows trailing-dot or
+  space forms.
+
 ## [2.0.3] - 2026-12-05
 
 ### Changed

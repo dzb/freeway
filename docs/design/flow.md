@@ -415,11 +415,11 @@ list to copy and the accumulation bug class this worked around is structurally g
 
 ## Atomic $for LOOP Claim
 
-**Decision:** A `$for` LOOP node is claimed atomically: the "is a sibling branch already running this loop?" check, the `$in` iterator acquisition and the stack push all happen under one stack monitor (`loop_run_claim`). Two PARALLEL branches reaching the same loop concurrently cannot both pass an empty-stack check — the first arrival runs the loop body (task + iterations), later arrivals skip the whole node.
+**Decision:** A `$for` LOOP node is claimed atomically per `(graph, node)` under a per-loop monitor; the claim is held for the whole evaluation, including after an empty or completed iteration. The LOOP node's data/task runs before `$in` is resolved, and two PARALLEL branches reaching the same loop — before, during, or after the first branch completes — cannot both run it: only the claiming branch runs the task and body, later arrivals skip the whole node. Re-entry that is legitimate is explicit: nested LOOP claims are reset at each enclosing iteration start, and a new sub-graph invocation resets the child graph's claims.
 
-**Why:** Previously, concurrent arrivals could each observe an empty/not-yet-pushed stack and both run the body — a $for loop re-entered from parallel branches double-executed its iteration side effects. Sequential re-entry is handled too: an exhausted iterator left by a completed run is popped first, so a later re-entry (e.g. the node inside another loop's body) re-arms the loop with a fresh iterator — "exhaust → pop → re-arm".
+**Why:** Popping an exhausted iterator made a completed run look unclaimed, so a sibling branch arriving later (or any second arrival when `$in` was empty) re-ran the loop and duplicated its side effects. Keeping the claim until an explicit scope reset preserves one activation per loop entry while still letting an outer loop iteration or repeated sub-graph call run the inner loop again.
 
-**See also:** `FlowEngineDefault.java:loopRun()` / `ExecState.loopStack()` (`freeway-flow`)
+**See also:** `FlowEngineDefault.java:loopRun()` / `ExecState.claimLoop()` / `resetLoop()` / `resetLoops()` (`freeway-flow`)
 
 ---
 
