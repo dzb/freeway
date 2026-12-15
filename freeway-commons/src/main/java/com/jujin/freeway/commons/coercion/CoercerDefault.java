@@ -369,7 +369,9 @@ public final class CoercerDefault implements Coercer {
         if (value instanceof BigDecimal d) return d;
         if (value instanceof BigInteger i) return new BigDecimal(i);
         if (value instanceof Number n) return new BigDecimal(String.valueOf(n));
-        return new BigDecimal(String.valueOf(value).strip());
+        String text = String.valueOf(value).strip();
+        requireExactNumberLength(text, "BigDecimal");
+        return new BigDecimal(text);
     }
 
     private static BigInteger coerceToBigInteger(Object value) {
@@ -382,6 +384,7 @@ public final class CoercerDefault implements Coercer {
             return new BigDecimal(String.valueOf(n)).toBigInteger();
         }
         String text = String.valueOf(value).strip();
+        requireExactNumberLength(text, "BigInteger");
         try {
             return new BigInteger(text);
         } catch (NumberFormatException e) {
@@ -389,6 +392,22 @@ public final class CoercerDefault implements Coercer {
             // constructor rejects it; route through BigDecimal like the
             // Number path so the magnitudes match.
             return new BigDecimal(text).toBigInteger();
+        }
+    }
+
+    /**
+     * Bounds arbitrary textual decimal parsing: BigInteger/BigDecimal parsing
+     * is super-linear in digit count, so a huge string (for example from an
+     * untrusted JSON string value) must fail fast instead of burning CPU.
+     */
+    private static final int MAX_EXACT_NUMBER_LENGTH = 1_000;
+
+    private static void requireExactNumberLength(String text, String target) {
+        if (text.length() > MAX_EXACT_NUMBER_LENGTH) {
+            throw new IllegalArgumentException(
+                "Cannot coerce to " + target + ": numeric text length "
+                    + text.length() + " exceeds limit "
+                    + MAX_EXACT_NUMBER_LENGTH);
         }
     }
 
@@ -645,6 +664,7 @@ public final class CoercerDefault implements Coercer {
             if (targetType == Short.class) return Short.parseShort(text);
             return Byte.parseByte(text);
         } catch (NumberFormatException e) {
+            requireExactNumberLength(text, targetType.getSimpleName());
             BigDecimal bd = new BigDecimal(text);
             checkRange(bd, targetType);
             return NARROWERS.get(targetType).apply(bd);

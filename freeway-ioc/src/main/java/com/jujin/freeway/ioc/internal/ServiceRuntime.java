@@ -45,6 +45,10 @@ final class ServiceRuntime {
     private final Map<ServiceKey, Object> proxyCache = new ConcurrentHashMap<>();
     /** Realized singleton targets — what shutdown runs lifecycle on. */
     private final Map<ServiceKey, Object> targetCache = new ConcurrentHashMap<>();
+    /** Identity index over targetCache for O(1) alias ownership checks. */
+    private final Set<Object> targetIdentities =
+        java.util.Collections.synchronizedSet(
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
     /** Insertion-ordered so a cycle failure can print the realization path. */
     private final ThreadLocal<LinkedHashSet<ServiceKey>> realizeStack =
         ThreadLocal.withInitial(LinkedHashSet::new);
@@ -66,12 +70,7 @@ final class ServiceRuntime {
      * binding's initialization fails.
      */
     boolean ownsTarget(Object instance) {
-        for (Object target : targetCache.values()) {
-            if (target == instance) {
-                return true;
-            }
-        }
-        return false;
+        return instance != null && targetIdentities.contains(instance);
     }
 
     <T> T get(BindingImpl<T> binding) {
@@ -144,6 +143,9 @@ final class ServiceRuntime {
                 if (cached == null) {
                     cached = binding.directInstance();
                     targetCache.put(key, cached);
+                    if (cached != null) {
+                        targetIdentities.add(cached);
+                    }
                 }
                 return binding.type().cast(cached);
             }
@@ -241,6 +243,7 @@ final class ServiceRuntime {
         synchronized (realizeLock) {
             proxyCache.clear();
             targetCache.clear();
+            targetIdentities.clear();
         }
         return failure;
     }

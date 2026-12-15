@@ -27,6 +27,7 @@ public final class AppRuntimeDefault implements AppRuntime {
     private final HookLifecycle hooks;
     private volatile AppState state = AppState.CREATED;
     private boolean shutdownAttempted;
+    private boolean closeFinished;
     private final List<Runnable> closeActions = new ArrayList<>();
 
     public AppRuntimeDefault(Container container, AppConfig config) {
@@ -42,12 +43,17 @@ public final class AppRuntimeDefault implements AppRuntime {
      * release its JVM shutdown hook instead of pinning a closed application
      * until JVM exit.
      */
-    public synchronized void onClosed(Runnable action) {
+    public void onClosed(Runnable action) {
         Objects.requireNonNull(action, "action");
-        if (shutdownAttempted) {
+        boolean runNow;
+        synchronized (this) {
+            runNow = closeFinished;
+            if (!runNow) {
+                closeActions.add(action);
+            }
+        }
+        if (runNow) {
             action.run();
-        } else {
-            closeActions.add(action);
         }
     }
 
@@ -149,14 +155,21 @@ public final class AppRuntimeDefault implements AppRuntime {
      * best-effort — a failure is logged and startup continues.</p>
      */
     @Override
-    public synchronized void close() {
-        // Once shutdown has been attempted, repeated close() is a no-op even
-        // if the first attempt failed (state FAILED) — re-running it would
-        // republish lifecycle event and double-close the container.
-        if (state == AppState.STOPPED || shutdownAttempted) return;
-        shutdownAttempted = true;
-        var previous = state;
-        state = AppState.STOPPING;
+    public void close() {
+        AppState previous;
+        synchronized (this) {
+            // Once shutdown has been attempted, repeated close() is a no-op even
+            // if the first attempt failed (state FAILED) — re-running it would
+            // republish lifecycle event and double-close the container.
+            if (state == AppState.STOPPED || shutdownAttempted) return;
+            shutdownAttempted = true;
+            previous = state;
+            state = AppState.STOPPING;
+        }
+        // Lifecycle callbacks and container close run outside the runtime
+        // monitor: a callback that joins a worker calling close()/onClosed()
+        // must not deadlock on that monitor. Cross-thread close during start
+        // is still serialized by start()'s monitor until startup finishes.
         RuntimeException failure = null;
         LOG.info("Application stopping");
         // Lifecycle event and hook stops only make sense for an application
@@ -205,27 +218,24 @@ public final class AppRuntimeDefault implements AppRuntime {
             LOG.error("Error closing container", ex);
         }
         LOG.info("Application stopped");
-        try {
-            if (failure != null) {
-                state = AppState.FAILED;
-                LOG.error("Application shutdown failed", failure);
-                throw failure;
-            }
-            state = AppState.STOPPED;
-        } finally {
-            runCloseActions();
+        List<Runnable> actions;
+        synchronized (this) {
+            state = failure != null ? AppState.FAILED : AppState.STOPPED;
+            closeFinished = true;
+            actions = new ArrayList<>(closeActions);
+            closeActions.clear();
         }
-    }
-
-    private void runCloseActions() {
-        for (Runnable action : closeActions) {
+        for (Runnable action : actions) {
             try {
                 action.run();
             } catch (Throwable ex) {
                 LOG.warn("Application close action failed", ex);
             }
         }
-        closeActions.clear();
+        if (failure != null) {
+            LOG.error("Application shutdown failed", failure);
+            throw failure;
+        }
     }
 
     /**

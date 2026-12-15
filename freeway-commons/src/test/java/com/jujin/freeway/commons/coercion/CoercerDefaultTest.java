@@ -747,6 +747,13 @@ class CoercerDefaultTest {
     }
 
     @Test
+    void giantNumericTextFailsFastForExactTypes() {
+        String huge = "9".repeat(50_000);
+        assertThrows(IllegalArgumentException.class, () -> coercer.coerce(huge, BigInteger.class));
+        assertThrows(IllegalArgumentException.class, () -> coercer.coerce(huge, BigDecimal.class));
+    }
+
+    @Test
     void exactVoidRuleDoesNotInterceptNull() {
         coercer.register(new CoerceRule<>(Void.class, String.class, ignored -> "not null"));
         assertNull(coercer.coerce(null, String.class));

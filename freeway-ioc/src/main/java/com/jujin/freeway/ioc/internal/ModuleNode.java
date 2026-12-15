@@ -59,8 +59,8 @@ import java.util.stream.Collectors;
  *   <li>two declarations of one module class — the tree holds one declaration
  *       per module class, so a class copied by two bundles, or declared as a
  *       sub-module and added again, is a mistake worth stopping for;</li>
- *   <li>the same instance in two places — one module instance belongs to one
- *       place in the tree;</li>
+ *   <li>the same instance placed twice is deduplicated (the first placement
+ *       wins), matching {@code docs/module-system.md};</li>
  *   <li>anonymous and lambda modules have no meaningful class, so only their
  *       identity is compared.</li>
  * </ul>

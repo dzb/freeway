@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
@@ -412,5 +413,49 @@ class ScopedCacheTest {
         });
         assertEquals("v", seen.get(),
             "an action scope may read values owned by an enclosing cache scope");
+    }
+
+    @Test
+    void factoryMayWaitOnAnotherWorkerUsingTheSameSession() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Executor wrapped = ScopeSession.wrap(pool);
+            var factoryAStarted = new java.util.concurrent.CountDownLatch(1);
+            var factoryBDone = new java.util.concurrent.CountDownLatch(1);
+            AtomicReference<String> result = new AtomicReference<>();
+            ScopedCache.within(() -> {
+                var a = new FutureTask<>(() -> ScopedCache.computeIfAbsent("a", () -> {
+                    factoryAStarted.countDown();
+                    try {
+                        assertTrue(factoryBDone.await(5, TimeUnit.SECONDS),
+                            "worker B must create its own key while A holds its factory");
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(e);
+                    }
+                    return "A";
+                }));
+                var b = new FutureTask<>(() -> ScopedCache.computeIfAbsent("b", () -> {
+                    try {
+                        assertTrue(factoryAStarted.await(5, TimeUnit.SECONDS));
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(e);
+                    }
+                    factoryBDone.countDown();
+                    return "B";
+                }));
+                wrapped.execute(a);
+                wrapped.execute(b);
+                try {
+                    result.set(a.get(5, TimeUnit.SECONDS) + b.get(5, TimeUnit.SECONDS));
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+            });
+            assertEquals("AB", result.get());
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

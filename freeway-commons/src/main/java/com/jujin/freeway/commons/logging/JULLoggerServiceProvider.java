@@ -11,14 +11,12 @@ import org.slf4j.spi.SLF4JServiceProvider;
  *
  * <p>Registered <em>unconditionally</em> via
  * {@code META-INF/services/org.slf4j.spi.SLF4JServiceProvider}, so SLF4J's
- * {@code ServiceLoader} always sees it. It is the fallback provider: when an
- * external SLF4J 2.x provider (Logback, Log4j 2, slf4j-simple) is on the
- * classpath, {@link LogBootstrap#ensureProvider()} — invoked from
- * {@code FreewayApp}'s/{@code Freeway}'s static initializers — pins the
- * {@code slf4j.provider} system property to the external provider, so this
- * JUL provider is only actually selected when no external provider is present
- * (or the user pinned it explicitly). SLF4J picks the provider before any
- * provider code runs, so this class cannot detect that situation itself.
+ * {@code ServiceLoader} always sees it. When startup bootstraps the SLF4J
+ * provider ({@link LogBootstrap#ensureProvider()}, invoked from
+ * {@code FreewayApp}/{@code Freeway}), the default {@code freeway} setting
+ * pins this JUL provider even when Logback/Log4j is on the classpath; the
+ * {@code auto} setting selects an external provider first with JUL as
+ * fallback. SLF4J picks the provider before any provider code runs.
  *
  * <p>JUL enhancement (formatters, file logging) is handled separately by
  * {@link JULEnhancer}, which is activated when the JUL provider is selected.

@@ -263,7 +263,27 @@ final class JULEnhancer {
      *  they share the env mapping with {@link #readProperty} but consult no
      *  {@link LogConfigSource}. */
     static String sysOrEnv(String key) {
-        return System.getProperty(key, System.getenv(envKeyFor(key)));
+        String prop = System.getProperty(key);
+        return prop != null ? prop : envValue(key);
+    }
+
+    /** Canonical env spelling plus the DEFAULT-prefix F2_/f2_ aliases. */
+    private static String envValue(String key) {
+        String canonical = System.getenv(envKeyFor(key));
+        if (canonical != null) {
+            return canonical;
+        }
+        if (!EnvKeys.DEFAULT_PREFIX.equals(EnvKeys.prefix())
+                || !key.startsWith("freeway.")) {
+            return null;
+        }
+        String suffix = key.substring("freeway.".length())
+            .toUpperCase(Locale.ROOT).replace('.', '_');
+        String upper = System.getenv(EnvKeys.ALIAS_PREFIX + suffix);
+        if (upper != null) {
+            return upper;
+        }
+        return System.getenv(EnvKeys.LOWER_ALIAS_PREFIX + suffix);
     }
 
     /**
@@ -289,7 +309,7 @@ final class JULEnhancer {
         // 2. Environment variable (freeway.log.level → FREEWAY_LOG_LEVEL,
         //    or APP_FREEWAY_LOG_LEVEL under a custom prefix; per-logger keys
         //    like com.myapp.level → COM_MYAPP_LEVEL)
-        String envVal = System.getenv(envKeyFor(key));
+        String envVal = envValue(key);
         if (envVal != null) {
             String stripped = envVal.strip();
             if (!stripped.isEmpty()) return stripped;
@@ -479,12 +499,16 @@ final class JULEnhancer {
         if (!hasConsole) {
             ConsoleHandler ch = new ConsoleHandler();
             freewayHandlers.add(ch);
-            String effective = level != null ? level : "INFO";
-            try {
-                ch.setLevel(parseLogLevel(effective));
-            } catch (IllegalArgumentException e) {
-                logEarly("Invalid console level '" + effective + "': " + e.getMessage());
-                ch.setLevel(Level.INFO); // safe fallback
+            if (level != null) {
+                try {
+                    ch.setLevel(parseLogLevel(level));
+                } catch (IllegalArgumentException e) {
+                    logEarly("Invalid console level '" + level + "': " + e.getMessage());
+                    ch.setLevel(Level.INFO); // safe fallback
+                }
+            } else if (root.getLevel() != null) {
+                // Unset console level inherits the global root level.
+                ch.setLevel(root.getLevel());
             }
             root.addHandler(ch);
         }

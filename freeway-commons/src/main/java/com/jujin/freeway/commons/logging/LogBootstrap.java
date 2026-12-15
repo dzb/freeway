@@ -299,7 +299,7 @@ public final class LogBootstrap {
 
     private static String simpleName(String providerClass) {
         int dot = providerClass.lastIndexOf('.');
-        return dot < 0 ? providerClass : providerClass.substring(0, dot);
+        return dot < 0 ? providerClass : providerClass.substring(dot + 1);
     }
 
     /**

@@ -64,6 +64,8 @@ public final class ScopeSession {
 
     private final Map<Object, Object> cache = new LinkedHashMap<>();
     private final Map<Object, Consumer<Object>> cleanups = new LinkedHashMap<>();
+    /** Per-key creation guards: factories never run while holding {@link #lock}. */
+    private final Map<Object, Object> keyLocks = new LinkedHashMap<>();
     private final Object lock = new Object();
     private volatile boolean closed;
 
@@ -197,6 +199,7 @@ public final class ScopeSession {
     // ==================== values ====================
 
     Object getOrCreate(Object key, Supplier<Object> factory, Consumer<Object> onExit) {
+        Object guard;
         synchronized (lock) {
             if (closed) {
                 throw new IllegalStateException("Session is closed");
@@ -204,50 +207,92 @@ public final class ScopeSession {
             if (cache.containsKey(key)) {
                 return cache.get(key);
             }
-            Object created = factory.get();
-            cache.put(key, created);
-            if (onExit != null) {
-                cleanups.putIfAbsent(key, onExit);
+            guard = keyLocks.computeIfAbsent(key, k -> new Object());
+        }
+        // The factory runs under only its own key guard, never under the
+        // session monitor, so a factory waiting on another worker using a
+        // different key of this session cannot deadlock.
+        synchronized (guard) {
+            synchronized (lock) {
+                if (closed) {
+                    throw new IllegalStateException("Session is closed");
+                }
+                if (cache.containsKey(key)) {
+                    return cache.get(key);
+                }
+            }
+            Object created;
+            try {
+                created = factory.get();
+            } catch (Throwable failure) {
+                synchronized (lock) {
+                    keyLocks.remove(key, guard);
+                }
+                throw failure;
+            }
+            boolean cached;
+            synchronized (lock) {
+                if (closed) {
+                    cached = false;
+                } else {
+                    cache.put(key, created);
+                    if (onExit != null) {
+                        cleanups.putIfAbsent(key, onExit);
+                    }
+                    keyLocks.remove(key, guard);
+                    cached = true;
+                }
+            }
+            if (!cached) {
+                cleanupValue(created, onExit);
+                throw new IllegalStateException("Session is closed");
             }
             return created;
         }
     }
 
     void closeValues() {
+        List<Map.Entry<Object, Object>> snapshot;
+        Map<Object, Consumer<Object>> pendingCleanups;
         synchronized (lock) {
             if (closed) {
                 return;
             }
             closed = true;
-            List<Map.Entry<Object, Object>> snapshot = cache.entrySet().stream()
+            snapshot = cache.entrySet().stream()
                     .filter(e -> e.getValue() != null).toList();
-            Map<Object, Consumer<Object>> pendingCleanups = new LinkedHashMap<>(cleanups);
+            pendingCleanups = new LinkedHashMap<>(cleanups);
             cache.clear();
             cleanups.clear();
-            if (snapshot.isEmpty()) {
-                return;
+            keyLocks.clear();
+        }
+        // Cleanup callbacks run outside the session monitor: a callback may
+        // wait on a worker that calls back into this session (and should see
+        // the session closed instead of blocking on a monitor held all the way
+        // through user code).
+        Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Map.Entry<Object, Object> entry : snapshot) {
+            Object value = entry.getValue();
+            if (!seen.add(value)) {
+                continue;
             }
-            Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-            for (Map.Entry<Object, Object> entry : snapshot) {
-                Object value = entry.getValue();
-                if (!seen.add(value)) {
-                    continue;
-                }
-                Consumer<Object> cleanup = pendingCleanups.get(entry.getKey());
-                if (cleanup != null) {
-                    try {
-                        cleanup.accept(value);
-                    } catch (Throwable ex) {
-                        LOG.warn("ScopedCache cleanup failed", ex);
-                    }
-                }
-                for (Consumer<Object> handler : ON_CLOSE) {
-                    try {
-                        handler.accept(value);
-                    } catch (Throwable ex) {
-                        LOG.warn("ScopedCache cleanup handler failed", ex);
-                    }
-                }
+            cleanupValue(value, pendingCleanups.get(entry.getKey()));
+        }
+    }
+
+    private static void cleanupValue(Object value, Consumer<Object> cleanup) {
+        if (cleanup != null) {
+            try {
+                cleanup.accept(value);
+            } catch (Throwable ex) {
+                LOG.warn("ScopedCache cleanup failed", ex);
+            }
+        }
+        for (Consumer<Object> handler : ON_CLOSE) {
+            try {
+                handler.accept(value);
+            } catch (Throwable ex) {
+                LOG.warn("ScopedCache cleanup handler failed", ex);
             }
         }
     }

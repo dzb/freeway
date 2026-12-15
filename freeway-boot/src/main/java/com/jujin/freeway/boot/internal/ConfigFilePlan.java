@@ -259,15 +259,13 @@ final class ConfigFilePlan {
         private static Map<String, String> parse(String name, InputStream in) throws IOException {
             String lowered = name.toLowerCase(Locale.ROOT);
             if (lowered.endsWith(".json")) {
-                return ConfigCascade.canonicalize(
-                    name, json(new String(in.readAllBytes(), StandardCharsets.UTF_8), name));
+                return ConfigCascade.canonicalize(name, json(readUtf8(in, name), name));
             }
             if (lowered.endsWith(".toml")) {
-                return ConfigCascade.canonicalize(
-                    name, toml(new String(in.readAllBytes(), StandardCharsets.UTF_8), name));
+                return ConfigCascade.canonicalize(name, toml(readUtf8(in, name), name));
             }
             Properties props = new Properties();
-            String text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            String text = readUtf8(in, name);
             if (text.startsWith("\uFEFF")) {
                 text = text.substring(1);
             }
@@ -275,6 +273,19 @@ final class ConfigFilePlan {
             Map<String, String> values = new LinkedHashMap<>();
             props.forEach((k, v) -> values.put(String.valueOf(k), String.valueOf(v)));
             return ConfigCascade.canonicalize(name, values);
+        }
+
+        private static String readUtf8(InputStream in, String name) throws IOException {
+            byte[] bytes = in.readAllBytes();
+            try {
+                return StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(bytes))
+                    .toString();
+            } catch (java.nio.charset.CharacterCodingException invalid) {
+                throw new IOException("Malformed UTF-8 in " + name, invalid);
+            }
         }
 
         /**
