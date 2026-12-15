@@ -83,13 +83,13 @@ App app = Freeway.create(new FlowModule(), binder -> {
 Graph graph = Graph.fromText(json);      // build-time validation: cycles/entry/vocabulary/expressions/join
 FlowContext ctx = FlowContext.of();
 ctx.put("score", 95);
-app.get(FlowEngine.class).eval(graph, ctx);
+app.get(FlowEngine.class).run(graph, ctx);
 
 // Standalone use (no container): only inline handlers and #subgraphs are supported
 FlowEngine standalone = FlowEngine.create();
 ```
 
-Branch isolation: under `join: "merge"` (the default), each PARALLEL branch writes to a thread-local buffer and merges on clean completion;
+Branch isolation: under `join: "merge"` (the default), each PARALLEL branch writes to a fork-time-snapshot branch layer and merges on clean completion;
 if two branches change the same key from the same base value → the merge reports a conflict rather than silently choosing one.
 
 ## Module dependencies

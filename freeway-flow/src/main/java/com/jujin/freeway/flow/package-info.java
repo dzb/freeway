@@ -27,7 +27,7 @@
  * <h3>Core entry points</h3>
  * <ul>
  *   <li>{@link com.jujin.freeway.flow.FlowEngine} — create an instance,
- *       load graphs, {@code eval}</li>
+ *       load graphs, {@code run}</li>
  *   <li>{@link com.jujin.freeway.flow.Graph} / {@link com.jujin.freeway.flow.GraphSpec}
  *       — the immutable runtime model and its validating blueprint</li>
  *   <li>{@link com.jujin.freeway.flow.FlowContext} — the run's data map,

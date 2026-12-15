@@ -691,6 +691,64 @@ class FlowEngineTest {
     }
 
     @Test
+    void inlineParallelSiblingConflictSeesForkTimeBaseAndIsolatedReads() {
+        FlowEngine custom = FlowEngine.create(Map.of("default", new FlowDriver() {
+            @Override
+            public boolean handleCondition(FlowExecution evaluation, ConditionDesc condition)
+                    throws Throwable {
+                return ExprEvaluator.evalCondition(condition.description(),
+                    evaluation.context().data());
+            }
+
+            @Override
+            public void handleTask(FlowExecution evaluation, TaskDesc task) {
+                if (task.isEmpty()) return;
+                Node node = task.node();
+                if ("a".equals(node.id())) evaluation.context().put("shared", "A");
+                if ("b".equals(node.id())) {
+                    assertNull(evaluation.context().get("shared"),
+                        "branch B must not observe branch A's committed write");
+                    evaluation.context().put("shared", "B");
+                }
+            }
+        }));
+        Graph g = GraphSpec.create("inlineconflict", spec -> {
+            spec.entry("s");
+            spec.addStart("s").linkTo("p");
+            spec.addParallel("p").task("@noop").linkTo("a").linkTo("b");
+            spec.addActivity("a").task("@dummy").linkTo("e");
+            spec.addActivity("b").task("@dummy").linkTo("e");
+            spec.addEnd("e");
+        }).create();
+        custom.load(g);
+        FlowException ex = assertThrows(FlowException.class,
+            () -> custom.run("inlineconflict", FlowContext.of()));
+        assertTrue(ex.getMessage().contains("conflicting"), ex.getMessage());
+    }
+
+    @Test
+    void recursiveSubgraphCallsFailWithFlowException() {
+        FlowEngine engine = newEngine(tasksRun(node -> { }));
+        Graph a = GraphSpec.create("recA", spec -> {
+            spec.entry("s");
+            spec.addStart("s").linkTo("call");
+            spec.addActivity("call").task("#recB").linkTo("e");
+            spec.addEnd("e");
+        }).create();
+        Graph b = GraphSpec.create("recB", spec -> {
+            spec.entry("s");
+            spec.addStart("s").linkTo("call");
+            spec.addActivity("call").task("#recA").linkTo("e");
+            spec.addEnd("e");
+        }).create();
+        engine.load(a);
+        engine.load(b);
+        FlowException ex = assertThrows(FlowException.class,
+            () -> engine.run("recA", FlowContext.of()));
+        assertTrue(ex.getMessage().contains("Recursive #graph call"), ex.getMessage());
+    }
+
+    @Test
     void loopWithInputFromItsOwnDataRunsForEachItem() {
         var bodyCount = new AtomicInteger(0);
         FlowEngine engine = newEngine(tasksRun(node -> {

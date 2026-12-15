@@ -64,11 +64,17 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
     private static final class Layer {
         final Map<String, Object> writes = new ConcurrentHashMap<>();
         final Map<String, Object> bases = new ConcurrentHashMap<>();
+        /** Effective parent data captured at branch start (fork-time snapshot). */
+        final Map<String, Object> snapshot;
         /** Set when the branch owning this layer committed or closed. */
         volatile boolean settled;
         /** Child frames not yet committed/closed; a parent cannot fold first. */
         final java.util.concurrent.atomic.AtomicInteger openChildren =
             new java.util.concurrent.atomic.AtomicInteger();
+
+        Layer(Map<String, Object> snapshot) {
+            this.snapshot = Map.copyOf(snapshot);
+        }
     }
 
     /** One branch's position: its own layer plus the enclosing frame (null = root). */
@@ -139,11 +145,27 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
     @Override
     public FlowBranching.Branch beginBranch() {
         BranchFrame parent = currentFrame();
+        Map<String, Object> snapshot = effectiveAt(parent);
         if (parent != null) {
             parent.layer().openChildren.incrementAndGet();
         }
         openLayers.incrementAndGet();
-        return new LayerScope(new BranchFrame(new Layer(), parent));
+        return new LayerScope(new BranchFrame(new Layer(snapshot), parent));
+    }
+
+    /** Effective parent data for a frame at this instant. */
+    private Map<String, Object> effectiveAt(BranchFrame frame) {
+        if (frame == null) {
+            Map<String, Object> out = new LinkedHashMap<>(root);
+            out.values().removeIf(Objects::isNull);
+            return out;
+        }
+        Map<String, Object> out = new LinkedHashMap<>(frame.layer().snapshot);
+        frame.layer().writes.forEach((k, v) -> {
+            if (v == REMOVED) out.remove(k);
+            else out.put(k, v);
+        });
+        return out;
     }
 
     private static Object maskBase(Object base) {
@@ -254,8 +276,12 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
         Layer top = frame.layer();
         if (!top.bases.containsKey(key)) {
             // A recorded null baseline is a baseline: containsKey keeps a later
-            // sibling write from refreshing it and hiding a conflict.
-            top.bases.put(key, maskBase(valueAt(frame.parent(), key)));
+            // sibling write from refreshing it and hiding a conflict. The base
+            // is the fork-time snapshot value, not the parent's live value —
+            // otherwise a sibling committing first would make the second write
+            // look conflict-free (last-writer-wins).
+            Object base = top.snapshot.get(key);
+            top.bases.put(key, maskBase(base));
         }
         top.writes.put(key, stored);
     }
@@ -280,11 +306,17 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
         return null;
     }
     private Object valueAt(BranchFrame frame, String key) {
-        for (; frame != null; frame = frame.parent()) {
-            Layer layer = frame.layer();
+        for (BranchFrame current = frame; current != null; current = current.parent()) {
+            Layer layer = current.layer();
             if (layer.writes.containsKey(key)) {
                 Object v = layer.writes.get(key);
                 return v == REMOVED ? null : v;
+            }
+            if (layer.snapshot != null) {
+                // The snapshot is the complete inherited view captured when
+                // this branch began; walking further would observe sibling
+                // commits that happened after the fork.
+                return layer.snapshot.get(key);
             }
         }
         return root.get(key);
@@ -362,16 +394,17 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
     }
 
     private Map<String, Object> effectiveSnapshot() {
-        Map<String, Object> out = new LinkedHashMap<>(root);
-        List<Layer> chain = new ArrayList<>();
-        for (BranchFrame frame = currentFrame(); frame != null; frame = frame.parent()) {
-            chain.add(frame.layer()); // inner→outer
+        BranchFrame frame = currentFrame();
+        if (frame == null) {
+            Map<String, Object> out = new LinkedHashMap<>(root);
+            out.values().removeIf(Objects::isNull);
+            return out;
         }
-        for (int i = chain.size() - 1; i >= 0; i--) { // apply outer→inner
-            chain.get(i).writes.forEach((k, v) -> {
-                if (v == REMOVED) out.remove(k); else out.put(k, v);
-            });
-        }
+        Map<String, Object> out = new LinkedHashMap<>(frame.layer().snapshot);
+        frame.layer().writes.forEach((k, v) -> {
+            if (v == REMOVED) out.remove(k);
+            else out.put(k, v);
+        });
         return out;
     }
 

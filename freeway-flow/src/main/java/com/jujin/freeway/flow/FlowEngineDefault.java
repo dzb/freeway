@@ -67,8 +67,15 @@ public final class FlowEngineDefault implements FlowEngine {
 
     private final Map<String, Graph> graphMap = new ConcurrentHashMap<>();
     /** Lazy dead-path destinations per graph instance and skipped link target node. */
+    private static final int MAX_CACHED_SKIP_GRAPHS = 256;
     private final Map<Graph, Map<String, List<SkipDest>>> skipTargets =
-        new ConcurrentHashMap<>();
+        new java.util.LinkedHashMap<>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(
+                    Map.Entry<Graph, Map<String, List<SkipDest>>> eldest) {
+                return size() > MAX_CACHED_SKIP_GRAPHS;
+            }
+        };
     private final Map<String, FlowDriver> drivers;
     private final List<FlowInterceptor> interceptors;
     /** The module-level exit, or null for a standalone engine (see FlowEngine). */
@@ -139,7 +146,9 @@ public final class FlowEngineDefault implements FlowEngine {
     public void unload(String graphId) {
         Graph removed = graphMap.remove(graphId);
         if (removed != null) {
-            skipTargets.remove(removed);
+            synchronized (skipTargets) {
+                skipTargets.remove(removed);
+            }
         }
     }
 
@@ -416,9 +425,12 @@ public final class FlowEngineDefault implements FlowEngine {
      * destinations.</p>
      */
     private List<SkipDest> skipDestinations(Node start) {
-        return skipTargets
-            .computeIfAbsent(start.graph(), graph -> new ConcurrentHashMap<>())
-            .computeIfAbsent(start.id(), id -> computeSkipDestinations(start));
+        Map<String, List<SkipDest>> perGraph;
+        synchronized (skipTargets) {
+            perGraph = skipTargets.computeIfAbsent(
+                start.graph(), graph -> new ConcurrentHashMap<>());
+        }
+        return perGraph.computeIfAbsent(start.id(), id -> computeSkipDestinations(start));
     }
 
     private static List<SkipDest> computeSkipDestinations(Node start) {
@@ -541,11 +553,40 @@ public final class FlowEngineDefault implements FlowEngine {
 
     private void parallelOut(FlowExecution execution, Node node) throws FlowException {
         List<Node> branches = node.nextNodes();
+        boolean shared = "shared".equals(node.metadataAsString("join"));
+        List<FlowBranching.Branch> scopes = new ArrayList<>(branches.size());
+        if (!shared) {
+            if (!(execution.context() instanceof FlowBranching branching)) {
+                throw new FlowException(
+                    "PARALLEL node '" + node.id() + "' needs a FlowContext implementing "
+                        + FlowBranching.class.getName() + "; the supplied context has no "
+                        + "branch isolation capability");
+            }
+            try {
+                // Capture every branch's fork-time snapshot before any branch
+                // runs or commits, so a fast earlier branch cannot change the
+                // baseline a later sibling sees.
+                for (int i = 0; i < branches.size(); i++) {
+                    scopes.add(branching.beginBranch());
+                }
+            } catch (RuntimeException | Error failure) {
+                for (FlowBranching.Branch scope : scopes) closeBranch(scope);
+                throw failure;
+            }
+        }
         if (execution.driver().executor() == null || branches.size() < 2) {
             // No executor (or nothing to overlap): branches run inline, each
             // still isolated and merged in order.
-            for (Node branch : branches) {
-                runBranch(execution, node, branch);
+            for (int i = 0; i < branches.size(); i++) {
+                FlowBranching.Branch scope = shared ? null : scopes.get(i);
+                try {
+                    runBranch(execution, node, branches.get(i), scope);
+                } catch (RuntimeException | Error failure) {
+                    for (int j = i + 1; j < scopes.size(); j++) {
+                        closeBranch(scopes.get(j));
+                    }
+                    throw failure;
+                }
             }
             return;
         }
@@ -563,14 +604,20 @@ public final class FlowEngineDefault implements FlowEngine {
         // branch instead of the root. A top-level fork inherits nothing (root).
         var ctxExecutor = com.jujin.freeway.flow.internal.FlowContextImpl
             .capturing(execution.driver().executor());
-        for (Node branch : branches) {
+        for (int i = 0; i < branches.size(); i++) {
+            Node branch = branches.get(i);
+            FlowBranching.Branch scope = shared ? null : scopes.get(i);
             try {
                 Runnable task = () -> {
                     try {
-                        if (errorRef.get() != null) return;
-                        runBranch(execution, node, branch);
+                        if (errorRef.get() != null) {
+                            closeBranch(scope);
+                            return;
+                        }
+                        runBranch(execution, node, branch, scope);
                     } catch (Throwable ex) {
                         errorRef.compareAndSet(null, ex);
+                        closeBranch(scope);
                     } finally {
                         latch.countDown();
                     }
@@ -583,6 +630,7 @@ public final class FlowEngineDefault implements FlowEngine {
                 // Executor no longer accepting work (shutting down): record
                 // and release this branch's latch slot so await() cannot hang
                 // on work that will never be scheduled.
+                closeBranch(scope);
                 errorRef.compareAndSet(null, rejected);
                 latch.countDown();
             }
@@ -605,6 +653,15 @@ public final class FlowEngineDefault implements FlowEngine {
         }
     }
 
+    private static void closeBranch(FlowBranching.Branch scope) {
+        if (scope == null) return;
+        try {
+            scope.close();
+        } catch (RuntimeException ignored) {
+            // best effort discard of an unused/failed branch scope
+        }
+    }
+
     /**
      * One branch of a PARALLEL fork. Unless the fork declares
      * {@code join: "shared"}, the branch runs over a scoped write buffer (a
@@ -617,26 +674,31 @@ public final class FlowEngineDefault implements FlowEngine {
      * is a legal early end, not a rollback — its writes merged before the stop
      * are kept, exactly as a stopped non-branch walk keeps them.
      */
-    private void runBranch(FlowExecution execution, Node fork, Node branch) throws FlowException {
+    private void runBranch(FlowExecution execution, Node fork, Node branch,
+            FlowBranching.Branch preparedScope) throws FlowException {
         if ("shared".equals(fork.metadataAsString("join"))) {
-            walk(execution, branch);
+            openBranchScope(execution, fork, branch);
             return;
         }
-        // The scope is the fact: closing without committing discards the
-        // buffer on every exit path, so a throwing branch cannot leave a layer
-        // behind on this thread. The javadoc's "a stopped or failed branch
-        // contributes nothing" is now what the shape does, not what the code
-        // around it remembers to do.
-        if (!(execution.context() instanceof FlowBranching branching)) {
-            throw new FlowException(
-                "PARALLEL node '" + fork.id() + "' needs a FlowContext implementing "
-                    + FlowBranching.class.getName() + "; the supplied context has no "
-                    + "branch isolation capability");
+        FlowBranching.Branch scope = preparedScope;
+        if (scope == null) {
+            if (!(execution.context() instanceof FlowBranching branching)) {
+                throw new FlowException(
+                    "PARALLEL node '" + fork.id() + "' needs a FlowContext implementing "
+                        + FlowBranching.class.getName() + "; the supplied context has no "
+                        + "branch isolation capability");
+            }
+            scope = branching.beginBranch();
         }
-        try (FlowBranching.Branch scope = branching.beginBranch()) {
-            scope.run(() -> walk(execution, branch));
-            scope.commit();
+        try (FlowBranching.Branch active = scope) {
+            active.run(() -> walk(execution, branch));
+            active.commit();
         }
+    }
+
+    private void openBranchScope(FlowExecution execution, Node fork, Node branch)
+            throws FlowException {
+        walk(execution, branch);
     }
 
     // --- LOOP ---

@@ -1,5 +1,6 @@
 package com.jujin.freeway.flow;
 
+import java.util.ArrayDeque;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -24,6 +25,9 @@ public final class FlowExecution {
     private final boolean subgraphExecution;
     /** Graphs whose END node was reached in this execution. */
     private final Set<String> graphEnded = ConcurrentHashMap.newKeySet();
+    /** Per-thread sub-graph call chain, used to reject recursion and bound depth. */
+    private static final ThreadLocal<ArrayDeque<String>> ACTIVE_SUBGRAPHS = new ThreadLocal<>();
+    private static final int MAX_SUBGRAPH_DEPTH = 64;
 
     public FlowExecution(Graph graph, FlowEngine engine, FlowDriver driver,
             FlowContext context) {
@@ -70,18 +74,42 @@ public final class FlowExecution {
      * {@link FlowException} at the calling node, not a silent success.
      */
     public void runGraph(Graph graph) {
-        // A new invocation of the child graph gets fresh LOOP claims: a
-        // repeated #graph call must run its loops again, while parallel
-        // branches inside this one invocation still share one claim each.
-        execState.resetLoops(graph);
-        FlowExecution subExecution = new FlowExecution(
-            graph, engine, engine.driver(graph), context, execState, true);
-        engine.run(graph, subExecution);
-        if (!isStopped() && !subExecution.isGraphEnded(graph.id())) {
+        Objects.requireNonNull(graph, "graph");
+        ArrayDeque<String> active = ACTIVE_SUBGRAPHS.get();
+        if (active == null) {
+            active = new ArrayDeque<>();
+            ACTIVE_SUBGRAPHS.set(active);
+        }
+        if (active.contains(graph.id())) {
             throw new FlowException(
-                "Sub-graph '" + graph.id() + "' did not reach its END node "
-                    + "(a gateway took no branch, or an interceptor stopped "
-                    + "the sub-run) — the calling flow cannot continue");
+                "Recursive #graph call cycle detected for graph '" + graph.id()
+                    + "': " + String.join(" -> ", active) + " -> " + graph.id());
+        }
+        if (active.size() >= MAX_SUBGRAPH_DEPTH) {
+            throw new FlowException(
+                "Sub-graph call depth limit exceeded (" + MAX_SUBGRAPH_DEPTH
+                    + ") while calling graph '" + graph.id() + "'");
+        }
+        active.push(graph.id());
+        try {
+            // A new invocation of the child graph gets fresh LOOP claims: a
+            // repeated #graph call must run its loops again, while parallel
+            // branches inside this one invocation still share one claim each.
+            execState.resetLoops(graph);
+            FlowExecution subExecution = new FlowExecution(
+                graph, engine, engine.driver(graph), context, execState, true);
+            engine.run(graph, subExecution);
+            if (!isStopped() && !subExecution.isGraphEnded(graph.id())) {
+                throw new FlowException(
+                    "Sub-graph '" + graph.id() + "' did not reach its END node "
+                        + "(a gateway took no branch, or an interceptor stopped "
+                        + "the sub-run) — the calling flow cannot continue");
+            }
+        } finally {
+            active.pop();
+            if (active.isEmpty()) {
+                ACTIVE_SUBGRAPHS.remove();
+            }
         }
     }
 

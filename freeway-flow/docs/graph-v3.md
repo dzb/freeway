@@ -101,7 +101,7 @@
 `meta.$for` = bound variable name, `meta.$in` = list / context key / `"start...end"` / `"start:end:step"`.
 The body iterates sequentially (no back links; the graph must be a DAG); each round resets the fork-join counts in the body; the iteration count is capped at
 100,000 (configuration errors must be loud, not idle spinning). Multiple branches may converge on the same LOOP: exactly one branch claims it
-(the check + iterator acquisition is atomic), and all other branches skip the entire node.
+(the claim is held through completion, including an empty `$in`, and the node's data/task runs before `$in` is resolved), and all other branches skip the entire node; an enclosing iteration or new sub-graph invocation explicitly resets the nested claim.
 
 ## 4. Execution model (v3)
 
