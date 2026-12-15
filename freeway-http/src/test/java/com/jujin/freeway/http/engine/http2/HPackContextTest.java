@@ -90,6 +90,21 @@ class HPackContextTest {
     }
 
     @Test
+    void overSizeHeaderListStillUpdatesHpackDynamicTable() throws IOException {
+        HPackContext hpack = new HPackContext();
+        byte[] block = {
+            (byte) 0x40, 0x01, 'a', 0x01, 'b',
+            (byte) 0x40, 0x01, 'x', 0x01, 'y'
+        };
+        assertThrows(Http2Exception.class, () -> hpack.decode(block, 1));
+
+        List<Http2HeaderField> next = hpack.decode(new byte[]{(byte) 0xBE});
+        assertEquals("x", next.get(0).name,
+            "decoding must finish the block so later indexed fields stay synchronized");
+        assertEquals("y", next.get(0).value);
+    }
+
+    @Test
     void encodeStringHandlesLength128() {
         byte[] value = new byte[128];
         byte[] encoded = HPackContext.encodeString(value);

@@ -7,7 +7,9 @@ import java.net.Socket;
 import java.nio.channels.FileChannel;
 import java.nio.channels.SocketChannel;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
 
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
@@ -37,6 +39,8 @@ final class HttpConnection {
     public volatile boolean closed;
     /** Best-effort hook run before a shutdown force-close (H2 GOAWAY). */
     private volatile Runnable preCloseHook;
+    private final AtomicInteger activeRequests = new AtomicInteger();
+    private volatile BooleanSupplier activeProbe;
 
     HttpConnection(Socket socket, int bufferSize, long writeTimeoutMillis)
             throws IOException {
@@ -61,6 +65,21 @@ final class HttpConnection {
     Socket socket() { return socket; }
     InputStream inputStream() { return bufferedIn; }
     OutputStream outputStream() { return bufferedOut; }
+
+    void requestStarted() { activeRequests.incrementAndGet(); }
+    void requestFinished() { activeRequests.decrementAndGet(); }
+    void setActiveProbe(BooleanSupplier probe) { this.activeProbe = probe; }
+
+    /**
+     * True when a request (or HTTP/2 stream) is still executing on this
+     * connection. Idle keep-alive and WebSocket connections report false so
+     * shutdown can close them immediately instead of waiting out the grace
+     * window for each socket read timeout.
+     */
+    boolean isBusy() {
+        BooleanSupplier probe = activeProbe;
+        return probe != null ? probe.getAsBoolean() : activeRequests.get() > 0;
+    }
 
     /**
      * sendfile fast path: transfers {@code count} bytes of {@code channel}

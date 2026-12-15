@@ -298,6 +298,7 @@ final class HPackContext {
             throws IOException {
         var fields = new ArrayList<Http2HeaderField>(8);
         long headerListSize = 0;
+        boolean headerListTooLarge = false;
         int pos = 0;
         while (pos < block.length) {
             var field = new Http2HeaderField();
@@ -329,11 +330,17 @@ final class HPackContext {
                 // Java chars, which undercount multi-byte UTF-8 values.
                 headerListSize += headerFieldSize(field);
                 if (headerListSize > maxHeaderListSize) {
-                    throw new Http2Exception(Http2ErrorCode.PROTOCOL_ERROR,
-                        "Decoded header list exceeds " + maxHeaderListSize + " bytes");
+                    headerListTooLarge = true;
                 }
             }
             fields.add(field);
+        }
+        if (headerListTooLarge) {
+            // Decode the whole block before rejecting: literal fields after the
+            // limit may update the dynamic table, and aborting early would
+            // desynchronize HPACK state for subsequent streams on the connection.
+            throw new Http2Exception(Http2ErrorCode.PROTOCOL_ERROR,
+                "Decoded header list exceeds " + maxHeaderListSize + " bytes");
         }
         return fields;
     }

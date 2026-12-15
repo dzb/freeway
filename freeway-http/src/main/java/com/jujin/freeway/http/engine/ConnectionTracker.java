@@ -59,4 +59,17 @@ final class ConnectionTracker {
             }
         }
     }
+
+    /** Closes connections with no request in flight; busy ones finish first. */
+    void closeIdle() {
+        for (HttpConnection connection : active) {
+            if (!connection.isBusy()) {
+                try {
+                    connection.forceClose();
+                } catch (Exception ignored) {
+                    // best-effort force close
+                }
+            }
+        }
+    }
 }

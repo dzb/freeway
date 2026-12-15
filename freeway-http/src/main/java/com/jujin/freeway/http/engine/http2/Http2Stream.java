@@ -232,7 +232,7 @@ public final class Http2Stream {
     }
 
     public void writeResponseHeaders(boolean closeStream) throws IOException {
-        if (!committed.compareAndSet(false, true)) return;
+        if (committed.get()) return;
         // The connection may have been closed (peer disconnect) while this
         // stream's handler was still running — writing into the dead
         // connection would throw from an already-closed stream. Surface a
@@ -240,12 +240,16 @@ public final class Http2Stream {
         if (connection.isClosed()) throw new IOException("connection closed");
         connection.lock();
         try {
+            if (committed.get()) return;
             // The peer's advertised SETTINGS_MAX_FRAME_SIZE bounds each frame:
             // a larger one is a connection error at its end, so an oversized
             // header block becomes HEADERS + CONTINUATION. One writeFrame call
-            // keeps the sequence contiguous (RFC 9113 §6.10).
+            // keeps the sequence contiguous (RFC 9113 §6.10). Encoding can
+            // fail (oversized response headers) before anything reaches the
+            // wire, so the commit is only recorded after encoding succeeds.
             var frames = connection.hpack().encodeResponseHeaders(
                 responseHeaders, streamId, closeStream, connection.peerMaxFrameSize);
+            committed.set(true);
             connection.writeFrame(frames.toArray(byte[][]::new));
             if (closeStream) streamOutputClosed = true;
         } finally {

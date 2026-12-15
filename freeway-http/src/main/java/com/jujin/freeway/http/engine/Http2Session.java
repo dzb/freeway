@@ -90,6 +90,7 @@ final class Http2Session {
                 HttpSession.timeoutMillis(ctx.config().readTimeout()),
                 ctx.engine().h2ResetBurstLimit(), ctx.engine().h2ResetWindow(),
                 ctx.config().maxHeaderBytes());
+            connection.setActiveProbe(h2conn::hasOpenStreams);
             final Http2Connection goAwayTarget = h2conn;
             connection.setPreCloseHook(() -> {
                 try {
@@ -222,8 +223,12 @@ final class Http2Session {
                 ? new ContentLengthGuard(in, declaredLength) : in;
 
             String correlationId = HttpSession.headerValue(reqHeaders, "x-request-id");
+            // The guard already owns the declared-length framing. Passing
+            // declaredLength to RequestBody would wrap it in FixedLengthInputStream,
+            // which stops at the declared size and hides extra bytes from the
+            // guard (and verifies nothing when the body is short).
             var transport = new HttpTransportImpl(method, path, rawQuery,
-                headers, body, declaredLength, false, out, false,
+                headers, body, -1, false, out, false,
                 sslSession != null, sslSession,
                 HttpSession.remoteAddress(socket));
             transport.setWriter(new Http2ResponseWriter(stream));

@@ -192,8 +192,10 @@ public final class HttpTransportImpl implements HttpTransport {
     }
 
     private static void closeBody(ResponseBody body) throws IOException {
-        if (body instanceof ResponseBody.Channel channel) {
-            channel.channel().close();
+        switch (body) {
+            case ResponseBody.Channel channel -> channel.channel().close();
+            case ResponseBody.Stream stream -> stream.stream().close();
+            default -> { }
         }
     }
 

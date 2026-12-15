@@ -62,11 +62,15 @@ final class HttpServerHandleImpl implements HttpServerHandle {
             Thread.currentThread().interrupt();
         }
         // Grace window: let in-flight requests finish; sessions close their
-        // connection as soon as they observe isStopping().
+        // connection as soon as they observe isStopping(). Idle keep-alive,
+        // WebSocket and drained HTTP/2 connections are closed immediately so
+        // they cannot hold shutdown open for a full read timeout.
+        tracker.closeIdle();
         long graceMillis = shutdownGrace.toMillis();
         if (graceMillis > 0 && tracker.activeCount() > 0) {
             long deadline = System.currentTimeMillis() + graceMillis;
             while (tracker.activeCount() > 0 && System.currentTimeMillis() < deadline) {
+                tracker.closeIdle();
                 try {
                     Thread.sleep(20);
                 } catch (InterruptedException e) {

@@ -390,6 +390,13 @@ public final class HttpExchangeSupport implements HttpExchange {
             } else {
                 responseHeaders.remove("Content-Length");
             }
+        } else if ("HEAD".equalsIgnoreCase(transport.method())
+                && body instanceof ResponseBody.Bytes bytes) {
+            // HEAD must advertise the same Content-Length as the GET it
+            // mirrors; the materialized body is compressed here so the size is
+            // exact, while the transport sends the head only.
+            responseHeaders.set("Content-Length",
+                Integer.toString(Compression.gzip(bytes.data()).length));
         }
         writeResponse(responseHead(), body, gzip);
         return this;
@@ -406,24 +413,32 @@ public final class HttpExchangeSupport implements HttpExchange {
         if (existingEncoding != null && !existingEncoding.isBlank()) {
             return false;
         }
-        boolean gzip = gzipGate == GzipGate.MATERIALIZED
+        boolean compressible = gzipGate == GzipGate.MATERIALIZED
             ? ResponseFraming.shouldGzip(compression, responseStatus, true,
-                bodyLength, acceptsGzip(), compressibleContentType())
+                bodyLength, true, compressibleContentType())
             : ResponseFraming.shouldGzipStream(compression, responseStatus, true,
-                acceptsGzip(), compressibleContentType());
-        if (!gzip) {
+                true, compressibleContentType());
+        if (!compressible) {
+            return false;
+        }
+        // The uncompressed and compressed forms are two representations of
+        // the same resource; caches need Vary even when this client did not
+        // negotiate gzip (or when a gzip body is refused only by Accept-Encoding).
+        addVaryAcceptEncoding();
+        if (!acceptsGzip()) {
             return false;
         }
         responseHeaders.remove("Content-Length");
         responseHeaders.set("Content-Encoding", "gzip");
-        addVaryAcceptEncoding();
         return true;
     }
 
-    /** A body the transport will not execute still owns an open channel. */
+    /** A body the transport will not execute still owns an open resource. */
     private static void closeSkippedBody(ResponseBody body) throws IOException {
-        if (body instanceof ResponseBody.Channel channel) {
-            channel.channel().close();
+        switch (body) {
+            case ResponseBody.Channel channel -> channel.channel().close();
+            case ResponseBody.Stream stream -> stream.stream().close();
+            default -> { }
         }
     }
 

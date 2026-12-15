@@ -159,6 +159,13 @@ public final class HttpServer implements AutoCloseable {
                         ctx.method(), ctx.path(), ex));
                 }
             }
+            // A handler that returns without writing a response must not leave
+            // HTTP/1.1 waiting for a head that never comes (HTTP/2 used to
+            // synthesize an empty 200 on stream close). Commit the same empty
+            // response explicitly on every protocol.
+            if (!ctx.isCommitted()) {
+                ctx.body(new byte[0]);
+            }
             boolean debug = LOG.isDebugEnabled();
             if (debug || publishEvents) {
                 long elapsed = Duration.between(

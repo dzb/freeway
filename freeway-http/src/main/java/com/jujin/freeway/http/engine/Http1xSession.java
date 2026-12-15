@@ -112,6 +112,7 @@ final class Http1xSession {
                     out.flush();
                 }
 
+                connection.requestStarted();
                 try { ctx.executeRequest(context); }
                 catch (Exception e) {
                     LOG.debug("Handler exception for {} {}", req.method(), req.path(), e);
@@ -120,6 +121,8 @@ final class Http1xSession {
                             ErrorResponses.internalError().write(context);
                         } catch (IOException ignored) {}
                     }
+                } finally {
+                    connection.requestFinished();
                 }
 
                 boolean bodyDrained = transport.drainRequestBody(context.bodyLimit());

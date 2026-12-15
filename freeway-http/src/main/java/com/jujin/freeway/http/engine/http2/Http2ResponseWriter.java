@@ -59,6 +59,12 @@ public final class Http2ResponseWriter implements HttpResponseWriter {
 
     @Override
     public void end(ResponseHead head) throws IOException {
+        if (!head.sendsBodyBytes()) {
+            // HEAD/204/205/304 have no DATA payload: END_STREAM belongs on
+            // the HEADERS frame, not on an extra empty DATA frame.
+            stream.writeResponseHeaders(true);
+            return;
+        }
         stream.outputStream.close();
     }
 

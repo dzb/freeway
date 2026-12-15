@@ -208,6 +208,10 @@ public final class Http2Connection {
         return closed.get();
     }
 
+    public boolean hasOpenStreams() {
+        return !streams.isEmpty();
+    }
+
     Settings remoteSettings() {
         return remoteSettings;
     }

@@ -347,6 +347,36 @@ class HttpExchangeSupportTest {
     }
 
     @Test
+    void gzippedHeadAdvertisesCompressedLength() throws Exception {
+        String body = "hello ".repeat(200);
+        var ctx = exchange("HEAD", "/");
+        ctx.requestHeader("accept-encoding", "gzip");
+        ctx.setHeader("Content-Type", "text/plain");
+        ctx.body(body.getBytes(StandardCharsets.UTF_8));
+
+        assertEquals("gzip", ctx.responseHeader("Content-Encoding"));
+        assertEquals(Integer.toString(Compression.gzip(
+                body.getBytes(StandardCharsets.UTF_8)).length),
+            headValue(ctx, "Content-Length"),
+            "HEAD must report the compressed GET length, not omit Content-Length");
+        assertEquals("", ctx.responseBody(), "HEAD must not commit body bytes");
+    }
+
+    @Test
+    void compressibleResponseVariesOnAcceptEncodingEvenWithoutGzip() throws Exception {
+        var ctx = exchange("GET", "/");
+        ctx.setHeader("Content-Type", "text/plain");
+        ctx.body("hello".repeat(200).getBytes(StandardCharsets.UTF_8));
+
+        assertNull(ctx.responseHeader("Content-Encoding"),
+            "an identity client receives the uncompressed representation");
+        assertTrue(headValue(ctx, "Vary") != null
+                && headValue(ctx, "Vary").contains("Accept-Encoding"),
+            "caches must vary on Accept-Encoding even when this response is identity: "
+                + headValue(ctx, "Vary"));
+    }
+
+    @Test
     void newSupportStartsWithEmptyPerRequestState() {
         // The per-request lifecycle replaces the old keep-alive reset: a
         // fresh support object has no principal, no attributes, no path

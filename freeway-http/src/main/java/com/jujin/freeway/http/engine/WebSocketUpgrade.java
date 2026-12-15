@@ -77,35 +77,41 @@ final class WebSocketUpgrade {
             }
 
             OutputStream out = connection.outputStream();
-            HttpSession.writeLine(out, "HTTP/1.1 101 Switching Protocols");
-            HttpSession.writeLine(out, "Upgrade: websocket");
-            HttpSession.writeLine(out, "Connection: Upgrade");
-            HttpSession.writeLine(out, "Sec-WebSocket-Accept: " + acceptKey);
             String protocolHeader =
                 HttpSession.headerValue(req.headers(), "Sec-WebSocket-Protocol");
+            String selectedProtocol = null;
             if (protocolHeader != null) {
                 Set<String> supported;
                 try {
                     supported = match.endpoint().subprotocols();
                 } catch (Exception e) {
-                    // The endpoint's own callback broke the handshake — its
-                    // fault, not the peer's: WARN with the class so it is
-                    // found, never swallowed at TRACE.
+                    // Resolve the subprotocol before committing the 101: once
+                    // any status line is on the wire the exchange is switched
+                    // and a rejection can no longer be sent as an HTTP error.
                     LOG.warn("WebSocket upgrade failed: endpoint {} rejected {} {}: {}",
                         match.endpoint().getClass().getName(), req.method(),
                         req.path(), e.toString(), e);
+                    HttpSession.sendUpgradeError(out, 500,
+                        "Subprotocol negotiation failed");
                     return;
                 }
                 if (!supported.isEmpty()) {
                     for (String candidate : protocolHeader.split(",")) {
                         String candidateProtocol = candidate.trim();
                         if (supported.contains(candidateProtocol)) {
-                            HttpSession.writeLine(out,
-                                "Sec-WebSocket-Protocol: " + candidateProtocol);
+                            selectedProtocol = candidateProtocol;
                             break;
                         }
                     }
                 }
+            }
+            HttpSession.writeLine(out, "HTTP/1.1 101 Switching Protocols");
+            HttpSession.writeLine(out, "Upgrade: websocket");
+            HttpSession.writeLine(out, "Connection: Upgrade");
+            HttpSession.writeLine(out, "Sec-WebSocket-Accept: " + acceptKey);
+            if (selectedProtocol != null) {
+                HttpSession.writeLine(out,
+                    "Sec-WebSocket-Protocol: " + selectedProtocol);
             }
             HttpSession.writeLine(out, "");
             out.flush();
