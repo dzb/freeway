@@ -124,7 +124,7 @@ public final class SecretStoreDefault implements SecretStore {
         Properties props = new Properties();
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             props.load(reader);
-        } catch (IOException e) {
+        } catch (IOException | IllegalArgumentException e) {
             skipRotation("read-failed", file + ": " + e.getMessage());
             return;
         }

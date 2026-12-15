@@ -73,6 +73,19 @@ class SecretStoreDefaultTest {
     }
 
     @Test
+    void malformedUnicodeEscapeKeepsTheLoadedValues() throws Exception {
+        Path file = dir.resolve("secrets.properties");
+        Files.writeString(file, "db.password=live\n");
+        SecretStoreDefault store = new SecretStoreDefault(file, java.time.Duration.ZERO);
+        assertEquals("live", store.find("db.password").orElseThrow());
+
+        Files.writeString(file, "db.password=\\u12\n");
+        assertEquals("live", store.find("db.password").orElseThrow(),
+            "a malformed escape must be treated as a skipped rotation, not thrown");
+        assertEquals("read-failed", store.lastSkippedRotation());
+    }
+
+    @Test
     void aRotationThatParsesToNothingKeepsTheLoadedValues() throws Exception {
         Path file = dir.resolve("secrets.properties");
         Files.writeString(file, "db.password=live\napi.token=live-token\n");

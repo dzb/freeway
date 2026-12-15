@@ -63,7 +63,7 @@ public final class RotatingTlsMaterial {
     private final String keyStorePassword;
     private final Path trustStorePath;      // nullable: JDK default anchors
     private final String trustStorePassword;
-    private final long intervalMillis;
+    private final long intervalNanos;
     private final Object refreshLock = new Object();
     private final ConcurrentHashMap<Long, Material> recentGenerations =
         new ConcurrentHashMap<>();
@@ -81,7 +81,11 @@ public final class RotatingTlsMaterial {
         this.keyStorePassword = keyStorePassword;
         this.trustStorePath = trustStorePath;
         this.trustStorePassword = trustStorePassword;
-        this.intervalMillis = reloadInterval == null ? 0 : Math.max(0, reloadInterval.toMillis());
+        if (reloadInterval != null && reloadInterval.isNegative()) {
+            throw new IllegalArgumentException(
+                "TLS reload interval must not be negative: " + reloadInterval);
+        }
+        this.intervalNanos = reloadInterval == null ? 0 : reloadInterval.toNanos();
         // Load once eagerly so a misconfigured path fails at startup, not at the
         // first call — the same fail-fast the static path has.
         try {
@@ -96,7 +100,7 @@ public final class RotatingTlsMaterial {
 
     /** True when rotation is configured (a zero interval keeps the static path). */
     public boolean rotating() {
-        return intervalMillis > 0;
+        return intervalNanos > 0;
     }
 
     /** The current material, refreshed at most once per interval. */
@@ -107,16 +111,16 @@ public final class RotatingTlsMaterial {
     /** The current material together with the generation it was published as. */
     Publication currentPublication() {
         Publication snapshot = publication;
-        if (intervalMillis <= 0) {
+        if (intervalNanos <= 0) {
             return snapshot;
         }
         long now = System.nanoTime();
-        if (now - lastCheckNanos < intervalMillis * 1_000_000L) {
+        if (now - lastCheckNanos < intervalNanos) {
             return snapshot;
         }
         synchronized (refreshLock) {
             // Another handshake may have refreshed while this one waited.
-            if (System.nanoTime() - lastCheckNanos < intervalMillis * 1_000_000L) {
+            if (System.nanoTime() - lastCheckNanos < intervalNanos) {
                 return publication;
             }
             lastCheckNanos = System.nanoTime();

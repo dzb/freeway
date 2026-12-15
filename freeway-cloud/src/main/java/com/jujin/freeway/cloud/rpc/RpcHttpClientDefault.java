@@ -380,6 +380,8 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
             // already saw; fail here with the type requireUsable uses instead
             // of leaking a raw RejectedExecutionException.
             inFlight.remove(future);
+            callStates.remove(future);
+            state.cancel();
             throw new IllegalStateException("RpcHttpClient is closed", rejected);
         }
         return future;
@@ -680,9 +682,9 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
         for (java.util.concurrent.CompletableFuture<RpcResponse> future :
                 java.util.List.copyOf(inFlight)) {
             CallState state = callStates.remove(future);
-            future.completeExceptionally(
+            boolean won = future.completeExceptionally(
                 new IllegalStateException("RpcHttpClient is closed"));
-            if (state != null) {
+            if (state != null && won) {
                 // Interrupt a synchronous caller blocked in http.send as well
                 // as an async worker; otherwise http.close() below waits for
                 // the remaining request timeout instead of the grace period.

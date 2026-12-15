@@ -450,24 +450,31 @@ public final class PeerHub implements WebSocketEndpoint {
             // Admission passed — from here on frames are CE, and a second
             // hello is rejected by the state machine in onText.
             handshaken = true;
-            register(connection);
             if (shuttingDown || !wired) {
-                // Shutdown ran while the hello was being admitted: undo the
-                // registration instead of leaving an orphan connection behind.
-                unregister(connection);
                 connection.close();
                 return;
             }
-            if (connection.isClosed()) {
-                return; // duplicate resolution closed this inbound connection
-            }
-            // Ack carries OUR hello: accept + origin + own subscriptions.
+            // Ack carries OUR hello: accept + origin + own subscriptions. Send
+            // it before registering so a publisher cannot enqueue a CE frame
+            // that races ahead of the ack on the wire.
             var ack = new java.util.LinkedHashMap<String, Object>();
             ack.put("proto", MeshFrame.PROTOCOL_VERSION);
             ack.put("accept", true);
             ack.put("origin", origin);
             ack.put("subscribe", subscriptions());
             session.sendText(codec.toJson(ack));
+            if (connection.isClosed()) {
+                return;
+            }
+            register(connection);
+            if (connection.isClosed()) {
+                return; // duplicate resolution closed this inbound connection
+            }
+            if (shuttingDown || !wired) {
+                unregister(connection);
+                connection.close();
+                return;
+            }
             armKeepalive();
             LOG.info("Peer connected: {} (subscriptions={})", remoteOrigin, remoteSubs);
         }

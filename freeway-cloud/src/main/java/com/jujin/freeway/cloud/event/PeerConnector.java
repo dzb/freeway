@@ -361,7 +361,7 @@ final class PeerConnector implements AutoCloseable {
                 }
             }
             try {
-                connect(peer, backoff).get();
+                connect(peer, peerDialer).get();
                 return; // connection lifecycle now owned by the session listener
             } catch (Exception e) {
                 if (!stillDialed(peer, peerDialer)) {
@@ -437,8 +437,12 @@ final class PeerConnector implements AutoCloseable {
 
     /** One dial: build the WebSocket; the listener takes over after onOpen. */
     private java.util.concurrent.CompletableFuture<WebSocket> connect(PeerAddress peer,
-            AtomicInteger backoff) {
-        var handler = new ClientSessionHandler(peer, backoff);
+            PeerDialer peerDialer) {
+        if (!stillDialed(peer, peerDialer)) {
+            return java.util.concurrent.CompletableFuture.failedFuture(
+                new IllegalStateException("peer was removed from the mesh"));
+        }
+        var handler = new ClientSessionHandler(peer, peerDialer);
         sessions.add(handler);
         java.util.concurrent.CompletableFuture<WebSocket> built;
         try {
@@ -491,6 +495,8 @@ final class PeerConnector implements AutoCloseable {
      */
     private final class ClientSessionHandler implements WebSocket.Listener {
         private final PeerAddress peer;
+        /** The dialer that owns this session, so a dropped peer cannot resurrect it. */
+        private final PeerDialer peerDialer;
         /** Shared with the dial loop: advanced on a failed attempt, cleared on handshake. */
         private final AtomicInteger backoff;
         private volatile WebSocket ws;
@@ -498,7 +504,8 @@ final class PeerConnector implements AutoCloseable {
         private volatile PeerConnection connection;
         /** The JDK WebSocket allows only one outstanding send; this lock
          *  serializes the listener's hello, text frames and keepalive pings. */
-        private final Object sendLock = new Object();
+        private final java.util.concurrent.locks.ReentrantLock sendLock =
+            new java.util.concurrent.locks.ReentrantLock();
         private volatile java.util.concurrent.CompletionStage<?> helloWrite;
         /** Half-open detection for this dialed session; off when unconfigured. */
         private volatile MeshKeepalive keepalive;
@@ -514,15 +521,16 @@ final class PeerConnector implements AutoCloseable {
          *  resurrect a dropped peer. */
         private volatile boolean aborted;
 
-        ClientSessionHandler(PeerAddress peer, AtomicInteger backoff) {
+        ClientSessionHandler(PeerAddress peer, PeerDialer peerDialer) {
             this.peer = peer;
-            this.backoff = backoff;
+            this.peerDialer = peerDialer;
+            this.backoff = peerDialer.backoff;
         }
 
         @Override
         public void onOpen(WebSocket webSocket) {
             ws = webSocket;
-            if (closed || aborted) {
+            if (closed || aborted || !stillDialed(peer, peerDialer)) {
                 // close() or drop() ran while the dial was in flight: the abort
                 // loop saw ws == null, so this socket would otherwise go live
                 // unowned (and for a dropped peer, re-establish a connection
@@ -617,7 +625,8 @@ final class PeerConnector implements AutoCloseable {
         }
 
         private void acceptHandshake(com.jujin.freeway.commons.json.JsonObject frame) {
-            if (aborted || closed) {
+            if (aborted || closed || !stillDialed(peer, peerDialer)) {
+                abort();
                 return;
             }
             boolean accepted = frame.getBoolean("accept");
@@ -653,9 +662,12 @@ final class PeerConnector implements AutoCloseable {
                         return false;
                     }
                     try {
-                        synchronized (sendLock) {
+                        sendLock.lockInterruptibly();
+                        try {
                             awaitHello(socket);
                             socket.sendText(json, true).get();
+                        } finally {
+                            sendLock.unlock();
                         }
                         return true;
                     } catch (InterruptedException e) {
@@ -725,13 +737,26 @@ final class PeerConnector implements AutoCloseable {
                         return false;
                     }
                     try {
-                        synchronized (sendLock) {
+                        if (!sendLock.tryLock()) {
+                            // A data frame send is in flight; do not block the
+                            // shared watchdog. The keepalive timeout still
+                            // covers a genuinely stalled peer.
+                            return true;
+                        }
+                        boolean handedOff = false;
+                        try {
                             awaitHello(socket);
                             socket.sendPing(java.nio.ByteBuffer.wrap(
                                 payload.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
-                                .get(2, TimeUnit.SECONDS);
+                                .toCompletableFuture()
+                                .whenComplete((ignored, error) -> sendLock.unlock());
+                            handedOff = true;
+                            return true;
+                        } finally {
+                            if (!handedOff) {
+                                sendLock.unlock();
+                            }
                         }
-                        return true;
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         return false;

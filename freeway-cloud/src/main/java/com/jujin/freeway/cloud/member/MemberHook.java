@@ -67,6 +67,8 @@ final class MemberHook implements RuntimeHook {
     /** Held out of rotation until the contributed checks pass; null when there
      *  are none (an ordinary fast-starting service is ready as registered). */
     private volatile ReadinessGate readinessGate;
+    /** True when a re-registered unhealthy instance still needs its gate armed. */
+    private volatile boolean readinessGatePending;
     /** Serializes installing/closing gates against the heartbeat and stop(). */
     private final Object gateLock = new Object();
     /** Serializes re-registration against stop()'s deregistration. */
@@ -90,6 +92,7 @@ final class MemberHook implements RuntimeHook {
         registryRef = registry;
         ReadinessAwareRegistry readinessRegistry = registry.readinessCapability().orElse(null);
         stopped = false;
+        readinessGatePending = false;
         healthChecks = List.copyOf(container.extension(CloudHealthContributor.class).all());
         SymbolSource symbols = container.get(SymbolSource.class);
         shutdownDrain = resolveDrain(symbols.resolve(SHUTDOWN_DRAIN_RAW), registry, symbols);
@@ -120,9 +123,40 @@ final class MemberHook implements RuntimeHook {
                 LOG.info("Registered service '{}' instance '{}' at {}", instance.serviceId(),
                     instance.instanceId(), instance.endpoint());
             }
+            if (!registered.isEmpty()) {
+                if (readinessRegistry != null) {
+                    readinessGate = ReadinessGate.arm(healthChecks, readinessRegistry, registered, state);
+                    if (readinessGate != null) {
+                        readinessGate.start();
+                    }
+                }
+                state.track();
+                long intervalMillis = renewInterval.toMillis();
+                scheduler = Executors.newSingleThreadScheduledExecutor(
+                    Thread.ofPlatform().daemon().name("cloud-registry-heartbeat").factory());
+                scheduler.scheduleWithFixedDelay(this::heartbeat, intervalMillis, intervalMillis,
+                    TimeUnit.MILLISECONDS);
+                readinessGatePending = false;
+            }
         } catch (RuntimeException ex) {
-            // A failed registration must not leave the entries already applied:
-            // this boot is failing, so no runtime will ever run stop() for them.
+            // A failed registration or post-registration setup must not leave
+            // entries already applied: this boot is failing, so no runtime will
+            // ever run stop() for them.
+            ReadinessGate gate = readinessGate;
+            readinessGate = null;
+            if (gate != null) {
+                try {
+                    gate.close();
+                } catch (RuntimeException cleanup) {
+                    LOG.warn("Readiness gate close failed while compensating startup: {}",
+                        cleanup.getMessage());
+                }
+            }
+            ScheduledExecutorService running = scheduler;
+            scheduler = null;
+            if (running != null) {
+                running.shutdownNow();
+            }
             for (ServiceInstance applied : registered) {
                 try {
                     registry.unregister(applied);
@@ -133,21 +167,6 @@ final class MemberHook implements RuntimeHook {
             }
             registered.clear();
             throw ex;
-        }
-
-        if (!registered.isEmpty()) {
-            if (readinessRegistry != null) {
-                readinessGate = ReadinessGate.arm(healthChecks, readinessRegistry, registered, state);
-                if (readinessGate != null) {
-                    readinessGate.start();
-                }
-            }
-            state.track();
-            long intervalMillis = renewInterval.toMillis();
-            scheduler = Executors.newSingleThreadScheduledExecutor(
-                Thread.ofPlatform().daemon().name("cloud-registry-heartbeat").factory());
-            scheduler.scheduleWithFixedDelay(this::heartbeat, intervalMillis, intervalMillis,
-                TimeUnit.MILLISECONDS);
         }
     }
 
@@ -215,6 +234,16 @@ final class MemberHook implements RuntimeHook {
             }
             if (stillHeld) {
                 state.renewSuccess();
+                if (readinessGatePending && readinessRegistry != null) {
+                    try {
+                        ensureReadinessGate(readinessRegistry);
+                        readinessGatePending = false;
+                    } catch (RuntimeException ex) {
+                        healthy = false;
+                        LOG.warn("Readiness gate setup failed for {} instance {}: {}",
+                            instance.serviceId(), instance.instanceId(), ex.getMessage());
+                    }
+                }
                 continue;
             }
             state.renewFailure();
@@ -237,18 +266,28 @@ final class MemberHook implements RuntimeHook {
                     state.registerAttempt();
                     if (readinessRegistry != null) {
                         readinessRegistry.register(instance, health);
-                        if (!checksHealthy) {
-                            // A gate that already passed exited; re-arm it so the
-                            // recovered dependency can publish this instance ready
-                            // again (an unregistered/warming instance must not remain
-                            // permanently out of discovery because its lease was lost
-                            // during an unhealthy window).
-                            ensureReadinessGate(readinessRegistry);
-                        }
                     } else {
                         registry.register(instance);
                     }
                     state.registerSuccess();
+                    if (readinessRegistry != null && !checksHealthy) {
+                        // A gate that already passed exited; re-arm it so the
+                        // recovered dependency can publish this instance ready
+                        // again (an unregistered/warming instance must not remain
+                        // permanently out of discovery because its lease was lost
+                        // during an unhealthy window). A failure here leaves the
+                        // instance registered; remember to retry on heartbeat.
+                        readinessGatePending = true;
+                        try {
+                            ensureReadinessGate(readinessRegistry);
+                            readinessGatePending = false;
+                        } catch (RuntimeException gateFailure) {
+                            LOG.warn("Readiness gate setup failed for {} instance {}: {}",
+                                instance.serviceId(), instance.instanceId(),
+                                gateFailure.getMessage());
+                            healthy = false;
+                        }
+                    }
                     LOG.warn("Membership for {} instance {} was gone — re-registered",
                         instance.serviceId(), instance.instanceId());
                 } catch (Exception ex) {
@@ -322,6 +361,7 @@ final class MemberHook implements RuntimeHook {
         // must see it and skip the re-registration that would undo the
         // deregistration below.
         stopped = true;
+        readinessGatePending = false;
         ReadinessGate gate;
         synchronized (gateLock) {
             gate = readinessGate;

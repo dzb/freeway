@@ -70,6 +70,15 @@ class ObjectStorageTest {
     }
 
     @Test
+    void reservedUploadBucketAliasesAreRejected() {
+        ObjectStorageDefault storage = new ObjectStorageDefault(dir);
+        for (String bucket : List.of(".Freeway-Uploads", ".FREEWAY-UPLOADS", "assets.", "assets ")) {
+            assertThrows(StorageException.class,
+                () -> storage.put(bucket, "x", new byte[]{1}, null), bucket);
+        }
+    }
+
+    @Test
     void dotBucketIsRejected() {
         // "." would resolve the bucket to the storage root itself, letting
         // keys bypass bucket isolation.

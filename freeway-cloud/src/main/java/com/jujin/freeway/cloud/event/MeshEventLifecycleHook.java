@@ -105,6 +105,10 @@ final class MeshEventLifecycleHook implements RuntimeHook {
                 "MeshEventBus needs the HTTP module: its mesh endpoint lives on "
                     + "the HTTP server, so the node's identity cannot be derived");
         }
+        // Validate the discovery-feed configuration before wiring the hub or
+        // starting the connector: a failed startup must not leave a wired hub
+        // or a running dialer behind.
+        validateDiscoveryFeed(container, symbols);
         hub.wire(
             new PeerHub.Deps(
                 container.get(MeshEventBus.class),
@@ -202,6 +206,24 @@ final class MeshEventLifecycleHook implements RuntimeHook {
      * answer is a configuration that can never do what it says, and a silent
      * no-op would leave a mesh that looks self-configuring but never dials.</p>
      */
+    private static void validateDiscoveryFeed(Container container, SymbolSource symbols) {
+        Long feedMillis = symbols.resolve(EVENT_DISCOVERY_FEED_MS);
+        if (feedMillis == null) {
+            return;
+        }
+        if (feedMillis <= 0) {
+            throw new IllegalArgumentException(EventMeshModule.ConfigKeys.EVENT_DISCOVERY_FEED_MS
+                + " must be positive: " + feedMillis);
+        }
+        try {
+            container.get(ServiceDiscovery.class);
+        } catch (MissingBindingException e) {
+            throw new IllegalStateException(EventMeshModule.ConfigKeys.EVENT_DISCOVERY_FEED_MS
+                + " is set but no ServiceDiscovery is bound — install CloudModule (or a"
+                + " discovery adapter) so the mesh has a registry to ask", e);
+        }
+    }
+
     private void startDiscoveryFeed(Container container, SymbolSource symbols,
                                     ServiceInstance self) {
         Long feedMillis = symbols.resolve(EVENT_DISCOVERY_FEED_MS);

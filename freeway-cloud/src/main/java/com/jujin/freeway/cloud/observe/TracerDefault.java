@@ -170,12 +170,17 @@ public final class TracerDefault implements Tracer {
             }
             if (durationNanos < 0) {
                 durationNanos = System.nanoTime() - startNanos;
-                if (metrics != null) {
-                    metrics.timer(SPAN_DURATION_TIMER)
-                        .record(Duration.ofNanos(durationNanos));
+                try {
+                    if (metrics != null) {
+                        metrics.timer(SPAN_DURATION_TIMER)
+                            .record(Duration.ofNanos(durationNanos));
+                    }
+                } finally {
+                    restoreThreadState();
                 }
+            } else {
+                restoreThreadState();
             }
-            restoreThreadState();
         }
 
         /**

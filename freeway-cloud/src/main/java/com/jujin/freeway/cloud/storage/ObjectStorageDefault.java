@@ -337,8 +337,12 @@ public final class ObjectStorageDefault implements ObjectStorage {
                 // "." would resolve the bucket to the storage root itself,
                 // letting keys bypass bucket isolation.
                 || bucket.equals(".")
-                // Reserved scratch directory for in-progress uploads.
-                || bucket.equals(".freeway-uploads")) {
+                // Reserved scratch directory for in-progress uploads; reject
+                // case-insensitive and trailing-dot/space aliases that collapse
+                // onto it on Windows filesystems.
+                || bucket.equalsIgnoreCase(".freeway-uploads")
+                || bucket.endsWith(".")
+                || bucket.endsWith(" ")) {
             throw new StorageException("invalid bucket name: " + bucket);
         }
         try {

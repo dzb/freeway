@@ -68,6 +68,8 @@ public final class ReadyHandler implements RouteHandler {
 
     private static final class ProbeSlot {
         boolean running;
+        boolean started;
+        long ticket;
     }
 
     @Override
@@ -110,6 +112,7 @@ public final class ReadyHandler implements RouteHandler {
     private HealthResult withTimeout(CloudHealthContributor contributor) throws Exception {
         ProbeSlot slot = slots.get(contributor.name());
         Future<HealthResult> future;
+        long ticket;
         synchronized (slot) {
             if (slot.running) {
                 throw new IllegalStateException(
@@ -117,18 +120,31 @@ public final class ReadyHandler implements RouteHandler {
                         + "' still has an outstanding check from an earlier probe");
             }
             slot.running = true;
+            slot.started = false;
+            ticket = ++slot.ticket;
+            long myTicket = ticket;
             try {
                 future = PROBE_EXECUTOR.submit(() -> {
+                    synchronized (slot) {
+                        if (slot.ticket != myTicket) {
+                            return null; // cancelled before the task began
+                        }
+                        slot.started = true;
+                    }
                     try {
                         return contributor.check();
                     } finally {
                         synchronized (slot) {
-                            slot.running = false;
+                            if (slot.ticket == myTicket) {
+                                slot.running = false;
+                                slot.started = false;
+                            }
                         }
                     }
                 });
             } catch (RejectedExecutionException e) {
                 slot.running = false;
+                slot.started = false;
                 throw e;
             }
         }
@@ -136,6 +152,12 @@ public final class ReadyHandler implements RouteHandler {
             return future.get(READINESS_CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             future.cancel(true);
+            synchronized (slot) {
+                if (slot.ticket == ticket && !slot.started) {
+                    slot.running = false;
+                    slot.ticket++;
+                }
+            }
             throw new IllegalStateException(
                 "health contributor '" + contributor.name()
                     + "' exceeded readiness budget (" + READINESS_CHECK_TIMEOUT_MS + "ms)");
