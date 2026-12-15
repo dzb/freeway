@@ -59,6 +59,21 @@ final class ServiceRuntime {
         return targetCache;
     }
 
+    /**
+     * Whether this container has already realized and published {@code instance}
+     * as a singleton target. Used to avoid destroying a live target when a
+     * second binding's provider aliases the same instance and that second
+     * binding's initialization fails.
+     */
+    boolean ownsTarget(Object instance) {
+        for (Object target : targetCache.values()) {
+            if (target == instance) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     <T> T get(BindingImpl<T> binding) {
         if (binding.scope() == Scope.PROTOTYPE) {
             // No cache to pollute, but a PROTOTYPE instance built after the

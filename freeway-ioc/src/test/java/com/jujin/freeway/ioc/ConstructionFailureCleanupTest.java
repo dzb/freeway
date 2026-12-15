@@ -164,6 +164,135 @@ class ConstructionFailureCleanupTest {
     }
 
     @Test
+    void teardownErrorsAreAlsoSuppressedAndDoNotSkipClose() {
+        Container container = Freeway.create(binder ->
+            binder.bind(TeardownErrorBean.class).to(TeardownErrorBean.class));
+
+        RuntimeException outer = assertThrows(RuntimeException.class,
+            () -> container.get(TeardownErrorBean.class));
+        assertEquals(List.of("pre", "close"), events,
+            "an Error from @PreDestroy must not skip AutoCloseable.close");
+        Throwable initFailure = outer.getCause();
+        assertNotNull(initFailure);
+        assertEquals(2, initFailure.getSuppressed().length,
+            "both cleanup Errors are attached to the original initialization failure");
+        container.close();
+    }
+
+    @Test
+    void nestedProviderFailureCleansInnerInstanceAndLeavesNoOuterInstance() {
+        Container container = Freeway.create(binder -> {
+            binder.bind(InnerFailing.class).to(InnerFailing.class);
+            binder.bind(OuterFromProvider.class).to(c -> {
+                c.get(InnerFailing.class); // fails; the provider never returns an instance
+                events.add("unreachable");
+                return new OuterFromProvider();
+            });
+        });
+
+        RuntimeException ex = assertThrows(RuntimeException.class,
+            () -> container.get(OuterFromProvider.class));
+        assertTrue(rootMessage(ex).contains("inner init boom"), rootMessage(ex));
+        assertEquals(List.of(
+            "inner-construct", "inner-post", "inner-pre", "inner-close"), events,
+            "the nested failed instance is cleaned once; no outer instance exists to clean");
+        container.close();
+        assertEquals(4, events.size(), "the failed inner binding was not cached");
+    }
+
+    @Test
+    void nestedProviderCanCatchInnerFailureAndStillProvideAHealthyOuterInstance() {
+        Container container = Freeway.create(binder -> {
+            binder.bind(InnerFailing.class).to(InnerFailing.class);
+            binder.bind(OuterCaughtProvider.class).to(c -> {
+                try {
+                    c.get(InnerFailing.class);
+                } catch (RuntimeException expected) {
+                    events.add("outer-caught");
+                }
+                return new OuterCaughtProvider();
+            });
+        });
+
+        OuterCaughtProvider outer = container.get(OuterCaughtProvider.class);
+        assertNotNull(outer);
+        assertEquals(List.of(
+            "inner-construct", "inner-post", "inner-pre", "inner-close",
+            "outer-caught", "outer-construct", "outer-post"), events);
+        container.close();
+        assertEquals(List.of(
+            "inner-construct", "inner-post", "inner-pre", "inner-close",
+            "outer-caught", "outer-construct", "outer-post", "outer-pre", "outer-close"), events,
+            "the substituted outer instance is managed and closed normally");
+    }
+
+    @Test
+    void outerInitializationFailureKeepsSuccessfullyRealizedDependencyOwned() {
+        Container container = Freeway.create(binder -> {
+            binder.bind(Dependency.class).to(Dependency.class);
+            binder.bind(OuterInitFailure.class).to(OuterInitFailure.class);
+        });
+
+        assertThrows(RuntimeException.class, () -> container.get(OuterInitFailure.class));
+        assertEquals(List.of("outer-construct", "outer-post", "outer-pre", "outer-close"),
+            events, "only the failed outer instance is torn down; its dependency stays live");
+        container.close();
+        assertEquals(List.of(
+            "outer-construct", "outer-post", "outer-pre", "outer-close",
+            "dep-pre", "dep-close"), events);
+    }
+
+    @Test
+    void cleanupResolvingAnotherFailingServiceNestsBothFailures() {
+        Container container = Freeway.create(binder -> {
+            binder.bind(NestedFailureUnderCleanup.class)
+                .to(NestedFailureUnderCleanup.class);
+            binder.bind(CleanupCallsFailing.class)
+                .to(c -> new CleanupCallsFailing(c));
+        });
+
+        RuntimeException outer = assertThrows(RuntimeException.class,
+            () -> container.get(CleanupCallsFailing.class));
+        assertEquals(List.of(
+            "outer-construct", "outer-post", "outer-pre-start",
+            "nested-construct", "nested-post", "nested-pre", "nested-close",
+            "outer-close"), events,
+            "the nested failing service is cleaned, then the outer close still runs");
+        Throwable initFailure = outer.getCause();
+        assertNotNull(initFailure);
+        assertEquals(1, initFailure.getSuppressed().length,
+            "the nested failure from @PreDestroy is suppressed under the outer failure");
+        assertTrue(rootMessage(initFailure.getSuppressed()[0]).contains("nested init boom"),
+            rootMessage(initFailure.getSuppressed()[0]));
+    }
+
+    @Test
+    void failingAliasInitializationDoesNotDestroyAnAlreadyPublishedTarget() {
+        SharedBean shared = new SharedBean();
+        Container container = Freeway.create(binder -> {
+            binder.bind(SharedBean.class).id("first").to(c -> shared);
+            binder.bind(SharedBean.class).id("second").to(c -> shared);
+        });
+
+        assertTrue(container.get(SharedBean.class, "first") == shared);
+        events.clear();
+
+        assertThrows(RuntimeException.class,
+            () -> container.get(SharedBean.class, "second"));
+        assertEquals(0, shared.preCount,
+            "a failed second realization must not destroy the live target owned by the first");
+        assertEquals(0, shared.closeCount);
+        assertEquals(List.of("shared-post-2"), events);
+        assertTrue(container.get(SharedBean.class, "first") == shared,
+            "the first binding still serves its live instance");
+
+        container.close();
+        assertEquals(1, shared.preCount, "the shared target is destroyed exactly once at close");
+        assertEquals(1, shared.closeCount);
+        assertEquals(List.of("shared-post-2", "shared-pre", "shared-close"), events);
+    }
+
+    @Test
     void containerCreateFailureAfterConstructionRunsNoLifecycleCleanup() {
         Container container = Freeway.create();
         assertThrows(RuntimeException.class,
@@ -308,6 +437,177 @@ class ConstructionFailureCleanupTest {
         @Override
         public void close() {
             events.add("close-" + id);
+        }
+    }
+
+    static class TeardownErrorBean implements AutoCloseable {
+        @PostConstruct
+        void init() {
+            throw new IllegalStateException("init boom");
+        }
+
+        @PreDestroy
+        void destroy() {
+            events.add("pre");
+            throw new AssertionError("pre error");
+        }
+
+        @Override
+        public void close() {
+            events.add("close");
+            throw new AssertionError("close error");
+        }
+    }
+
+    static class InnerFailing implements AutoCloseable {
+        InnerFailing() {
+            events.add("inner-construct");
+        }
+
+        @PostConstruct
+        void init() {
+            events.add("inner-post");
+            throw new IllegalStateException("inner init boom");
+        }
+
+        @PreDestroy
+        void destroy() {
+            events.add("inner-pre");
+        }
+
+        @Override
+        public void close() {
+            events.add("inner-close");
+        }
+    }
+
+    static class OuterFromProvider {
+        OuterFromProvider() {
+            events.add("outer-construct");
+        }
+
+        @PostConstruct
+        void init() {
+            events.add("outer-post");
+        }
+    }
+
+    static class OuterCaughtProvider implements AutoCloseable {
+        OuterCaughtProvider() {
+            events.add("outer-construct");
+        }
+
+        @PostConstruct
+        void init() {
+            events.add("outer-post");
+        }
+
+        @PreDestroy
+        void destroy() {
+            events.add("outer-pre");
+        }
+
+        @Override
+        public void close() {
+            events.add("outer-close");
+        }
+    }
+
+    static class OuterInitFailure implements AutoCloseable {
+        OuterInitFailure(Dependency dependency) {
+            events.add("outer-construct");
+        }
+
+        @PostConstruct
+        void init() {
+            events.add("outer-post");
+            throw new IllegalStateException("outer init boom");
+        }
+
+        @PreDestroy
+        void destroy() {
+            events.add("outer-pre");
+        }
+
+        @Override
+        public void close() {
+            events.add("outer-close");
+        }
+    }
+
+    static class NestedFailureUnderCleanup implements AutoCloseable {
+        NestedFailureUnderCleanup() {
+            events.add("nested-construct");
+        }
+
+        @PostConstruct
+        void init() {
+            events.add("nested-post");
+            throw new IllegalStateException("nested init boom");
+        }
+
+        @PreDestroy
+        void destroy() {
+            events.add("nested-pre");
+        }
+
+        @Override
+        public void close() {
+            events.add("nested-close");
+        }
+    }
+
+    static class CleanupCallsFailing implements AutoCloseable {
+        private final Container container;
+
+        CleanupCallsFailing(Container container) {
+            this.container = container;
+            events.add("outer-construct");
+        }
+
+        @PostConstruct
+        void init() {
+            events.add("outer-post");
+            throw new IllegalStateException("outer init boom");
+        }
+
+        @PreDestroy
+        void destroy() {
+            events.add("outer-pre-start");
+            container.get(NestedFailureUnderCleanup.class);
+            events.add("outer-pre-end");
+        }
+
+        @Override
+        public void close() {
+            events.add("outer-close");
+        }
+    }
+
+    static class SharedBean implements AutoCloseable {
+        int postCount;
+        int preCount;
+        int closeCount;
+
+        @PostConstruct
+        void init() {
+            postCount++;
+            events.add("shared-post-" + postCount);
+            if (postCount > 1) {
+                throw new IllegalStateException("second init boom");
+            }
+        }
+
+        @PreDestroy
+        void destroy() {
+            preCount++;
+            events.add("shared-pre");
+        }
+
+        @Override
+        public void close() {
+            closeCount++;
+            events.add("shared-close");
         }
     }
 }

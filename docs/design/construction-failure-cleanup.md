@@ -155,6 +155,29 @@ exceptions suppressed to `ex`. Because the instance never enters `targetCache`,
 `Container.create(Class)` does not call `initialize`, so this path does not
 change its caller-owned contract.
 
+### Edge cases
+
+- **Teardown throwing**: an `@PreDestroy` failure (including an `Error`) does
+  not skip `AutoCloseable.close`; both cleanup failures are attached as
+  suppressed exceptions of the original initialization failure.
+- **Nested provider failures**: when a provider resolves another service that
+  fails initialization, the inner instance is torn down once and the failure
+  propagates; the outer provider never returned an instance, so there is
+  nothing else to clean. If the provider catches the failure and returns a
+  healthy outer instance, that instance has the normal lifecycle. A dependency
+  realized successfully before the outer failure stays owned by its own binding
+  and is cleaned at container close.
+- **Cleanup resolving another failing service**: a nested initialization
+  failure raised inside `@PreDestroy` is suppressed under the original failure,
+  and the failed instance's `AutoCloseable.close` still runs.
+- **Shared provider instance**: if a provider returns an instance the container
+  has already published as a singleton under another binding, a failed second
+  realization does not destroy that live target; its lifecycle remains with the
+  existing owner and it is torn down once at container close.
+- **Memoized failed instances**: a provider that returns the same instance
+  again after its initialization failed and the container destroyed it is
+  outside the contract; the provider must return a fresh instance for a retry.
+
 ## 5. Tests required
 
 1. Constructor that opens a resource and throws before returning: the binder's

@@ -194,7 +194,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `@PostConstruct` fails, the container now tears down the constructed instance
   (`@PreDestroy`, then `AutoCloseable.close`) exactly once for singleton,
   PROTOTYPE and BOUNDARY scopes, suppresses cleanup failures under the original
-  failure, and never caches the instance; constructor/provider allocation
+  failure, and never caches the instance; teardown errors are suppressed
+  without skipping the remaining cleanup step, nested provider failures clean
+  only the failing instance, and a failed alias of an already-published
+  singleton leaves the live target intact. Constructor/provider allocation
   failures remain the binding author's responsibility, with no new public
   lifecycle type.
 - **Audit regression fixes**: Flow loop conditions report dead paths to joins

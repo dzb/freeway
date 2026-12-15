@@ -474,8 +474,13 @@ public final class ContainerImpl implements Container {
             // The instance exists and came from construction, so the container
             // owns it from this point even though initialization did not finish
             // and it will never be published or cached. Tear it down once; the
-            // teardown's own failures are suppressed under this one.
-            Shutdown.destroyFailedInitialization(instance, ex);
+            // teardown's own failures are suppressed under this one. A provider
+            // that aliases an already-published singleton leaves that live
+            // target with its existing owner — a failed second realization must
+            // not close the object another binding is still serving.
+            if (!serviceRuntime.ownsTarget(instance)) {
+                Shutdown.destroyFailedInitialization(instance, ex);
+            }
             throw ex;
         }
     }
