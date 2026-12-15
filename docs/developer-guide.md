@@ -737,7 +737,7 @@ Executor pool = Executors.newFixedThreadPool(4);
 bus.setAsyncExecutor(pool);
 ```
 
-Async dispatch defaults to `Executors.newVirtualThreadPerTaskExecutor()`. Call `setAsyncExecutor()` to replace it with a custom executor. `publishEventAsync` and `publishTopicAsync` dispatch on a separate thread and therefore do **not** participate in `Defer` scopes (which are thread-bound via `ScopedValue`). For transaction-safe events, use `publishEvent` — it automatically defers inside a transaction and fires on commit.
+Async dispatch defaults to `Executors.newVirtualThreadPerTaskExecutor()`. Call `setAsyncExecutor()` to replace it with a custom executor. `publishEventAsync` and `publishTopicAsync` check `Defer` on the submitting thread: inside an active action scope they defer the executor submission until scope drain; outside a scope they dispatch immediately. For transaction-safe events, use `publishEvent` — it automatically defers inside a transaction and fires on commit.
 
 **DeadEvent diagnostics:** When zero subscribers exist for an event, a `DeadEvent` is published — subscribe to it for logging or monitoring:
 
@@ -1945,11 +1945,12 @@ binder.bind(Dialect.class).to(MySqlDialect.class).id("company");
 // freeway.db.dialect=company
 ```
 
-**Per-group override** — a `SchemaEntity` can carry its own dialect, overriding the global one:
+A `SchemaEntity` group is a logical label only; the dialect always comes from
+the bound `Database` (one dialect per database), not from the group:
 
 ```java
 binder.contribute(SchemaEntity.class)
-    .add(SchemaEntity.of("audit", new MySqlDialect(), AuditLog.class));
+    .add(SchemaEntity.of("audit", AuditLog.class));
 ```
 
 Config:
@@ -2317,9 +2318,10 @@ engine.run("orderFlow", FlowContext.of());
 
 The walk is iterative: a chain of any length costs constant JVM stack, and
 sub-graph/loop/parallel nesting is bounded only by how the graphs are written.
-A top-level `eval` reuses a `FlowContext` safely: it resets the stop flag and
-starts from a clean event bus. `ctx.stop()` ends the run early and is an
-intentional, legal completion; `ctx.isStopped()` observes it.
+A top-level `run` clears stale event-bus subscriptions, but it does **not**
+reset the stop flag of the supplied `FlowContext`: use a fresh context for a
+fresh run. `ctx.stop()` ends the run early and is an intentional, legal
+completion; `ctx.isStopped()` observes it.
 
 **Gateway dead ends fail loudly:** a run that finishes without reaching the
 END node throws a `FlowException` — e.g. an `EXCLUSIVE` node whose conditions

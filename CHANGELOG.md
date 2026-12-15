@@ -1,4 +1,12 @@
 # Changelog
+[1.1.0]: https://github.com/dzb/freeway/compare/v1.0.0...v1.1.0
+[1.1.1]: https://github.com/dzb/freeway/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/dzb/freeway/compare/v1.0.0...v1.1.0
+[1.1.1]: https://github.com/dzb/freeway/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/dzb/freeway/compare/v1.0.0...v1.1.0
+[1.1.1]: https://github.com/dzb/freeway/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/dzb/freeway/compare/v1.0.0...v1.1.0
+# Changelog
 
 All notable changes to Freeway will be documented in this file.
 
@@ -9,6 +17,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Safety, performance and documentation audit**: `ScopeSession` cache
+  factories and cleanup callbacks run outside the session monitor (no
+  cross-worker deadlock); exact decimal/big-integer string coercion is bounded
+  to 1,000 chars; logging console-level inheritance, provider diagnostic and
+  `F2_`/`f2_` env aliases are fixed; `AppRuntimeDefault.close()` runs lifecycle
+  callbacks outside the runtime monitor; malformed UTF-8 config files fail
+  instead of being replaced; `ServiceRuntime` target ownership is O(1); DB
+  `Schema.validate` fails closed on introspection errors, `Database.ping()`
+  discards unhealthy connections, `MigrationRunner` does not close cached jar
+  handles, parameter values no longer leak in error messages, `Sql.with`
+  validates CTE identifiers and `Sql` equality includes bind arguments; Flow
+  parallel branches use fork-time snapshots (inline conflict/read isolation),
+  sub-graph recursion/depth is guarded, skip reachability caching is bounded,
+  and row mapping avoids per-row metadata signatures; HTTP closes streamed
+  response sources, marks committed write failures non-reusable and resets
+  HTTP/2 streams, sends HEADERS before DATA flow-control waits, closes TLS raw
+  sockets, fixes WebSocket binary fragmentation and batched fragmentation,
+  validates HTTP/2 Host/Content-Length strictly with `PROTOCOL_ERROR`, and
+  reduces per-request metrics/header hot-path allocations; Cloud validates
+  positive mesh timeouts, caps hello origin/subscriptions, serializes
+  handshake watchdog completion, rolls back failed mesh startup, counts
+  partial batch writes accurately, rejects dot RPC path segments, and aligns
+  the documentation with the implementations.
 - **Commons logging, coercion and config**: reentrant `JULEnhancer.configure()`
   no longer attaches the default file handler twice; archive compression is
   registered before its task is queued so purge cannot delete the source, and
@@ -52,62 +83,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   calls and does not interrupt completed synchronous callers; reserved storage
   bucket aliases are rejected case-insensitively and on Windows trailing-dot or
   space forms.
-
-## [2.0.3] - 2026-12-05
-
-### Changed
-
-- **Jeno toolchain and release repository**: Jeno moves from 0.3.2 to 0.3.12
-  (`3b62df43`, `71e63c6c`, `145226e4`, `73a5cff7`; lockfiles v4). Module manifests use the
-  current named-repository dependency form (`"freeway-commons" =
-  "cascade:2.0.3"`); the release publisher keeps immutable module/version
-  directories, maintains `index.jeno.toml` for `jeno outdated`, and publishes
-  the repository to GitHub Pages. Maven Central publication stays manual.
-
-### Fixed
-
-- **Commons type, coercion and validation semantics** (PR #7, `3944c489`;
-  merge `d7ad4c6d`): parameterized `Optional` elements are coerced to their
-  declared type, missing optional record fields become empty, custom container
-  interfaces are rejected when no assignable implementation exists, converted
-  map keys cannot silently collide, `getBigDecimal` accepts the same padded
-  input as typed conversion, malformed UTF-8 is rejected instead of replaced,
-  `File`/`Date` round-trip, floating-point `Long` boundaries use the exact
-  value, null stays outside custom coercion rules, `BeanValidator` skips
-  unconstrained getters and recognizes Unicode blanks, `Maps.flatten` keeps an
-  empty root segment, and the monthly rotation test no longer depends on the
-  calendar date.
-- **Database, flow, IoC and configuration correctness** (PR #8; commits
-  `ac1b17c3`, `1408511f`, `437f6a4c`; merge `6a42ca0e`): 38-digit BigInteger
-  keys map to `DECIMAL(38,0)`, `char`/`Character` to `CHAR(1)`, explicit enum
-  literals keep their case, SQLite rejects generated columns that are not the
-  single primary key, `@Column` names are trimmed consistently on read and
-  write, exact-case columns preserve SQL NULL, nested flow runs keep separate
-  contexts, branch edits through `data()` write back, merge conflict checks see
-  grandparent values, inline conditions disambiguate parallel graph edges,
-  `links: null` is rejected, environment aliases that collapse to one key are
-  reported, and array events reach assignable array subscribers.
-- **SQL, HTTP, cloud and RPC correctness** (PR #9, `b51768c6`; merge
-  `c80b060a`): every named batch row is validated and generated keys retain
-  their JDBC type (including UUID), JOIN values accept SQL NULL, returned
-  argument arrays are independent, unfinished JOINs fail for driver rendering,
-  HTTP dates use a two-digit day and update atomically, every
-  `If-None-Match` field line is checked, `If-Range` requires an exact date,
-  byte-range units are case-insensitive, load balancing rotates per service,
-  configured URI escapes survive, Unix object keys keep backslashes, and typed
-  RPC proxies preserve generic results and varargs.
-- **Empty-file suffix ranges** (`9f3e29b0`): a non-zero suffix on an empty
-  representation is unsatisfiable per RFC 7233 and now returns 416 with
-  `Content-Range: bytes */0`.
-
-### Verification
-
-- Maven full reactor (`mvn -o verify -Dgpg.skip=true`): **2,731 tests,
-  0 failures**.
-- Jeno cascade (`./build.sh`, 7 modules): **2,730 tests, 0 failures**
-  (commons 526, ioc 345, boot 150, http 556, db 562, flow 152, cloud 439).
-- Per-PR verification before merge: #7 2,699, #8 2,700, #9 2,703 tests,
-  0 failures each (#8/#9 include #7's calendar-test fix).
 
 ## [2.0.4] - 2026-12-15
 
@@ -297,6 +272,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **HTTP/2 reset stream shutdown**: a response that finishes after the peer
   reset the stream no longer emits HEADERS or a trailing END_STREAM DATA frame
   on the dead stream.
+
+## [2.0.3] - 2026-12-05
+
+### Changed
+
+- **Jeno toolchain and release repository**: Jeno moves from 0.3.2 to 0.3.12
+  (`3b62df43`, `71e63c6c`, `145226e4`, `73a5cff7`; lockfiles v4). Module manifests use the
+  current named-repository dependency form (`"freeway-commons" =
+  "cascade:2.0.3"`); the release publisher keeps immutable module/version
+  directories, maintains `index.jeno.toml` for `jeno outdated`, and publishes
+  the repository to GitHub Pages. Maven Central publication stays manual.
+
+### Fixed
+
+- **Commons type, coercion and validation semantics** (PR #7, `3944c489`;
+  merge `d7ad4c6d`): parameterized `Optional` elements are coerced to their
+  declared type, missing optional record fields become empty, custom container
+  interfaces are rejected when no assignable implementation exists, converted
+  map keys cannot silently collide, `getBigDecimal` accepts the same padded
+  input as typed conversion, malformed UTF-8 is rejected instead of replaced,
+  `File`/`Date` round-trip, floating-point `Long` boundaries use the exact
+  value, null stays outside custom coercion rules, `BeanValidator` skips
+  unconstrained getters and recognizes Unicode blanks, `Maps.flatten` keeps an
+  empty root segment, and the monthly rotation test no longer depends on the
+  calendar date.
+- **Database, flow, IoC and configuration correctness** (PR #8; commits
+  `ac1b17c3`, `1408511f`, `437f6a4c`; merge `6a42ca0e`): 38-digit BigInteger
+  keys map to `DECIMAL(38,0)`, `char`/`Character` to `CHAR(1)`, explicit enum
+  literals keep their case, SQLite rejects generated columns that are not the
+  single primary key, `@Column` names are trimmed consistently on read and
+  write, exact-case columns preserve SQL NULL, nested flow runs keep separate
+  contexts, branch edits through `data()` write back, merge conflict checks see
+  grandparent values, inline conditions disambiguate parallel graph edges,
+  `links: null` is rejected, environment aliases that collapse to one key are
+  reported, and array events reach assignable array subscribers.
+- **SQL, HTTP, cloud and RPC correctness** (PR #9, `b51768c6`; merge
+  `c80b060a`): every named batch row is validated and generated keys retain
+  their JDBC type (including UUID), JOIN values accept SQL NULL, returned
+  argument arrays are independent, unfinished JOINs fail for driver rendering,
+  HTTP dates use a two-digit day and update atomically, every
+  `If-None-Match` field line is checked, `If-Range` requires an exact date,
+  byte-range units are case-insensitive, load balancing rotates per service,
+  configured URI escapes survive, Unix object keys keep backslashes, and typed
+  RPC proxies preserve generic results and varargs.
+- **Empty-file suffix ranges** (`9f3e29b0`): a non-zero suffix on an empty
+  representation is unsatisfiable per RFC 7233 and now returns 416 with
+  `Content-Range: bytes */0`.
+
+### Verification
+
+- Maven full reactor (`mvn -o verify -Dgpg.skip=true`): **2,731 tests,
+  0 failures**.
+- Jeno cascade (`./build.sh`, 7 modules): **2,730 tests, 0 failures**
+  (commons 526, ioc 345, boot 150, http 556, db 562, flow 152, cloud 439).
+- Per-PR verification before merge: #7 2,699, #8 2,700, #9 2,703 tests,
+  0 failures each (#8/#9 include #7's calendar-test fix).
 
 ## [2.0.2] - 2026-11-24
 

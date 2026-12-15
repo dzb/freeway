@@ -110,7 +110,7 @@ Each key's **class** is stated in the tables below. Classification is not a matt
 Two further classes are **not "decisions"** — do not mix them with the above:
 
 - **declaration** (`freeway.cloud.{secret,storage,discovery,registry}.type`): expresses only "which backend I intend to use"; it **does not select an implementation** (selection = a `.primary()` binding, an `@Local` marker, which adapter module is installed). When a built-in default is still in use and the declaration is non-empty, startup warns once; for discovery/membership (no built-in default), startup warns when the declared type has no binding.
-- **mechanism** (`freeway.config.file`, `freeway.env.prefix`, `freeway.cloud.secret.file/.keys`): these configure the configuration system itself, and writing them into any configuration file has no effect. The first two may come from `-D` or `FREEWAY_CONFIG_FILE`/`FREEWAY_ENV_PREFIX`; the latter two **honour `-D` only** — they are read through the symbol resolution chain, and going through the cascade once would recurse.
+- **mechanism** (`freeway.config.file`, `freeway.env.prefix`, `freeway.cloud.secret.file/.keys`): these configure the configuration system itself, and writing them into any configuration file has no effect. The first two may come from `-D` (including `F2_`/`f2_` aliases) or `FREEWAY_CONFIG_FILE`/`FREEWAY_ENV_PREFIX` (with `F2_`/`f2_` env aliases); the latter two **honour `-D` only** — they are read directly from system properties, not through the symbol resolution chain.
 
 A **shape suffix** describes where the value comes from (it determines whether the value can be "hidden"):
 
@@ -203,8 +203,10 @@ files named by the already-resolved config, not the config keys.
 | `freeway.env.prefix` | mechanism | String | `FREEWAY_` | no | Environment variable prefix; with a custom prefix, `APP_SERVER_PORT` → `server.port` (passed through) |
 
 `freeway.config.file` and `freeway.env.prefix` are **bootstrap-only keys**:
-they configure the configuration system itself, so they can come only from `-D<key>` or
-`FREEWAY_<key>` (for example `FREEWAY_ENV_PREFIX`, `FREEWAY_CONFIG_FILE`).
+they configure the configuration system itself, so they can come only from `-D<key>`,
+`F2_`/`f2_` system-property aliases (`-Df2.config.file`), or their environment spellings
+(`FREEWAY_<key>`, `F2_<key>`, `f2_<key>` — for example `FREEWAY_ENV_PREFIX`,
+`F2_CONFIG_FILE`).
 Writing them into `application.properties`/`application.json`/`application.toml` (classpath or working directory) has no effect,
 and neither does passing them as CLI arguments (`--freeway.config.file=...`) — startup prints a
 WARN naming the source file or "command-line arguments" rather than silently ignoring them.
@@ -295,7 +297,8 @@ Three boundaries:
   file: in the application config they cannot be distinguished from ordinary
   dotted keys, so they would turn arbitrary application keys into loggers.
 - The application-file side is the main cascade's **classpath baseline**
-  (including the profile selected through `-D`/env/classpath files);
+  (including profile variants selected through env/classpath files; a
+  `-Dfreeway.profile` does not activate profile variants for logging either);
   working-directory declarations and hot reload never reach logging. Therefore
   **CLI arguments** (`--freeway.log.level=DEBUG`) and `freeway.log.*` keys in
   working-directory override files do not affect loggers; startup warns for each
@@ -327,7 +330,7 @@ Three **process-level keys** (not under `freeway.*`, but read by the framework):
 | Key | Class | Type | Default | Required | Meaning |
 |-----|-------|------|---------|----------|---------|
 | `freeway.log.console.enabled` | posture | Boolean | `true` | no | Enable the console handler |
-| `freeway.log.console.level` | tuning | String | *(inherits root)* | no | Console handler level; empty inherits the global level |
+| `freeway.log.console.level` | tuning | String | *(inherits root)* | no | Console handler level; empty inherits the global root level for a Freeway-created handler. A pre-existing/user `ConsoleHandler` keeps its own level (ownership contract) |
 
 #### Default file logging
 
@@ -414,7 +417,7 @@ default or no limit, and empty means the JDK default.
 | `freeway.http.server.max-connections` | tuning | Integer | `0` | no | Maximum number of concurrent connections (`0` = unlimited) |
 | `freeway.http.server.receive-buffer-size` | tuning | Integer | `0` | no | SO_RCVBUF (`0` = OS default) |
 | `freeway.http.server.send-buffer-size` | tuning | Integer | `0` | no | SO_SNDBUF (`0` = OS default) |
-| `freeway.http.server.max-header-bytes` | tuning | Integer | `16384` | no | Inbound request header limit (bytes); the HTTP/1.1 header block and the HTTP/2 header block/field table/SETTINGS share the same number, so changing it does not fork the two protocols |
+| `freeway.http.server.max-header-bytes` | tuning | Integer | `16384` | no | Inbound request header limit (bytes); bounds the HTTP/1.1 header block and the HTTP/2 raw header block and decoded field list (advertised in SETTINGS). The HPACK dynamic table has its own independent local cap (4096 bytes by default) |
 
 #### Compression
 
@@ -444,7 +447,7 @@ default or no limit, and empty means the JDK default.
 | `freeway.http.cors.allowed-methods` | tuning | List(String) | `GET, POST, PUT, DELETE, PATCH, OPTIONS` | no | Allowed methods |
 | `freeway.http.cors.allowed-headers` | tuning | List(String) | `Content-Type, Authorization` | no | Allowed request headers |
 | `freeway.http.cors.exposed-headers` | tuning | List(String) | *(empty)* | no | Exposed response headers |
-| `freeway.http.cors.max-age` | tuning | Integer | `3600` | no | Preflight cache duration (seconds) |
+| `freeway.http.cors.max-age` | tuning | String | `3600` | no | Preflight cache duration (seconds), emitted verbatim as a header value |
 | `freeway.http.cors.allow-credentials` | tuning | Boolean | `false` | no | Allow credentials |
 
 #### Health checks
@@ -593,7 +596,7 @@ default or no limit, and empty means the JDK default.
 
 | Key | Class | Type | Default | Required | Meaning |
 |----|------|------|--------|------|------|
-| `freeway.db.migration.enabled` | posture | Boolean | `true` | no | Enable SQL migration execution. **Must be `true` in production**. ⚠️ **Dialect-dependent**: on dialects without transactional DDL (MySQL/MariaDB), **a migration file containing DDL throws `SqlException` during startup** — the DDL commits implicitly while the verification row is lost, so re-running that DDL on the next startup fails. On MySQL, split DDL into separate, idempotent migrations (`IF NOT EXISTS`), or switch to `freeway.db.schema.mode=auto` so entities drive the DDL (that path is not subject to this restriction). **Note this differs from the `freeway.db.schema.*` restriction**: schema refuses only when DDL runs **inside a user transaction**, and works normally on MySQL |
+| `freeway.db.migration.enabled` | posture | Boolean | `true` | no | Enable SQL migration execution. **Must be `true` in production**. ⚠️ **Dialect-dependent**: on dialects without transactional DDL (MySQL/MariaDB, H2), **a migration file containing DDL throws `SqlException` during startup** — the DDL commits implicitly while the verification row is lost, so re-running that DDL on the next startup fails. On those dialects, split DDL into separate, idempotent migrations (`IF NOT EXISTS`), or switch to `freeway.db.schema.mode=auto` so entities drive the DDL (that path is not subject to this restriction). **Note this differs from the `freeway.db.schema.*` restriction**: schema refuses only when DDL runs **inside a user transaction**, and works normally when run outside one |
 | `freeway.db.migration.path` | tuning | String | `db/migration/` | no | Classpath directory containing migration SQL files |
 | `freeway.db.migration.table` | tuning | String | `_migrations` | no | Migration tracking table name |
 | `freeway.db.migration.lock-ttl` | tuning | Duration | *(runner default 1h)* | no | Lock row lifetime (ISO-8601, for example `PT1H`). Empty uses the runner default. `0` or a negative value disables expired-lock takeover. Recommended for multi-instance deployments |
@@ -664,7 +667,7 @@ silently take effect, but warns once at startup.
 | Key | Class | Type | Default | Required | Meaning |
 |----|------|------|--------|------|------|
 | `freeway.cloud.secret.type` | declaration | String | *(empty)* | no | Secret backend type. Empty = the built-in env/file implementation; external backends (Vault etc.) are plugged in by an adapter via `.primary()` (not yet delivered in freeway-ext) — any non-empty value while the built-in implementation is still active warns once |
-| `freeway.cloud.secret.file` | mechanism·-D | String | `application-secrets.properties` | no | Secret file path (key=value format). **Takes effect only via `-D` system properties**: the secret provider participates in symbol resolution and cannot read its own configuration through that chain, so writing it into a configuration file or an environment variable has no effect. When the file is replaced (size/mtime change) the change takes effect **without a restart** (throttled to at most 1s); a failed read or a momentarily missing file keeps the loaded values and warns |
+| `freeway.cloud.secret.file` | mechanism·-D | String | `application-secrets.properties` | no | Secret file path (key=value format). **Takes effect only via `-D` system properties**: it is read directly from system properties, not through the symbol resolution chain, so writing it into a configuration file or an environment variable has no effect. When the file is replaced (size/mtime change), the change takes effect **without a restart** (throttled to at most 1s); a failed read (including malformed escapes), a parse yielding zero entries, or a momentarily missing file keeps the loaded values and warns |
 | `freeway.cloud.secret.keys` | mechanism·-D | String | *(empty)* | no | Allowlist of symbol names that may be resolved from the secret store (comma-separated). **Takes effect only via `-D` system properties** (same as above). Leaving it empty is the sharp default of "look up the environment variable for any symbol name", and startup prints a WARN |
 
 #### Object storage
@@ -712,7 +715,7 @@ Fleet modules in **freeway-ext**.
 |----|------|------|--------|------|------|
 | `freeway.cloud.rpc.connect-timeout` | tuning | Long | `3000` | no | Connection timeout (milliseconds) |
 | `freeway.cloud.rpc.request-timeout` | tuning | Long | `10000` | no | Request timeout (milliseconds) |
-| `freeway.cloud.rpc.shutdown-grace` | tuning | Duration | `5s` | no | **Outbound call finishing window**: at shutdown, reject new calls first, then wait for in-flight calls to complete; only calls that still have no result when the timeout expires fail with `RpcHttpClient is closed`. An idle process closes immediately (no in-flight calls means no wait), so the default only costs time when there really are calls; keep it within the deployment's terminationGracePeriod |
+| `freeway.cloud.rpc.shutdown-grace` | tuning | Duration | `5s` | no | **Outbound call finishing window**: at shutdown, reject new calls first, then wait for in-flight calls to complete; only calls that still have no result when the timeout expires are failed (`RpcHttpClient is closed` for async futures; a blocked synchronous call is interrupted and surfaces as an `INTERRUPTED` `RpcException`). An idle process closes immediately (no in-flight calls means no wait), so the default only costs time when there really are calls; keep it within the deployment's terminationGracePeriod |
 | `freeway.cloud.rpc.trace.enabled` | posture | Boolean | `true` | no | Enable RPC call tracing |
 | `freeway.cloud.rpc.resilience` | tuning·aggregate switch | String | `auto` | no | **Aggregate switch**: `auto` = the detailed keys below take effect individually; `off` = master off (no retries, NOOP circuit breaker, unlimited rate limiting, no per-instance ejection), ignoring all detailed keys. Use it when the mesh takes over (the platform already does retries/circuit breaking, so the application layer must step aside) and to isolate variables during fault diagnosis. An invalid value fails startup |
 
@@ -778,12 +781,12 @@ during composition — one declaration simultaneously produces the hello fetch p
 | Key | Class | Type | Default | Required | Meaning |
 |----|------|------|--------|------|------|
 | `freeway.cloud.event.peers` | posture·presence | String | *(empty)* | no | **Peer node list (presence primary key)** — non-empty enables the mesh; empty = a pure listener that needs an explicit `enabled=true`. Confirm network reachability before enabling |
-| `freeway.cloud.event.discovery-feed-ms` | posture·presence | Long | *(unset)* | no | **Discovery feed interval (presence key; setting it enables it)**: every N milliseconds, query the bound `ServiceDiscovery` for instances of this service and replace the mesh's discovered set wholesale (this node is excluded). Nodes coming and going in the discovery backend configure the mesh automatically; a failed query keeps the previous set (a single failure must not be read as "everyone left"). Unset = off; a value < 1 fails startup and names this key. There must be a discovery to ask (`CloudModule` or an adapter), otherwise startup fails |
+| `freeway.cloud.event.discovery-feed-ms` | posture·presence | Long | *(unset)* | no | **Discovery feed interval (presence key; setting it enables it)**: every N milliseconds, query the bound `ServiceDiscovery` for instances of this service and replace the mesh's discovered set wholesale (this node is excluded). Nodes coming and going in the discovery backend configure the mesh automatically; a failed query keeps the previous set (a single failure must not be read as "everyone left"). Unset = off; a value < 1 fails startup and names this key. There must be a discovery to ask (`StaticModule`, `DnsModule`, or `MemberModule` with a registry adapter), otherwise startup fails |
 | `freeway.cloud.event.keepalive-ms` | posture·presence | Long | *(unset)* | no | **Mesh half-open connection probing**: setting it enables it; every N milliseconds send a WebSocket ping to each peer. Only one probe is in flight at a time; the pong budget is derived as `max(3 × interval, 1 s)` (not "the next tick"), and only when the budget is exhausted is the connection closed and handed to the existing reconnect/deregister path. This catches connections silently dropped by NAT/LB (TCP is still alive but the peer no longer reads); the 1 s floor ensures a single JVM pause/scheduling delay does not falsely kill a healthy link. Unset = off (leaving only send failures and TCP keepalive as signals); a non-positive value fails startup |
-| `freeway.cloud.event.enabled` | posture | Boolean | *(unset)* | no | Explicit master switch; **if set, it wins**: `true` enables (including a discovery-fed mesh with no peers), `false` = master off (suppresses even configured peers). When unset, the presence rule applies (non-empty peers enables). Setting nothing = the module is installed but does nothing |
+| `freeway.cloud.event.enabled` | posture | Boolean | *(unset)* | no | Explicit master switch; **if set, it wins**: `true` enables (including a discovery-fed mesh with no peers), `false` = master off (suppresses even configured peers). When unset, the presence rule applies (non-empty peers or a set `discovery-feed-ms` enables). Setting nothing = the module is installed but does nothing |
 | `freeway.cloud.event.token` | decision | String | *(empty)* | no | Mesh handshake shared secret (empty = no peer authentication). **Required for multi-node production**: the same value on all nodes, injected via `FREEWAY_CLOUD_EVENT_TOKEN`; a mismatch disconnects with WS `1008`, and rotation requires a rolling restart |
-| `freeway.cloud.event.connect-timeout-ms` | tuning | Long | `3000` | no | Outbound dial socket connection timeout (milliseconds) |
-| `freeway.cloud.event.handshake-timeout-ms` | tuning | Long | `10000` | no | Handshake watchdog: timeout for waiting for hello/ack after the connection is established (milliseconds) |
+| `freeway.cloud.event.connect-timeout-ms` | tuning | Long | `3000` | no | Outbound dial socket connection timeout (milliseconds); must be positive |
+| `freeway.cloud.event.handshake-timeout-ms` | tuning | Long | `10000` | no | Handshake watchdog: timeout for waiting for hello/ack after the connection is established (milliseconds); must be positive |
 | `freeway.cloud.event.backoff-base-ms` | tuning | Long | `1000` | no | Reconnect backoff base (milliseconds, exponential backoff) |
 | `freeway.cloud.event.backoff-max-ms` | tuning | Long | `30000` | no | Reconnect backoff ceiling (milliseconds) |
 
@@ -795,7 +798,7 @@ during composition — one declaration simultaneously produces the hello fetch p
 | `freeway.cloud.rpc.tls.key-store-password` | required·conditional | String | *(empty)* | no | RPC client keystore password |
 | `freeway.cloud.rpc.tls.trust-store` | decision | String | *(empty)* | no | RPC client truststore path |
 | `freeway.cloud.rpc.tls.trust-store-password` | decision | String | *(empty)* | no | RPC client truststore password |
-| `freeway.cloud.rpc.tls.reload-interval` | posture·presence | Duration | *(unset = no rotation)* | no | **Hot rotation of outbound TLS material**: when set, every interval allows the next handshake to pick up new keystore/truststore material (lazy, refreshed at handshake time, no background thread; a failed read keeps the old material). Unset = resolve once, rotation requires a restart — the same convention as the inbound `freeway.http.ssl.reload-interval`. Why it exists: the JDK `HttpClient` captures its `SSLContext` at construction time, so the correct way to change material is to have the context's KeyManager/TrustManager delegate to rotatable material rather than rebuilding the client |
+| `freeway.cloud.rpc.tls.reload-interval` | posture·presence | Duration | *(unset = no rotation)* | no | **Hot rotation of outbound TLS material**: when set, every interval allows the next handshake to pick up new keystore/truststore material (lazy, refreshed at handshake time, no background thread; a failed read keeps the old material). Unset = resolve once, rotation requires a restart — the same convention as the inbound `freeway.http.ssl.reload-interval`. Negative intervals fail startup; sub-millisecond positive intervals are honored. Why it exists: the JDK `HttpClient` captures its `SSLContext` at construction time, so the correct way to change material is to have the context's KeyManager/TrustManager delegate to rotatable material rather than rebuilding the client |
 
 #### Auth propagation
 

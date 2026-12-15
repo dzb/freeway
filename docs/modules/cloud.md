@@ -411,7 +411,7 @@ Off by default: liveness probing is traffic, and deployments already using TCP k
 
 **Delivery semantics**: at-most-once, real time. A peer that is offline at publish time misses the event (no replay queue) — for durable,
 per-key ordered delivery use the Kafka plane (`freeway-mq-kafka`). Inbound frames can carry interceptors
-(`contribute(MeshInterceptor.class)`); a throwing handler is isolated and counted; the mesh has
+(`contribute(MeshInterceptor.class)`); a throwing handler is isolated and logged; the mesh has
 no redelivery by design, and legacy class-channel frames are parsed and then dropped with a reason, counted in `stats().droppedLegacy()`.
 
 ## Health and Readiness
@@ -429,7 +429,7 @@ state check.
 | Observability | `@Inject Metrics` (counters/timers/gauges, bounded labels; HTTP/RPC durations are fixed-bucket histograms), `@Inject Tracer` (`start(name)`), `@Inject MetricsSnapshot`; every request runs in a server-side span and logs carry `traceId`; span names use the declared route template (`GET /users/{id}`) and misses are `GET unmatched`; probes and `/metrics` are not traced; failure classification and HTTP mapping are in [the failure taxonomy](../reference/failures.md) | `GET /metrics` |
 | Resilience | Bound by default and used by RPC clients; `@Inject Retryer` / `RetryBudget` / `CircuitBreaker` / `RateLimiter`, or replace with `.primary()`; the per-service retry budget caps replay pressure. The client also **ejects a discovered instance** after 5 consecutive instance-level failures — 30s at first, doubling to 300s, at most half the current answer, never probing: only the instance's own connect/timeout/mid-flight/5xx failures count, and all-ejected falls back to the full answer. State is per client node | `freeway.cloud.rpc.resilience=auto\|off` and the per-capability keys (`rpc.ejection.*`) |
 | Context propagation | `InvocationContext.current()` reads baggage/principal/trace; zero wiring | inbound filter + outbound header injection |
-| Secrets | `@Inject SecretStore`; secrets can also be resolved as symbols (`@Symbol("db.password")`). Files are re-read when size/mtime changes (rotation without restart); a re-read that parses to zero entries (an empty or half-written mounted file) is refused so the loaded generation survives, and every refused rotation logs its reason (`file-missing`, `stat-failed`, `read-failed`, `empty-file`) | `freeway.cloud.secret.*` (system properties only) |
+| Secrets | `@Inject SecretStore`; secrets can also be resolved as symbols (`@Symbol("db.password")`). Files are re-read when size/mtime changes (rotation without restart); a re-read that fails to parse (including malformed Unicode escapes) or parses to zero entries (an empty or half-written mounted file) is refused so the loaded generation survives, and every refused rotation logs its reason (`file-missing`, `stat-failed`, `read-failed`, `empty-file`). A non-empty parse is treated as the next generation (write files atomically to avoid exposing a partial key set) | `freeway.cloud.secret.*` (system properties only) |
 | Object storage | `@Inject ObjectStorage`; `ObjectStoredEvent` / `ObjectDeletedEvent` are published to the event bus | `freeway.cloud.storage.*` |
 
 Runtime capabilities have built-in defaults (env/file secrets, filesystem storage, built-in metrics registry); discovery does not:

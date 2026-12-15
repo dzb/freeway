@@ -181,7 +181,7 @@ Put `V1__description.sql` (Flyway-compatible naming: `V` + digits, which may be 
 
 **Checksum dual-track verification (CRLF/LF)**: Newly applied migrations store the SHA-256 of their line-ending-normalized bytes (CRLF/CR → LF). On every startup the stored value is compared with the raw current bytes first, then with the normalized current bytes; legacy rows recorded from raw bytes therefore remain valid. A pure line-ending change in either direction (LF→CRLF or CRLF→LF) is accepted, while a real content change still throws `SqlException` (checksum mismatch, startup fails). Existing stored checksum rows are never rewritten.
 
-**Migrations containing DDL are rejected on MySQL**: Every DDL statement in MySQL/MariaDB commits implicitly (no transactional DDL), so a migration containing DDL cannot be applied atomically—the DDL is committed but the checksum row is lost, and the next startup reruns the DDL and fails. Therefore `MigrationRunner` rejects such migrations before executing any SQL (startup fails with `SqlException`), with guidance attached: split the DDL into a separate migration and make it idempotent (`IF NOT EXISTS`), or switch to a database that supports transactional DDL (PostgreSQL/H2/SQLite). Pure DML migrations are unaffected.
+**Migrations containing DDL are rejected on dialects without transactional DDL**: MySQL/MariaDB and H2 commit DDL implicitly, so a migration containing DDL cannot be applied atomically—the DDL is committed but the checksum row is lost, and the next startup reruns the DDL and fails. Therefore `MigrationRunner` rejects such migrations before executing any SQL (startup fails with `SqlException`), with guidance attached: split the DDL into a separate migration and make it idempotent (`IF NOT EXISTS`), or switch to a database that supports transactional DDL (PostgreSQL/SQLite). Pure DML migrations are unaffected.
 
 ---
 
@@ -446,7 +446,7 @@ A transaction is bound to the thread that opened it; `ScopedValue` **does not pr
 
 ### Schema.ensure and Transactions
 
-MySQL/MariaDB DDL commits implicitly (no transactional DDL): calling `Schema.ensure()` / `Schema.drop()` inside a transaction is rejected (throws `SqlException`) — the DDL would commit the transaction's uncommitted changes along with it. Put schema DDL before opening a transaction. PostgreSQL / H2 / SQLite support transactional DDL; inside a transaction `ensure()` is safe (a failure rolls back everything).
+MySQL/MariaDB and H2 DDL commits implicitly (no transactional DDL): calling `Schema.ensure()` / `Schema.drop()` inside a transaction is rejected (throws `SqlException`) — the DDL would commit the transaction's uncommitted changes along with it. Put schema DDL before opening a transaction. PostgreSQL / SQLite support transactional DDL; inside a transaction `ensure()` is safe (a failure rolls back everything).
 
 ---
 
@@ -762,11 +762,11 @@ public boolean supportsIndexIfNotExists() {
 }
 ```
 
-If it returns `false`, `existingIndexes()` must also be overridden to query existing indexes.
+If it returns `false`, `existingIndexes()` must also be overridden to query existing indexes. `Schema.validate` always introspects existing indexes regardless of this flag, so a custom dialect used for validation must override `existingIndexes()` even when `supportsIndexIfNotExists()` returns `true`.
 
 ### 4.4 `existingIndexes(Database db, String tableName)`
 
-**Only needed when `supportsIndexIfNotExists()` returns `false`**.
+**Required when `supportsIndexIfNotExists()` returns `false`, and always consulted by `Schema.validate`** (the default `Set.of()` would make validation report every declared index missing).
 
 ```java
 @Override
@@ -853,7 +853,7 @@ public boolean backslashEscapesStrings() {
 
 ### 4.11 `supportsTransactionalDdl()`
 
-**MySQL must override it to `false`**: whether DDL statements participate in transactions. The default is `true` (PG/H2/SQLite). Every DDL statement in MySQL/MariaDB commits implicitly: a migration containing DDL cannot be applied atomically (the DDL is committed but the checksum row is lost, and the next startup reruns the DDL and fails), so `MigrationRunner` rejects such migrations outright; `Schema.ensure()`/`Schema.drop()` are also rejected inside a transaction.
+**MySQL/MariaDB and H2 override it to `false`**: whether DDL statements participate in transactions. The default is `true` (PG/SQLite). Every DDL statement in MySQL/MariaDB and H2 commits implicitly: a migration containing DDL cannot be applied atomically (the DDL is committed but the checksum row is lost, and the next startup reruns the DDL and fails), so `MigrationRunner` rejects such migrations outright; `Schema.ensure()`/`Schema.drop()` are also rejected inside a transaction.
 
 ```java
 @Override
@@ -1026,11 +1026,11 @@ public final class XxxDialect implements Dialect {
 | `defaultBinaryType` | `BYTEA` | `LONGBLOB` | `BLOB` | `BINARY VARYING` |
 | `supportsReturning` | ✓ | ✗ | ✓ | ✗ |
 | `supportsOnConflict` | ✓ | ✗ | ✓ | ✗ |
-| `supportsTransactionalDdl` | ✓ (default) | ✗ (overridden) | ✓ (default) | ✗ (overridden) |
+| `supportsTransactionalDdl` | ✓ (default) | ✗ (overridden) | ✓ (default) | ✗ (overridden: H2 autocommits DDL) |
 | `supportsIndexIfNotExists` | ✓ | ✗ | ✓ | ✓ |
 | `hashLineComments` | ✗ (default) | ✓ (overridden) | ✗ (default) | ✗ (default) |
-| `dollarQuoting` | ✓ (overridden) | ✗ (default) | ✗ (default) | ✓ (inherits PG) |
-| `escapeStringPrefix` | ✓ (overridden) | ✗ (default) | ✗ (default) | ✓ (inherits PG) |
+| `dollarQuoting` | ✓ (overridden) | ✗ (default) | ✗ (default) | ✓ (overridden) |
+| `escapeStringPrefix` | ✓ (overridden) | ✗ (default) | ✗ (default) | ✓ (overridden) |
 | `backslashEscapesStrings` | ✗ (default) | ✓ (overridden) | ✗ (default) | ✗ (default) |
 | `forUpdateClause` | `FOR UPDATE` | `FOR UPDATE` | `""` | `FOR UPDATE` |
 | upsert rendering | `upsertClause` | `upsertClause` | `upsertClause` | `upsertStatement` → `MERGE` |
@@ -1040,7 +1040,7 @@ public final class XxxDialect implements Dialect {
 | `alterAddColumnNotNull` | default | default | **overridden** (ALTER strips NOT NULL) | default |
 | `generatedTypeOverride` | default | default | **overridden** (forces INTEGER) | default |
 | `effectiveSchema` | default `"public"` | unused (`DATABASE()`) | unused (`sqlite_master`) | default `"public"` |
-| `existingIndexes` | `pg_indexes` | `INFORMATION_SCHEMA.STATISTICS` | default `Set.of()` | `INFORMATION_SCHEMA.INDEXES` |
+| `existingIndexes` | `pg_indexes` | `INFORMATION_SCHEMA.STATISTICS` | `sqlite_master` | `INFORMATION_SCHEMA.INDEXES` |
 
 ---
 

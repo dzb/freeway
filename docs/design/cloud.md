@@ -461,11 +461,11 @@ and states so plainly — no ack/re-delivery; when reliable, key-ordered deliver
   participate in the semantics and exists only for forward compatibility).
 - Outbound dialing has a handshake watchdog: a peer that accepts the socket but never returns hello is aborted and reconnected with
   exponential backoff (starting at 1s by default, capped at 30s).
-- **No application-level heartbeat**: connection liveness relies on TCP/WS-layer behaviour, on an outbound `send` failure
-  dropping the connection, and on immediate awareness of a peer close (the design once reserved a `keepalive` key, which never
-  landed — no such key exists in `freeway.cloud.event.*`). Half-open connections are caught by the handshake watchdog —
-  if hello/ack is not completed within `event.handshake-timeout-ms` after the socket opens, it aborts;
-  application-level heartbeat is listed as a pending extension (§8.2).
+- **Half-open connections**: each side can enable application-level keepalive with `freeway.cloud.event.keepalive-ms`
+  (`MeshKeepalive`): one probe in flight at a time with a pong budget of `max(3 × interval, 1 s)`, closing and handing off to
+  the existing reconnect/deregister path only when the budget expires. Connection liveness also relies on TCP/WS-layer behaviour,
+  on an outbound `send` failure dropping the connection, and on immediate awareness of a peer close. The handshake watchdog
+  (`event.handshake-timeout-ms`) separately aborts a socket that never completes hello/ack.
 
 **Event frame**: CloudEvents 1.0 JSON, with the `fwchannel` (`class`/`topic`) and `fworigin`
 extensions carrying Freeway semantics; a `specversion` mismatch is rejected. PEER identity is
@@ -525,8 +525,8 @@ inert (installing the module alone produces no side effects). At shutdown the di
   (primary, overriding the container's built-in `NoopMetrics`), and the `MetricsSnapshot` export view read by the
   `/metrics` route — all three always point at the same registry. `/metrics` outputs Prometheus
   text format (`text/plain; version=0.0.4`, hand-written with zero dependencies); timers emit `_count` / `_seconds_total`.
-- **An honest capability boundary**: currently there are only 4 **unlabeled** series — `cloud.rpc.calls`,
-  `cloud.rpc.failures`, `cloud.rpc.duration`, `tracer.span.duration`. No labels, no per-service attribution, no mesh metrics (§8.2).
+- **Metric families**: RPC and mesh metrics carry bounded `service`/`method`/`route` label dimensions (see
+  `docs/reference/metrics.md`); labels are deliberately limited to bounded values, never raw paths or user input.
 - Switching the export backend = do not install `ObserveModule`; primary-bind `Metrics` /
   `Tracer` yourself and provide the export route (see the `ObserveModule` javadoc).
 
@@ -625,8 +625,10 @@ traffic.
   should.
 - **State is per client node and bounded.** No coordination between callers — each node judges from its own traffic (the
   Envoy outlier-detection model). Per-service maps are keyed by instance id; an entry that is not ejected and untouched
-  for `10 × max-window` is pruned, and a per-service map is capped at 256 entries with the oldest idle entry evicted
-  first, the same bounded-shard discipline the breakers use, because instance ids come from the discovery source.
+  for `10 × max-window` is pruned, and a per-service map is capped at 256 entries with the oldest idle non-ejected entry
+  evicted first, the same bounded-shard discipline the breakers use, because instance ids come from the discovery source.
+  While every tracked entry is currently ejected, the cap waits for the ejection windows rather than forgetting an
+  active ejection.
 - **Instrumentation**: counters `cloud.rpc.ejection.ejected` and `cloud.rpc.ejection.recovered`, both labelled with
   `service` (the same bounded dimension as `cloud.rpc.calls`); state changes are DEBUG-logged. A suppressed ejection
   (the max-percent guard) is visible through the absence of the expected increase — no separate series in v1.
@@ -837,7 +839,7 @@ bring your own backend marker and type-key consumption when needed, and it must 
 
 | Item | Why it is worth doing | Minimal closing action |
 |---|---|---|
-| Metric dimensions (labels) + per-service attribution | There are 4 unlabeled series today; a failure cannot answer "which service" | Add an optional tags parameter to `Metrics` (without breaking the existing call surface); tag `cloud.rpc.*` with `service` first |
+| Metric dimensions (labels) + per-service attribution | ~~Delivered~~ **Delivered**: bounded label dimensions (`service`, `method`, `route`) are supported on `Metrics` and used by the RPC/mesh/HTTP families; see `docs/reference/metrics.md` | Keep new labels bounded (status class/route template/service id) |
 | ~~retry budget~~ **Delivered (2.0)**: a per-service `RetryBudget` token bucket; successes replenish, retries consume, an exhausted budget fails the original failure immediately. `Retryer` still owns per-call attempts/backoff | — |
 | ~~zone preference~~ **Delivered (2.0)**: `LoadBalancerDefault(localZone)` prefers instances in the configured local zone and falls back to the full list when none match. `canary` remains a weight/custom-policy input; the default never sends all traffic to a canary just because one exists | — |
 | ~~Mesh drop-count metrics~~ **Delivered (1.5.7)**: `/metrics` exposes the `cloud_event.*` series (published/frames.queued/frames.dropped/send.failures/inbound.delivered/dropped.legacy/dropped.no.subscriber/peers; API names use the dot grammar since 2.0, the Prometheus exposition is unchanged); the label dimension is still pending |

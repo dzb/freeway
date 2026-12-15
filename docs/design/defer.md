@@ -201,7 +201,7 @@ sequenceDiagram
 - **Commit happens before drain** — events are dispatched only after a successful commit; on rollback `Defer` discards and the events are dropped as a whole. **Events live and die with the transaction**; "rolled back but the event was sent" cannot happen.
 - **The `Error` path**: work throws an `Error` (such as `AssertionError`) → `Defer.within`'s `catch(Throwable)` discards + rethrows → `transaction()`'s `catch(Throwable)` performs the rollback. Before the fix only `Exception` was caught, so an `Error` slipped past rollback, and the `setAutoCommit(true)` that restores the connection state committed the failed transaction instead.
 - **The drain failure boundary**: an individual action throwing happens **after** commit; `ScopeSession.drain` does `catch (Throwable)` per action and only logs a WARN, and the scope still returns normally — so the caller sees **success** while events are **partially dispatched** (the remaining actions still run). Only a failure of "action ordering" itself (dependency constraints that cannot be satisfied) rethrows. This is a defensible semantic (cleanup actions must run to completion); the cost is that an event failure is invisible to the caller and must be observed on the logging side.
-- **Cross-thread**: `ScopedValue` is bound to the current thread and does not propagate to child threads. In a child thread `Defer.isActive()` is false, so `publishEvent()` dispatches immediately and is not protected by the transaction; for this reason `publishEventAsync` / `publishTopicAsync` keep their immediate semantics (they do not participate in Defer).
+- **Cross-thread**: `ScopedValue` is bound to the current thread and does not propagate to child threads. In a child thread `Defer.isActive()` is false, so `publishEvent()` dispatches immediately and is not protected by the transaction. `publishEventAsync` / `publishTopicAsync` evaluate `Defer.isActive()` on the submitting thread: inside an active action scope they defer the executor submission until scope drain, so the asynchronous dispatch participates in the scope; outside a scope they submit immediately.
 
 ### Scenario 2: DB Transaction + Cache Invalidation (manual defer)
 
@@ -329,7 +329,7 @@ Defer.within(() -> {
 - **Lifecycle**: a value is cleaned up when the session that owns it closes; when opened inside an action scope, the owner is that action scope, not the inner `within` block.
 - **Access window**: only inside a cache block and during action drain does `get` read and write the cache; outside the block `isActive()` is false and `get` does not cache. This avoids the leak of "the whole action can still cache after the inner cache ends".
 - **Close order**: actions run first, values are cleaned up afterwards; rollback discards only actions, while values are still cleaned up (cleanup must happen).
-- **Failure and repetition**: each value's entry cleanup runs before the global `onClose` handler; the same value (identity) is handled only once; a handler exception is only logged and does not skip the remaining values.
+- **Failure and repetition**: cleanup runs on both normal and exceptional scope exit; each value's entry cleanup runs before the global `onClose` handler; the same value (identity) is handled only once; a handler exception is only logged and does not skip the remaining values.
 - **Read-only token**: `ScopeSession` provides no `rollback`/`close`; rollback uses `Defer.rollback()`, and closing is owned by the facade that opened it.
 - **Boundary scope**: `ScopeBoundary.within` is based on the same value scope; opened inside `Defer`, beans attach and live until the action closes, and no new BOUNDARY bean is resolved outside the access window.
 
@@ -337,7 +337,7 @@ Defer.within(() -> {
 
 - Process-level caching (use `ConcurrentHashMap` or Caffeine, etc.) — values are cleaned up when the scope closes.
 - Values that must be shared across threads — `ScopedValue` does not propagate; in a child thread `isActive()` is false.
-- Cleanup actions that must run "even on failure" — use `try/finally`; `ScopedCache`'s cleanup is value release, not a transactional action.
+- Cleanup actions that must run "even on failure" — use `try/finally` for work outside the cache contract; `ScopedCache` runs value cleanup on both normal and exceptional exit, but its cleanup is value release, not a transactional action.
 
 ## Nesting with ScopedCache
 
@@ -373,7 +373,7 @@ There is no nesting WARN, and a composition entry point such as `Scopes` is no l
 ## When Not to Use It
 
 - **Cleanup logic** (such as closing a stream or releasing a lock) — use `try/finally`. Defer handles only side effects that "happen after success"; it discards them on failure.
-- **Cross-thread fire-and-forget** — `ScopedValue` is bound to the current thread. That is why `publishEventAsync` / `publishTopicAsync` keep their immediate semantics (they do not participate in Defer).
+- **Cross-thread fire-and-forget** — `ScopedValue` is bound to the current thread. `publishEventAsync` / `publishTopicAsync` observe `Defer` on the submitting thread (deferring executor submission until drain when called inside a scope), but work started in a child thread outside such a submission is not protected by Defer.
 - **Long-running asynchronous work** — deferred actions run inline when the scope drains. If they must happen after async work, submit them to a thread pool from inside the deferred action: `Defer.defer(() → executor.submit(heavy))`.
 
 ## Implementation

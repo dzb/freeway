@@ -139,17 +139,17 @@ custom metrics that only need count/average.
 | `cloud.member.readiness.gate.passed` | counter | checks | Readiness gate evaluations that passed |
 | `cloud.member.readiness.gate.failures` | counter | checks | Readiness gate evaluations that failed |
 | `cloud.member.drain.started` | counter | drains | Shutdown drain windows started |
-| `cloud.rpc.calls` | counter | calls | Logical RPC calls started |
+| `cloud.rpc.calls` | counter | calls | Logical RPC calls that succeeded (failures are counted by `cloud.rpc.failures`) |
 | `cloud.rpc.failures` | counter | failures | Logical RPC calls that failed |
 | `cloud.rpc.retry.budget.denied` | counter | retries | Retries refused by the per-service retry budget |
 | `cloud.rpc.ejection.ejected` | counter | instances | Discovered instances taken out of rotation by passive ejection |
 | `cloud.rpc.ejection.recovered` | counter | instances | Ejected instances that served a successful call again |
 | `cloud.rpc.duration` | histogram | seconds | Logical RPC call duration (all attempts) |
 | `cloud.event.published` | gauge | events | Events published through the mesh bus |
-| `cloud.event.frames.queued` | gauge | frames | Outbound frames waiting to send |
+| `cloud.event.frames.queued` | gauge | frames | Cumulative outbound frames accepted into a peer's send queue (monotonic counter, not a queue depth) |
 | `cloud.event.frames.dropped` | gauge | frames | Outbound frames dropped |
 | `cloud.event.send.failures` | gauge | failures | Outbound frame send failures |
-| `cloud.event.inbound.delivered` | gauge | events | Inbound events delivered to subscribers |
+| `cloud.event.inbound.delivered` | gauge | deliveries | Successful handler invocations per matching inbound subscription |
 | `cloud.event.dropped.legacy` | gauge | events | Events dropped for a legacy frame |
 | `cloud.event.dropped.no.subscriber` | gauge | events | Events dropped with no subscriber |
 | `cloud.event.peers` | gauge | peers | Connected mesh peers |

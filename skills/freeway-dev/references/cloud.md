@@ -6,19 +6,23 @@ which modules are installed, never by classpath presence (there is no scanning).
 
 ## Modules & Composition
 
-- `CloudModule` — the bundle; `@SubModule` declares 8 standard modules:
-  context propagation, secrets, **discovery/registry**, remote invocation (RPC),
-  observability, resilience, health, object storage.
+- `CloudModule` — the bundle; `@SubModule` declares 7 standard modules:
+  context propagation, secrets, remote invocation (RPC), observability,
+  resilience, health, object storage. Discovery and membership are installed
+  separately (`StaticModule`, `DnsModule`, `MemberModule` + a registry adapter).
+- Application identity (`CloudKeys`) and node identity
+  (`HttpServiceDeclaration`) are shared vocabularies, not sub-modules.
 - Every sub-module is an ordinary module: place a subset directly
   (`new RpcModule()` for RPC only). No exclusion list exists.
 - `EventMeshModule` — deliberately NOT in the bundle: it opens a listener and
   dials peers, so the application places and enters it explicitly.
 
-## Service Registry & Discovery — one seam, three backends
+## Service Registry & Discovery — one seam, four backends
 
 | Backend | Place | Infrastructure |
 |---|---|---|
 | Static | `CloudModule` + `StaticModule` | none — fixed endpoints or platform VIP |
+| DNS | `CloudModule` + `DnsModule` | A DNS server answering A/AAAA records; no membership, no write side |
 | Freeway-native fleet | `CloudModule` + `MemberModule` + `FleetModule` | 1–N deployable registry nodes |
 | Consul | `CloudModule` + `MemberModule` + ext `ConsulModule` | Consul cluster |
 
@@ -138,7 +142,7 @@ Presence-driven activation:
 
 ```properties
 freeway.cloud.event.peers=10.0.0.11:8080        # non-empty list IS the activation
-freeway.cloud.event.enabled=true                # or explicit, e.g. discovery-fed mesh
+freeway.cloud.event.enabled=true                # optional explicit switch (a discovery-feed-ms also activates)
 freeway.cloud.event.discovery-feed-ms=10000     # peers polled from the bound discovery
 freeway.cloud.event.token=mesh-secret           # production MUST set it; all nodes must agree (WS 1008 on mismatch)
 ```
@@ -157,11 +161,12 @@ freeway.cloud.event.token=mesh-secret           # production MUST set it; all no
 - delivery is at-most-once with no redelivery, real-time; durable per-key
   ordering is the Kafka plane. Local `EventBus` is untouched; mirror a remote
   fact into the local bus explicitly inside the handler
-- `freeway.cloud.event.keepalive-ms` (default off): each connection pings its
-  peer and requires the pong before the next tick, catching half-open links a
-  NAT/LB drops silently; a missed probe closes the connection and the existing
-  reconnect/unregister path takes over. No protocol change — it reuses WebSocket
-  ping/pong (`WebSocketListener.onPong` is how the mesh sees the answer)
+- `freeway.cloud.event.keepalive-ms` (default off): each connection sends
+  one ping at a time with a pong budget of `max(3 × interval, 1 s)`, catching
+  half-open links a NAT/LB drops silently; an exhausted budget closes the
+  connection and the existing reconnect/unregister path takes over. No
+  protocol change — it reuses WebSocket ping/pong (`WebSocketListener.onPong`
+  is how the mesh sees the answer)
 - observability: `stats()` — `published / framesQueued / framesDropped /
   sendFailures / inboundDelivered / droppedLegacy / droppedNoSubscriber`; the
   same counters plus the peer count are scraped as `cloud_event_*` gauges on

@@ -36,7 +36,7 @@ The value **lifetime** and the value **access window** are separate: inside a `S
 
 ### Do Not Use Them When
 
-- cleanup must happen even on failure
+- cleanup must happen independently of a scope (use `try/finally`; `ScopedCache` runs value release on both normal and exceptional scope exit, but it is not a transactional action)
 - work must cross threads without losing context
 - the value should outlive the current scope
 
@@ -59,7 +59,7 @@ Use `BeanValidator` for annotation-driven validation. Keep validation close to r
 
 ## Logging
 
-Freeway bundles a JUL-backed SLF4J 2 provider. Adding Logback to the classpath switches automatically.
+Freeway bundles a JUL-backed SLF4J 2 provider. The default `freeway.log.system=freeway` pins this JUL backend even when Logback/Log4j is on the classpath; set `freeway.log.system=auto` to select an external provider first (Logback/Log4j/slf4j-simple) with JUL as fallback.
 
 ### Configuration
 

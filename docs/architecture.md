@@ -236,10 +236,11 @@ per module: name the files in the order they should win, and keep each key in
 one file.
 
 **Bootstrap keys** configure the cascade itself, so they have exactly two
-channels: the JVM system property `-D<key>`, then the fixed
-`FREEWAY_`-spelled environment variable. They are `freeway.env.prefix`
-(default `FREEWAY_`) and `freeway.config.file`; a value declared in a config
-file or passed as a CLI argument is ignored and named in a startup WARN.
+channels: the JVM system property `-D<key>` (or its `f2.`/`F2.` alias), then
+the fixed `FREEWAY_`-spelled environment variable (or its `F2_`/`f2_` alias).
+They are `freeway.env.prefix` (default `FREEWAY_`) and `freeway.config.file`;
+a value declared in a config file or passed as a CLI argument is ignored and
+named in a startup WARN.
 `freeway.profile` is *not* bootstrap-only — it is read from the base layers
 (files, environment, CLI), while `-Dfreeway.profile` and an extra file named by
 `freeway.config.file` set the key without activating a profile.
