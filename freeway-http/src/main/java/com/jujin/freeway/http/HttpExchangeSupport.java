@@ -322,6 +322,11 @@ public final class HttpExchangeSupport implements HttpExchange {
         return responseHeaders.get(name);
     }
 
+    /** All response-header values for the name. */
+    public java.util.List<String> responseHeaders(String name) {
+        return responseHeaders.values(name);
+    }
+
     @Override
     public HttpResponse addVary(String token) {
         if (token == null || token.isBlank()) {

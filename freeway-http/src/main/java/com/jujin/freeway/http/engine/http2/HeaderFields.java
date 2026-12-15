@@ -22,6 +22,9 @@ final class HeaderFields {
     private boolean seenRegularHeader;
 
     public void add(Http2HeaderField f) throws IOException {
+        if (f.name == null || !f.name.equals(f.name.toLowerCase(java.util.Locale.ROOT))
+                || (!f.isPseudoHeader() && !HttpHeaders.isToken(f.name)))
+            throw new Http2Exception(Http2ErrorCode.PROTOCOL_ERROR);
         if (f.isPseudoHeader() && !PSEUDO.contains(f.name)) throw new Http2Exception(Http2ErrorCode.PROTOCOL_ERROR);
         // RFC 9113 §8.2.1: a field value must not carry CR, LF or NUL — the
         // access log prints User-Agent verbatim, so a newline forged log lines.

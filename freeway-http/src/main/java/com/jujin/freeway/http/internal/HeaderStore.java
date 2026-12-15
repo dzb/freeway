@@ -76,6 +76,12 @@ public final class HeaderStore {
         return (list == null || list.isEmpty()) ? null : list.getFirst();
     }
 
+    /** All values for the name in insertion order, or an empty list. */
+    public List<String> values(String name) {
+        List<String> list = values.get(new Key(name));
+        return list == null ? List.of() : List.copyOf(list);
+    }
+
     public boolean contains(String name) {
         return values.containsKey(new Key(name));
     }

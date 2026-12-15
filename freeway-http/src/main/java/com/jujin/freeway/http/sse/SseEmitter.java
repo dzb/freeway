@@ -119,9 +119,25 @@ public final class SseEmitter implements AutoCloseable {
                 write("\n\n");
                 outputStream.flush();
             } catch (IOException e) {
-                closed = true; // the stream is broken — stop further sends
+                cleanupBroken();
                 throw e;
             }
+        }
+    }
+
+    /** Releases every resource after a failed write; complete() is still safe. */
+    private void cleanupBroken() {
+        closed = true;
+        if (heartbeatThread != null) {
+            heartbeatThread.interrupt();
+        }
+        CountDownLatch pump = pumpDone;
+        if (pump != null) pump.countDown();
+        cancelStream();
+        try {
+            outputStream.close();
+        } catch (IOException ignored) {
+            // the stream is already broken
         }
     }
 

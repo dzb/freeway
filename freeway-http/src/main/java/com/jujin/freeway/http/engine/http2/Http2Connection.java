@@ -768,8 +768,14 @@ public final class Http2Connection {
             if (parameter.identifier == SettingIdentifier.SETTINGS_INITIAL_WINDOW_SIZE) {
                 if (parameter.value > Integer.MAX_VALUE)
                     throw new Http2Exception(Http2ErrorCode.FLOW_CONTROL_ERROR);
+                long delta = parameter.value - oldWindow;
+                for (var stream : streams.values()) {
+                    if (stream.sendWindow.get() + delta > Integer.MAX_VALUE) {
+                        throw new Http2Exception(Http2ErrorCode.FLOW_CONTROL_ERROR);
+                    }
+                }
                 for (var stream : streams.values())
-                    stream.sendWindow.addAndGet(parameter.value - oldWindow);
+                    stream.sendWindow.addAndGet(delta);
                 // SETTINGS can unblock writers without a WINDOW_UPDATE.
                 unparkWindowWaiters();
             } else if (parameter.identifier == SettingIdentifier.SETTINGS_MAX_FRAME_SIZE) {

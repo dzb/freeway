@@ -299,6 +299,7 @@ final class HPackContext {
         var fields = new ArrayList<Http2HeaderField>(8);
         long headerListSize = 0;
         boolean headerListTooLarge = false;
+        Http2Exception semanticError = null;
         int pos = 0;
         while (pos < block.length) {
             var field = new Http2HeaderField();
@@ -333,7 +334,18 @@ final class HPackContext {
                     headerListTooLarge = true;
                 }
             }
+            if (semanticError == null && field.name != null
+                    && (!field.name.equals(field.name.toLowerCase(Locale.ROOT))
+                        || (!field.name.startsWith(":") && !HttpHeaders.isToken(field.name)))) {
+                // Field semantics are a stream-level error, but the whole
+                // block is still decoded (and its table updates applied) so
+                // HPACK state stays synchronized with the peer.
+                semanticError = new Http2Exception(Http2ErrorCode.PROTOCOL_ERROR);
+            }
             fields.add(field);
+        }
+        if (semanticError != null) {
+            throw semanticError;
         }
         if (headerListTooLarge) {
             // Decode the whole block before rejecting: literal fields after the
@@ -374,7 +386,13 @@ final class HPackContext {
      */
     private void addToDynamicTable(Http2HeaderField field) {
         long size = headerFieldSize(field);
-        if (size > maxDynamicTableSize) return;
+        if (size > maxDynamicTableSize) {
+            // RFC 7541 §4.4: an entry larger than the table empties it and is
+            // not added; leaving old entries behind would desynchronize state.
+            dynamicTable.clear();
+            dynamicTableByteSize = 0;
+            return;
+        }
         dynamicTable.addFirst(field);
         dynamicTableByteSize += size;
         trimDynamicTable();
@@ -393,24 +411,11 @@ final class HPackContext {
             }
             boolean huffmanEncoded = (block[pos] & 0x80) != 0;
             var result = readInt(block, pos, 7);
-            if (result.position + result.value > block.length)
+            if (result.value < 0 || result.value > block.length - result.position)
                 throw new Http2Exception(Http2ErrorCode.COMPRESSION_ERROR);
             String name = huffmanEncoded
                 ? Huffman.decode(block, result.position, result.value)
                 : new String(block, result.position, result.value, StandardCharsets.UTF_8);
-            // Locale.ROOT: the lowercase check must be locale-independent —
-            // a Turkish-locale JVM would lower 'I' to 'ı' and mis-validate
-            // token names (encodeResponseHeaders below uses Locale.ROOT too).
-            if (!name.equals(name.toLowerCase(Locale.ROOT))) throw new Http2Exception(Http2ErrorCode.PROTOCOL_ERROR);
-            // RFC 9113 §8.2 / RFC 9110 §5.1: a literal field name must be a
-            // valid HTTP token (lowercase already enforced above). Lowercase
-            // non-token names — non-ASCII letters, spaces, CTL — would reach
-            // the application header keys and be rejected by the HTTP/1.1
-            // front-end later, so reject them here. Pseudo-header names
-            // start with ':' and are exempt: HeaderFields validates them
-            // against the known pseudo-header set.
-            if (!name.startsWith(":") && !HttpHeaders.isToken(name))
-                throw new Http2Exception(Http2ErrorCode.PROTOCOL_ERROR);
             field.name = name;
             field.normalizedName = Http2HeaderField.normalize(name);
             return result.position + result.value;
@@ -436,7 +441,8 @@ final class HPackContext {
         }
         boolean huffmanEncoded = (block[pos] & 0x80) != 0;
         var result = readInt(block, pos, 7);
-        if (result.position + result.value > block.length) throw new Http2Exception(Http2ErrorCode.COMPRESSION_ERROR);
+        if (result.value < 0 || result.value > block.length - result.position)
+            throw new Http2Exception(Http2ErrorCode.COMPRESSION_ERROR);
         field.value = huffmanEncoded ? Huffman.decode(block, result.position, result.value) : new String(block, result.position, result.value, StandardCharsets.UTF_8);
         return result.position + result.value;
     }

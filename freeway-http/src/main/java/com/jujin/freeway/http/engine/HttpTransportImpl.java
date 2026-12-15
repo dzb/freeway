@@ -229,7 +229,7 @@ public final class HttpTransportImpl implements HttpTransport {
         w.writeHead(head);
         byte[] buffer = new byte[8192];
         if (gzip) {
-            var gzipOut = Compression.gzipStream(new OutputStream() {
+            try (var gzipOut = Compression.gzipStream(new OutputStream() {
                 @Override
                 public void write(int b) throws IOException {
                     write(new byte[]{(byte) b});
@@ -239,13 +239,14 @@ public final class HttpTransportImpl implements HttpTransport {
                 public void write(byte[] b, int off, int len) throws IOException {
                     if (len > 0) w.writeBody(head, b, off, len);
                 }
-            });
-            while (true) {
-                int n = body.read(buffer);
-                if (n < 0) break;
-                if (n > 0) gzipOut.write(buffer, 0, n);
+            })) {
+                while (true) {
+                    int n = body.read(buffer);
+                    if (n < 0) break;
+                    if (n > 0) gzipOut.write(buffer, 0, n);
+                }
+                gzipOut.finish();
             }
-            gzipOut.finish();
         } else {
             long expected = declaredLength(head);
             long remaining = expected;
@@ -357,6 +358,14 @@ public final class HttpTransportImpl implements HttpTransport {
             } else if ("keep-alive".equalsIgnoreCase(t)) {
                 keepAlive = true;
             }
+        }
+    }
+
+    /** Applies every Connection field value; a later close token wins. */
+    void syncKeepAliveFromResponseHeaders(java.util.List<String> connections) {
+        if (connections == null) return;
+        for (String connection : connections) {
+            syncKeepAliveFromResponse(connection);
         }
     }
 

@@ -84,7 +84,8 @@ public final class Http2Stream {
     public boolean isCommitted() { return committed.get(); }
 
     public void sendReset() throws IOException {
-        if (responseAborted.compareAndSet(false, true)) {
+        if (!peerReset && streamOpen && !connection.isClosed()
+                && responseAborted.compareAndSet(false, true)) {
             connection.sendResetStream(Http2ErrorCode.INTERNAL_ERROR, streamId);
         }
     }
@@ -140,7 +141,7 @@ public final class Http2Stream {
             try { outputStream.close(); } catch (IOException ignored) {}
         }
         var t = thread;
-        if (t != null) t.interrupt();
+        if (t != null && t != Thread.currentThread()) t.interrupt();
         // Release a writer parked on flow control: this stream will never get
         // another WINDOW_UPDATE, and the park would otherwise resume as a spin.
         connection.unparkWindowWaiters();
@@ -244,6 +245,9 @@ public final class Http2Stream {
         connection.lock();
         try {
             if (committed.get()) return;
+            if (peerReset || responseAborted.get() || !streamOpen) {
+                throw new IOException("stream closed");
+            }
             // The peer's advertised SETTINGS_MAX_FRAME_SIZE bounds each frame:
             // a larger one is a connection error at its end, so an oversized
             // header block becomes HEADERS + CONTINUATION. One writeFrame call
@@ -296,6 +300,8 @@ public final class Http2Stream {
             writeResponseHeaders(false);
 
             while (length > 0) {
+                if (peerReset) throw new IOException("stream reset by peer");
+                if (responseAborted.get() || !streamOpen) throw new IOException("stream closed");
                 int chunkSize = (int) Math.min(Math.min(length, connection.peerMaxFrameSize),
                     Math.min(connection.sendWindow.get(), sendWindow.get()));
                 if (chunkSize <= 0) {

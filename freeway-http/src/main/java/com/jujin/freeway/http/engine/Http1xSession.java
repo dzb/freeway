@@ -130,8 +130,8 @@ final class Http1xSession {
                     parser.reclaimChunkedPrefix();
                 }
                 if (!bodyDrained) break;
-                transport.syncKeepAliveFromResponse(
-                    context.responseHeader("Connection"));
+                transport.syncKeepAliveFromResponseHeaders(
+                    context.responseHeaders("Connection"));
                 if (ctx.tracker().isStopping()) break;
                 if (!transport.isKeepAlive()) break;
                 if (req.isHttp10() && !req.keepAlive()) break;
