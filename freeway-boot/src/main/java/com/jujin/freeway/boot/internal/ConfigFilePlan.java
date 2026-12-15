@@ -267,7 +267,11 @@ final class ConfigFilePlan {
                     name, toml(new String(in.readAllBytes(), StandardCharsets.UTF_8), name));
             }
             Properties props = new Properties();
-            props.load(new InputStreamReader(in, StandardCharsets.UTF_8));
+            String text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            if (text.startsWith("\uFEFF")) {
+                text = text.substring(1);
+            }
+            props.load(new java.io.StringReader(text));
             Map<String, String> values = new LinkedHashMap<>();
             props.forEach((k, v) -> values.put(String.valueOf(k), String.valueOf(v)));
             return ConfigCascade.canonicalize(name, values);

@@ -154,9 +154,11 @@ public interface Container extends AutoCloseable {
      * on every realized singleton, then clears the caches. Idempotent —
      * repeated calls are no-ops.
      *
-     * <p>{@code @PreDestroy} callbacks run BEFORE the container is sealed,
+     * <p>{@code @PreDestroy} callbacks run while the container is draining,
      * so cleanup code may still resolve services via {@link #get(Class)} /
-     * {@link #extension(Class)}.</p>
+     * {@link #extension(Class)}. A service realized concurrently with close
+     * after the container is sealed is still destroyed, but its callback
+     * cannot resolve new services.</p>
      *
      * <p>Only <em>realized</em> singletons are cleaned up. A lazy proxy for an
      * interface binding that was never invoked is not instantiated at close,

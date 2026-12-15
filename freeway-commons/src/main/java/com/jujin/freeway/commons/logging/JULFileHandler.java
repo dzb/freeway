@@ -120,6 +120,8 @@ public final class JULFileHandler extends StreamHandler {
     private static final ExecutorService COMPRESSOR =
         Executors.newSingleThreadExecutor(
             Thread.ofPlatform().daemon().name("freeway-log-compressor").factory());
+    private static final java.util.concurrent.atomic.AtomicInteger ACTIVE_HANDLERS =
+        new java.util.concurrent.atomic.AtomicInteger();
 
     /** The registered hook, kept so an explicit close can unregister it. */
     private static volatile Thread compressorShutdownHook;
@@ -270,6 +272,7 @@ public final class JULFileHandler extends StreamHandler {
         rotateStaleFileOnStartup();
         openCurrentFile();
         this.flusher = startFlusher();
+        ACTIVE_HANDLERS.incrementAndGet();
     }
 
     /** If the log file exists and was last modified in an earlier period, archive it. */
@@ -377,19 +380,22 @@ public final class JULFileHandler extends StreamHandler {
      */
     @Override
     public synchronized void close() {
+        boolean firstClose = !closed;
         closed = true;
         if (flusher != null) {
             flusher.interrupt();
         }
-        // The hook pins this classloader until JVM exit; an explicit close is
-        // the signal that the application is done with it.
-        Thread hook = compressorShutdownHook;
-        if (hook != null && compressorShutdownHook == hook) {
-            compressorShutdownHook = null;
-            try {
-                Runtime.getRuntime().removeShutdownHook(hook);
-            } catch (IllegalStateException | SecurityException ignored) {
-                // already shutting down, or a restricted environment
+        // The hook pins this classloader until JVM exit; remove it only when
+        // the last active handler closes so other handlers keep drain-on-exit.
+        if (firstClose && ACTIVE_HANDLERS.decrementAndGet() <= 0) {
+            Thread hook = compressorShutdownHook;
+            if (hook != null && compressorShutdownHook == hook) {
+                compressorShutdownHook = null;
+                try {
+                    Runtime.getRuntime().removeShutdownHook(hook);
+                } catch (IllegalStateException | SecurityException ignored) {
+                    // already shutting down, or a restricted environment
+                }
             }
         }
         super.close();
@@ -510,7 +516,13 @@ public final class JULFileHandler extends StreamHandler {
             StandardCopyOption.REPLACE_EXISTING
         );
         if (compress) {
-            COMPRESSOR.execute(() -> compressFile(archived));
+            COMPRESSING.add(archived);
+            try {
+                COMPRESSOR.execute(() -> compressFile(archived));
+            } catch (RuntimeException ex) {
+                COMPRESSING.remove(archived);
+                throw ex;
+            }
         }
     }
 
@@ -602,7 +614,6 @@ public final class JULFileHandler extends StreamHandler {
      * still being compressed.
      */
     private void compressFile(Path file) {
-        COMPRESSING.add(file);
         try {
             Path gzFile = file.getParent().resolve(file.getFileName() + ".gz");
             Path tmpFile = file.getParent().resolve(file.getFileName() + ".gz.tmp");

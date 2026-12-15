@@ -56,6 +56,7 @@ import java.util.logging.SimpleFormatter;
 final class JULEnhancer {
 
     private static volatile boolean configured;
+    private static boolean configuring;
 
     /**
      * Absolute normalized path → the {@link JULFileHandler} Freeway created
@@ -72,8 +73,16 @@ final class JULEnhancer {
     private JULEnhancer() {}
 
     static synchronized void configure() {
-        if (configured) return;
+        if (configured || configuring) return;
+        configuring = true;
+        try {
+            configureOnce();
+        } finally {
+            configuring = false;
+        }
+    }
 
+    private static void configureOnce() {
         // Force JUL LogManager initialization BEFORE attaching handlers.
         // LogManager is lazily initialized — ensureInitialized() calls
         // readConfiguration() which calls reset(), removing all handlers

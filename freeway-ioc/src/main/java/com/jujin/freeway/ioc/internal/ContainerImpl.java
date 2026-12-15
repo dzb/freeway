@@ -341,6 +341,8 @@ public final class ContainerImpl implements Container {
             markerIndex.clear();
             coercer.clearRules();
             contributions.clear();
+            shutdown.clear();
+            destroyedOnFailure.clear();
             if (failure != null) {
                 LOG.error("Container close failed", failure);
                 throw failure;
@@ -423,7 +425,7 @@ public final class ContainerImpl implements Container {
         if (markers == null || markers.length == 0) {
             return true;
         }
-        return binding.markers().containsAll(Set.of(markers));
+        return binding.markers().containsAll(java.util.Arrays.asList(markers));
     }
 
     /**
@@ -502,12 +504,19 @@ public final class ContainerImpl implements Container {
         if (serviceRuntime.ownsTarget(instance) || contributions.ownsInitialized(instance)) {
             return;
         }
+        boolean contribution = contributions.ownsContribution(instance);
+        if (contribution && !contributions.claimInitialized(instance)) {
+            return;
+        }
         try {
             injectResolver.injectFields(instance, owner);
             if (claimPostConstruct(instance)) {
                 Lifecycle.invokePostConstruct(instance);
             }
         } catch (RuntimeException | Error ex) {
+            if (contribution) {
+                contributions.unclaimInitialized(instance);
+            }
             // The instance exists and came from construction, so the container
             // owns it from this point even though initialization did not finish
             // and it will never be published or cached. Tear it down once; the

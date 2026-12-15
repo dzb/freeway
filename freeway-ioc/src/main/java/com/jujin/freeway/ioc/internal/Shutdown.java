@@ -239,6 +239,13 @@ final class Shutdown {
         }
     }
 
+    /** Releases the drain's identity sets after shutdown has completed. */
+    void clear() {
+        preDestroyed.clear();
+        closed.clear();
+        deferredBuses.clear();
+    }
+
     private List<Object> snapshotTargets() {
         List<Object> targets = new ArrayList<>();
         Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());

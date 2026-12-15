@@ -275,6 +275,9 @@ final class ContributionStore {
         for (Deferred entry : deferred) {
             entry.value = entry.construct.get();
             entry.publish.accept(entry.value);
+            if (entry.value != null) {
+                contributionInstances.add(entry.value);
+            }
             pending.get(entry.entryType).decrementAndGet();
         }
     }
@@ -293,6 +296,25 @@ final class ContributionStore {
         return initialized.contains(instance);
     }
 
+    /** Whether {@code instance} was published by a deferred contribution in this container. */
+    boolean ownsContribution(Object instance) {
+        return contributionInstances.contains(instance);
+    }
+
+    /** Claims the one initialization turn for a contribution instance. */
+    boolean claimInitialized(Object instance) {
+        synchronized (initialized) {
+            return initialized.add(instance);
+        }
+    }
+
+    /** Rolls back a claim when initialization fails, so cleanup can own the instance. */
+    void unclaimInitialized(Object instance) {
+        synchronized (initialized) {
+            initialized.remove(instance);
+        }
+    }
+
     /** Closes the contribution window after composition. */
     void seal() {
         composed = true;
@@ -306,6 +328,9 @@ final class ContributionStore {
     /** Contribution instances that completed initialization. */
     private final Set<Object> initialized =
         Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+    /** Contribution values published before initialization (used to claim their turn). */
+    private final Set<Object> contributionInstances =
+        Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
 
     /** Immutable snapshot for {@link Shutdown}; ownership stays with the container lifecycle. */
     List<Object> constructedTargets() {
@@ -315,6 +340,8 @@ final class ContributionStore {
     /** Drops composition state after the shutdown drain has owned lifecycle callbacks. */
     void clear() {
         constructed.clear();
+        contributionInstances.clear();
+        initialized.clear();
         extensions.clear();
         pending.clear();
         deferredConfig.clear();

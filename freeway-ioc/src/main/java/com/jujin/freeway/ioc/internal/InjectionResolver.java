@@ -370,6 +370,7 @@ final class InjectionResolver {
      */
     @SuppressWarnings("unchecked")
     private Object resolveContributed(
+        BindingImpl<?> owner,
         Class<?> ownerType,
         Type memberType,
         Class<?> targetType,
@@ -407,7 +408,7 @@ final class InjectionResolver {
             if (typeArgs.length < 1 || !(typeArgs[0] instanceof Class<?> entryType)) {
                 return null;
             }
-            Object bound = resolveById(targetType, lookup);
+            Object bound = resolveById(owner, ownerType, targetType, lookup);
             if (bound != null) {
                 return bound;
             }
@@ -418,7 +419,7 @@ final class InjectionResolver {
                 || !(typeArgs[1] instanceof Class<?> entryType)) {
                 return null;
             }
-            Object bound = resolveById(targetType, lookup);
+            Object bound = resolveById(owner, ownerType, targetType, lookup);
             if (bound != null) {
                 return bound;
             }
@@ -436,7 +437,7 @@ final class InjectionResolver {
                         || !(nestedArgs[0] instanceof Class<?> entryType)) {
                     return null;
                 }
-                Object bound = resolveById(targetType, lookup);
+                Object bound = resolveById(owner, ownerType, targetType, lookup);
                 if (bound != null) {
                     return bound;
                 }
@@ -448,7 +449,7 @@ final class InjectionResolver {
                         || !(nestedArgs[1] instanceof Class<?> entryType)) {
                     return null;
                 }
-                Object bound = resolveById(targetType, lookup);
+                Object bound = resolveById(owner, ownerType, targetType, lookup);
                 if (bound != null) {
                     return bound;
                 }
@@ -500,7 +501,12 @@ final class InjectionResolver {
      * bound service of that exact type/id, falling back to the contributed
      * view when no such binding exists.
      */
-    private Object resolveById(Class<?> targetType, AnnotationLookup lookup) {
+    private Object resolveById(
+        BindingImpl<?> owner,
+        Class<?> ownerType,
+        Class<?> targetType,
+        AnnotationLookup lookup
+    ) {
         String id = resolveId(lookup);
         if (id == null) {
             return null;
@@ -508,9 +514,11 @@ final class InjectionResolver {
         // Selection first: only an absent type/id falls back to contributions.
         // A provider's own MissingBindingException must propagate, exactly as
         // OptionalBinding now does.
-        if (container.bindingIndex().find(targetType, id) == null) {
+        BindingImpl<?> binding = container.bindingIndex().find(targetType, id);
+        if (binding == null) {
             return null;
         }
+        validateScopeBeforeResolution(owner, ownerType, binding);
         return container.get(targetType, id);
     }
 
@@ -623,7 +631,7 @@ final class InjectionResolver {
         // resolveInjected so @Inject on these types does not attempt a broken
         // container.get(...).
         Object contributed = resolveContributed(
-            ownerType, memberType, targetType, lookup, parameterMode);
+            owner, ownerType, memberType, targetType, lookup, parameterMode);
         if (contributed != null) {
             return contributed;
         }

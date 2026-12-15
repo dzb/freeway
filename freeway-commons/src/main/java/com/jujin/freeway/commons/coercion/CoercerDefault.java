@@ -451,14 +451,14 @@ public final class CoercerDefault implements Coercer {
         Number n,
         Class<?> targetType
     ) {
-        // Guard against NaN/Infinity for integral targets
-        rejectNonFinite(n, targetType.getSimpleName());
-        // Guard against overflow for integral targets — every source type,
-        // not just BigInteger/BigDecimal. Long/Double/Float sources silently
-        // wrap via intValue()/shortValue()/byteValue(), corrupting data
-        // (e.g. 3_000_000_000L → int must fail loudly, not become -1294967296).
-        // Compare the truncated integer before narrowing to the target.
+        // Guard against NaN/Infinity for targets that cannot represent them.
         if (targetType != Double.class && targetType != Float.class) {
+            rejectNonFinite(n, targetType.getSimpleName());
+            // Guard against overflow for integral targets — every source type,
+            // not just BigInteger/BigDecimal. Long/Double/Float sources silently
+            // wrap via intValue()/shortValue()/byteValue(), corrupting data
+            // (e.g. 3_000_000_000L → int must fail loudly, not become -1294967296).
+            // Compare the truncated integer before narrowing to the target.
             checkRange(exactIntegerValue(n), targetType);
         }
         Function<Number, ? extends Number> narrower = NARROWERS.get(targetType);
@@ -513,8 +513,9 @@ public final class CoercerDefault implements Coercer {
         );
 
     private static Double narrowDouble(Number n) {
+        if (n instanceof Double d) return d;
         double d = n.doubleValue();
-        if (Double.isInfinite(d)) {
+        if (Double.isInfinite(d) && !isNonFiniteSource(n)) {
             throw new IllegalArgumentException(
                 "Cannot coerce " + n + " to Double: out of range"
             );
@@ -523,13 +524,19 @@ public final class CoercerDefault implements Coercer {
     }
 
     private static Float narrowFloat(Number n) {
+        if (n instanceof Float f) return f;
         float f = n.floatValue();
-        if (Float.isInfinite(f)) {
+        if (Float.isInfinite(f) && !isNonFiniteSource(n)) {
             throw new IllegalArgumentException(
                 "Cannot coerce " + n + " to Float: out of range"
             );
         }
         return f;
+    }
+
+    private static boolean isNonFiniteSource(Number n) {
+        return (n instanceof Double d && (d.isNaN() || d.isInfinite()))
+            || (n instanceof Float f && (f.isNaN() || f.isInfinite()));
     }
 
     /** Range checks only ever see boxed targets — BUILTIN_COERCERS routes
