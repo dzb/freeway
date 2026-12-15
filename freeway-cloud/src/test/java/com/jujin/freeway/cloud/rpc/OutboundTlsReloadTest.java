@@ -1,5 +1,6 @@
 package com.jujin.freeway.cloud.rpc;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,10 +12,13 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.KeyStore;
 import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManagerFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -78,16 +82,48 @@ class OutboundTlsReloadTest {
         return trust;
     }
 
-    private static SSLContext serverContext(Path keyStore) throws Exception {
+    /** A truststore holding the certificates of both given stores. */
+    private static Path trustBoth(Path dir, Path firstStore, Path secondStore, String name)
+            throws Exception {
+        Path trust = dir.resolve(name);
+        for (String alias : List.of("first", "second")) {
+            Path source = alias.equals("first") ? firstStore : secondStore;
+            Path cert = dir.resolve(name + "-" + alias + ".crt");
+            keytool(dir, "-exportcert", "-rfc", "-alias", "tls",
+                "-keystore", source.toString(), "-storepass", PASSWORD,
+                "-file", cert.toString());
+            keytool(dir, "-importcert", "-noprompt", "-alias", alias,
+                "-storetype", "PKCS12", "-keystore", trust.toString(),
+                "-storepass", PASSWORD, "-file", cert.toString());
+        }
+        return trust;
+    }
+
+    private static KeyStore loadStore(Path keyStore) throws Exception {
         KeyStore store = KeyStore.getInstance("PKCS12");
         try (InputStream in = Files.newInputStream(keyStore)) {
             store.load(in, PASSWORD.toCharArray());
         }
+        return store;
+    }
+
+    private static SSLContext serverContext(Path keyStore) throws Exception {
+        return serverContext(keyStore, null);
+    }
+
+    private static SSLContext serverContext(Path keyStore, Path trustStore) throws Exception {
         KeyManagerFactory kmf =
             KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        kmf.init(store, PASSWORD.toCharArray());
+        kmf.init(loadStore(keyStore), PASSWORD.toCharArray());
+        TrustManagerFactory tmf = null;
+        if (trustStore != null) {
+            tmf = TrustManagerFactory.getInstance(
+                TrustManagerFactory.getDefaultAlgorithm());
+            tmf.init(loadStore(trustStore));
+        }
         SSLContext context = SSLContext.getInstance("TLS");
-        context.init(kmf.getKeyManagers(), null, null);
+        context.init(kmf.getKeyManagers(),
+            tmf == null ? null : tmf.getTrustManagers(), null);
         return context;
     }
 
@@ -137,6 +173,51 @@ class OutboundTlsReloadTest {
         }
     }
 
+    /** Starts a TLS listener requiring a client certificate; records peer CNs. */
+    private int serveMutual(Path serverStore, Path clientTrustStore,
+                            List<String> peerSubjects) throws Exception {
+        server = (SSLServerSocket) serverContext(serverStore, clientTrustStore)
+            .getServerSocketFactory()
+            .createServerSocket(0, 8, InetAddress.getLoopbackAddress());
+        server.setNeedClientAuth(true);
+        Thread.ofVirtual().start(() -> {
+            while (!server.isClosed()) {
+                SSLSocket socket = null;
+                try {
+                    socket = (SSLSocket) server.accept();
+                    socket.setSoTimeout(2_000);
+                    socket.startHandshake();
+                    peerSubjects.add(socket.getSession().getPeerCertificates()[0]
+                        instanceof java.security.cert.X509Certificate cert
+                        ? cert.getSubjectX500Principal().getName() : "unknown");
+                } catch (IOException refused) {
+                    if (server.isClosed()) {
+                        return;
+                    }
+                } finally {
+                    if (socket != null) {
+                        try {
+                            socket.close();
+                        } catch (IOException ignored) {
+                            // already gone
+                        }
+                    }
+                }
+            }
+        });
+        return server.getLocalPort();
+    }
+
+    private static void awaitSubjects(List<String> subjects, int count)
+            throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 3_000;
+        while (subjects.size() < count && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20);
+        }
+        assertTrue(subjects.size() >= count,
+            "expected " + count + " completed handshakes, saw " + subjects);
+    }
+
     @Test
     void a_swapped_truststore_is_honoured_without_rebuilding_the_client(@TempDir Path dir)
             throws Exception {
@@ -184,5 +265,34 @@ class OutboundTlsReloadTest {
         assertTrue(!handshake(client, port),
             "without reload the resolved-once context keeps the old anchors — "
                 + "this is the behaviour the feature exists to replace");
+    }
+
+    @Test
+    void a_rotated_client_certificate_is_presented_on_the_next_mutual_handshake(
+            @TempDir Path dir) throws Exception {
+        Path serverStore = selfSigned(dir, "server.p12", "CN=server");
+        Path trustServer = trustOnly(dir, serverStore, "trust-server.p12");
+        Path clientStore = selfSigned(dir, "client.p12", "CN=client-a");
+        Path replacement = selfSigned(dir, "client-new.p12", "CN=client-b");
+        Path serverTrust = trustBoth(dir, clientStore, replacement, "trust-clients.p12");
+        List<String> peerSubjects = new CopyOnWriteArrayList<>();
+        int port = serveMutual(serverStore, serverTrust, peerSubjects);
+
+        TransportSecurityDefault transport = TransportSecurityDefault.fromKeyStore(
+            clientStore, PASSWORD, trustServer, PASSWORD, Duration.ofMillis(50));
+        SSLContext client = transport.sslContext();
+
+        assertTrue(handshake(client, port), "initial mutual handshake must succeed");
+        awaitSubjects(peerSubjects, 1);
+        assertEquals("CN=client-a", peerSubjects.get(0));
+
+        Thread.sleep(60);
+        Files.move(replacement, clientStore, StandardCopyOption.REPLACE_EXISTING);
+
+        assertTrue(handshake(client, port),
+            "the rotated client certificate must be accepted by the same server");
+        awaitSubjects(peerSubjects, 2);
+        assertEquals("CN=client-b", peerSubjects.get(1),
+            "the next handshake presents the rotated client identity");
     }
 }

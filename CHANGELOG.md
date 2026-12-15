@@ -241,6 +241,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   creation is serialized with close, and Flow subgraphs isolate dead ends and
   event subscriptions while exact numeric comparisons and extreme stepper ranges
   are handled correctly.
+- **Outbound TLS rotation consistency**: rotating key/trust managers now pin
+  one material generation per TLS connection/handshake, and key-manager aliases
+  encode that generation so `getCertificateChain` and `getPrivateKey` resolve
+  the same snapshot even when a rotation lands mid-handshake; each trust check
+  also resolves its extended delegate and fallback from one snapshot.
 
 ## [2.0.2] - 2026-11-24
 

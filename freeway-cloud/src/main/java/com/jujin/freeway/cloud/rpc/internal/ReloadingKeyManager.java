@@ -13,6 +13,15 @@ import javax.net.ssl.X509ExtendedKeyManager;
  * next handshake without touching the {@code SSLContext} or the clients built
  * from it.
  *
+ * <p>An alias returned by this manager carries the material generation it was
+ * chosen from. TLS callbacks for one handshake are not atomic — a rotation
+ * landing between {@code chooseClientAlias} and
+ * {@code getCertificateChain}/{@code getPrivateKey} must not pair a
+ * certificate from one generation with a private key from another. The
+ * generation is local to this manager (TLS never sees the alias on the wire),
+ * and the manager pins the generation per SSLSocket/SSLEngine so the trust
+ * manager callbacks of the same handshake read the same snapshot.</p>
+ *
  * <p>Only the client side is answered — this is outbound material, and a
  * server alias from an outbound context has no meaning. Returning {@code null}
  * when no key manager is available is what "no client identity configured"
@@ -20,27 +29,71 @@ import javax.net.ssl.X509ExtendedKeyManager;
  */
 public final class ReloadingKeyManager extends X509ExtendedKeyManager {
 
+    private static final String GENERATION_PREFIX = "\u0000freeway-tls:";
+
     private final RotatingTlsMaterial material;
 
     public ReloadingKeyManager(RotatingTlsMaterial material) {
         this.material = material;
     }
 
-    private X509ExtendedKeyManager delegate() {
+    private static X509ExtendedKeyManager delegateOf(RotatingTlsMaterial.Material snapshot) {
         return RotatingTlsMaterial.firstOf(
-            material.current().keyManagers(), X509ExtendedKeyManager.class);
+            snapshot.keyManagers(), X509ExtendedKeyManager.class);
+    }
+
+    private static String encode(long generation, String alias) {
+        return GENERATION_PREFIX + generation + ":" + alias;
+    }
+
+    private record Decoded(long generation, String alias) {}
+
+    private static Decoded decode(String alias) {
+        if (alias == null || !alias.startsWith(GENERATION_PREFIX)) {
+            return new Decoded(0L, alias);
+        }
+        int separator = alias.indexOf(':', GENERATION_PREFIX.length());
+        if (separator < 0) {
+            return new Decoded(0L, alias);
+        }
+        try {
+            long generation = Long.parseLong(
+                alias.substring(GENERATION_PREFIX.length(), separator));
+            return new Decoded(generation, alias.substring(separator + 1));
+        } catch (NumberFormatException malformed) {
+            return new Decoded(0L, alias);
+        }
     }
 
     @Override
     public String[] getClientAliases(String keyType, Principal[] issuers) {
-        X509ExtendedKeyManager delegate = delegate();
-        return delegate == null ? null : delegate.getClientAliases(keyType, issuers);
+        RotatingTlsMaterial.Publication publication = material.currentPublication();
+        X509ExtendedKeyManager delegate = delegateOf(publication.material());
+        if (delegate == null) {
+            return null;
+        }
+        String[] aliases = delegate.getClientAliases(keyType, issuers);
+        if (aliases == null) {
+            return null;
+        }
+        String[] wrapped = new String[aliases.length];
+        for (int i = 0; i < aliases.length; i++) {
+            wrapped[i] = aliases[i] == null
+                ? null : encode(publication.generation(), aliases[i]);
+        }
+        return wrapped;
     }
 
     @Override
     public String chooseClientAlias(String[] keyType, Principal[] issuers, Socket socket) {
-        X509ExtendedKeyManager delegate = delegate();
-        return delegate == null ? null : delegate.chooseClientAlias(keyType, issuers, socket);
+        RotatingTlsMaterial.Publication publication =
+            material.publicationForHandshake(socket);
+        X509ExtendedKeyManager delegate = delegateOf(publication.material());
+        if (delegate == null) {
+            return null;
+        }
+        String alias = delegate.chooseClientAlias(keyType, issuers, socket);
+        return alias == null ? null : encode(publication.generation(), alias);
     }
 
     @Override
@@ -55,10 +108,14 @@ public final class ReloadingKeyManager extends X509ExtendedKeyManager {
 
     @Override
     public String chooseEngineClientAlias(String[] keyType, Principal[] issuers, SSLEngine engine) {
-        X509ExtendedKeyManager delegate = delegate();
-        return delegate == null
-            ? null
-            : delegate.chooseEngineClientAlias(keyType, issuers, engine);
+        RotatingTlsMaterial.Publication publication =
+            material.publicationForHandshake(engine);
+        X509ExtendedKeyManager delegate = delegateOf(publication.material());
+        if (delegate == null) {
+            return null;
+        }
+        String alias = delegate.chooseEngineClientAlias(keyType, issuers, engine);
+        return alias == null ? null : encode(publication.generation(), alias);
     }
 
     @Override
@@ -68,13 +125,23 @@ public final class ReloadingKeyManager extends X509ExtendedKeyManager {
 
     @Override
     public X509Certificate[] getCertificateChain(String alias) {
-        X509ExtendedKeyManager delegate = delegate();
-        return delegate == null ? null : delegate.getCertificateChain(alias);
+        if (alias == null) {
+            return null;
+        }
+        Decoded decoded = decode(alias);
+        X509ExtendedKeyManager delegate = delegateOf(
+            material.materialForGeneration(decoded.generation()));
+        return delegate == null ? null : delegate.getCertificateChain(decoded.alias());
     }
 
     @Override
     public PrivateKey getPrivateKey(String alias) {
-        X509ExtendedKeyManager delegate = delegate();
-        return delegate == null ? null : delegate.getPrivateKey(alias);
+        if (alias == null) {
+            return null;
+        }
+        Decoded decoded = decode(alias);
+        X509ExtendedKeyManager delegate = delegateOf(
+            material.materialForGeneration(decoded.generation()));
+        return delegate == null ? null : delegate.getPrivateKey(decoded.alias());
     }
 }

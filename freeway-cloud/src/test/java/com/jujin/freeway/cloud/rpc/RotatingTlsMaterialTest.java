@@ -1,5 +1,6 @@
 package com.jujin.freeway.cloud.rpc;
 
+import com.jujin.freeway.cloud.rpc.internal.ReloadingKeyManager;
 import com.jujin.freeway.cloud.rpc.internal.RotatingTlsMaterial;
 
 import java.nio.file.Files;
@@ -9,7 +10,9 @@ import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -92,5 +95,35 @@ class RotatingTlsMaterialTest {
         assertThrows(IllegalArgumentException.class, () -> new RotatingTlsMaterial(
             dir.resolve("missing.p12"), PASSWORD, null, null, Duration.ofMillis(50)),
             "a misconfigured path must fail at startup, not on the first call");
+    }
+
+    @Test
+    void chosenAliasKeepsItsMaterialGenerationAcrossRotation(@TempDir Path dir)
+            throws Exception {
+        Path store = keyStore(dir, "a.p12", "CN=first");
+        RotatingTlsMaterial material = new RotatingTlsMaterial(
+            store, PASSWORD, null, null, Duration.ofMillis(50));
+        ReloadingKeyManager keys = new ReloadingKeyManager(material);
+
+        String firstAlias = keys.chooseClientAlias(new String[] {"RSA"}, null, null);
+        assertNotNull(firstAlias, "the keystore holds an RSA client key");
+        String firstSubject = keys.getCertificateChain(firstAlias)[0]
+            .getSubjectX500Principal().getName();
+        assertEquals("CN=first", firstSubject);
+        assertNotNull(keys.getPrivateKey(firstAlias));
+
+        Thread.sleep(60);
+        Files.delete(store);
+        keyStore(dir, "a.p12", "CN=second");
+
+        String secondAlias = keys.chooseClientAlias(new String[] {"RSA"}, null, null);
+        assertEquals("CN=second",
+            keys.getCertificateChain(secondAlias)[0].getSubjectX500Principal().getName(),
+            "a new choice picks up the rotated material");
+        assertEquals("CN=first",
+            keys.getCertificateChain(firstAlias)[0].getSubjectX500Principal().getName(),
+            "the earlier handshake's alias stays pinned to the generation it chose");
+        assertNotNull(keys.getPrivateKey(firstAlias),
+            "private key lookup uses the same pinned generation as its certificate");
     }
 }

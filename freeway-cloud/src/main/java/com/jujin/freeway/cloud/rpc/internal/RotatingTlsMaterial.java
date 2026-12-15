@@ -9,7 +9,11 @@ import java.nio.file.attribute.FileTime;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
@@ -46,14 +50,28 @@ public final class RotatingTlsMaterial {
     /** One consistent read of both files: the managers a handshake may use. */
     public record Material(KeyManager[] keyManagers, TrustManager[] trustManagers, String stamp) {}
 
+    /**
+     * A published material generation. Generations keep a short bounded
+     * history so callbacks belonging to one handshake resolve against the same
+     * key/trust manager pair even if a rotation lands between callbacks.
+     */
+    record Publication(long generation, Material material) {}
+
+    private static final int RETAINED_GENERATIONS = 16;
+
     private final Path keyStorePath;
     private final String keyStorePassword;
     private final Path trustStorePath;      // nullable: JDK default anchors
     private final String trustStorePassword;
     private final long intervalMillis;
     private final Object refreshLock = new Object();
+    private final ConcurrentHashMap<Long, Material> recentGenerations =
+        new ConcurrentHashMap<>();
+    /** Per-handshake generation, weakly keyed by the SSLSocket/SSLEngine. */
+    private final Map<Object, Long> handshakeGenerations =
+        Collections.synchronizedMap(new WeakHashMap<>());
 
-    private volatile Material material;
+    private volatile Publication publication;
     private volatile long lastCheckNanos;
 
     public RotatingTlsMaterial(Path keyStorePath, String keyStorePassword,
@@ -67,7 +85,9 @@ public final class RotatingTlsMaterial {
         // Load once eagerly so a misconfigured path fails at startup, not at the
         // first call — the same fail-fast the static path has.
         try {
-            this.material = load();
+            Material initial = load();
+            this.publication = new Publication(1L, initial);
+            this.recentGenerations.put(1L, initial);
         } catch (GeneralSecurityException | IOException e) {
             throw new IllegalArgumentException(
                 "Failed to build TLS context from " + keyStorePath, e);
@@ -81,7 +101,12 @@ public final class RotatingTlsMaterial {
 
     /** The current material, refreshed at most once per interval. */
     public Material current() {
-        Material snapshot = material;
+        return currentPublication().material();
+    }
+
+    /** The current material together with the generation it was published as. */
+    Publication currentPublication() {
+        Publication snapshot = publication;
         if (intervalMillis <= 0) {
             return snapshot;
         }
@@ -92,14 +117,13 @@ public final class RotatingTlsMaterial {
         synchronized (refreshLock) {
             // Another handshake may have refreshed while this one waited.
             if (System.nanoTime() - lastCheckNanos < intervalMillis * 1_000_000L) {
-                return material;
+                return publication;
             }
             lastCheckNanos = System.nanoTime();
             try {
                 String stamp = stamp();
-                if (!stamp.equals(material.stamp())) {
-                    Material fresh = load();
-                    material = fresh;
+                if (!stamp.equals(publication.material().stamp())) {
+                    publish(load());
                     LOG.info("Outbound TLS material reloaded from {}", keyStorePath);
                 }
             } catch (GeneralSecurityException | IOException e) {
@@ -108,7 +132,68 @@ public final class RotatingTlsMaterial {
                 LOG.warn("Outbound TLS reload skipped, keeping the previous material: {}",
                     e.getMessage());
             }
-            return material;
+            return publication;
+        }
+    }
+
+    /**
+     * The material for one handshake, pinned on first use keyed by the
+     * SSLSocket/SSLEngine so the key manager and trust manager callbacks of
+     * that handshake agree on one generation. A null connection (no handshake
+     * context) falls back to the current generation.
+     */
+    Publication publicationForHandshake(Object connection) {
+        if (connection == null) {
+            return currentPublication();
+        }
+        Long pinned;
+        synchronized (handshakeGenerations) {
+            pinned = handshakeGenerations.get(connection);
+        }
+        if (pinned != null) {
+            Material retained = recentGenerations.get(pinned);
+            if (retained != null) {
+                return new Publication(pinned, retained);
+            }
+        }
+        Publication fresh = currentPublication();
+        synchronized (handshakeGenerations) {
+            Long raced = handshakeGenerations.get(connection);
+            if (raced != null) {
+                Material retained = recentGenerations.get(raced);
+                if (retained != null) {
+                    return new Publication(raced, retained);
+                }
+            }
+            handshakeGenerations.put(connection, fresh.generation());
+        }
+        return fresh;
+    }
+
+    /** The material of a retained generation, or the current one if evicted. */
+    Material materialForGeneration(long generation) {
+        if (generation <= 0) {
+            return current();
+        }
+        Material retained = recentGenerations.get(generation);
+        return retained != null ? retained : current();
+    }
+
+    private void publish(Material fresh) {
+        long generation = publication.generation() + 1;
+        recentGenerations.put(generation, fresh);
+        publication = new Publication(generation, fresh);
+        while (recentGenerations.size() > RETAINED_GENERATIONS) {
+            long oldest = Long.MAX_VALUE;
+            for (Long candidate : recentGenerations.keySet()) {
+                if (candidate != generation && candidate < oldest) {
+                    oldest = candidate;
+                }
+            }
+            if (oldest == Long.MAX_VALUE) {
+                break;
+            }
+            recentGenerations.remove(oldest);
         }
     }
 
