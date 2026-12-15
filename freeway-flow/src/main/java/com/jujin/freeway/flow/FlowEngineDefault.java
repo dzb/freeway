@@ -189,7 +189,7 @@ public final class FlowEngineDefault implements FlowEngine {
         // that never proceeds leaves the graph un-run, which is indistinguish-
         // able from a veto and therefore legal.
         if (!execution.isStopped()) {
-            ExecState.DeadEnd deadEnd = execution.execState().deadEnd();
+            ExecState.DeadEnd deadEnd = execution.execState().deadEnd(graph.id());
             if (deadEnd != null) {
                 throw new FlowException(
                     "Graph '" + graph.id() + "' did not complete: dead end at node '"
@@ -208,8 +208,12 @@ public final class FlowEngineDefault implements FlowEngine {
                 );
             }
             // Completed run: drop flow-scoped subscriptions so a reused
-            // context cannot carry this run's subscribers into the next.
-            execution.context().eventBus().clear();
+            // context cannot carry this run's subscribers into the next. A
+            // sub-graph shares its caller's context and bus; clearing here
+            // would wipe the parent's live subscriptions mid-run.
+            if (!execution.isSubgraphExecution()) {
+                execution.context().eventBus().clear();
+            }
         }
     }
 

@@ -634,6 +634,67 @@ class FlowEngineTest {
     }
 
     @Test
+    void subgraphCompletionDoesNotClearParentSubscriptions() {
+        var received = new ArrayList<String>();
+        FlowEngine engine = newEngine(driverResolving(Map.of(
+            "subscribe", (TaskHandler) (ctx, node) ->
+                ctx.eventBus().subscribe("parent.topic", e -> received.add((String) e)),
+            "publish", (TaskHandler) (ctx, node) ->
+                ctx.eventBus().publish("parent.topic", "after-child")
+        ), null));
+        Graph child = GraphSpec.create("child-bus", spec -> {
+            spec.entry("cs");
+            spec.addStart("cs").linkTo("ce");
+            spec.addEnd("ce");
+        }).create();
+        Graph parent = GraphSpec.create("parent-bus", spec -> {
+            spec.entry("s");
+            spec.addStart("s").linkTo("sub");
+            spec.addActivity("sub").task("@subscribe").linkTo("call");
+            spec.addActivity("call").task("#child-bus").linkTo("pub");
+            spec.addActivity("pub").task("@publish").linkTo("e");
+            spec.addEnd("e");
+        }).create();
+        engine.load(child);
+        engine.load(parent);
+        engine.run("parent-bus", FlowContext.of());
+        assertEquals(List.of("after-child"), received,
+            "a child completion must not wipe the parent's live subscriptions");
+    }
+
+    @Test
+    void parentProvisionalDeadEndDoesNotFailASubgraph() {
+        ExecState state = new ExecState();
+        Graph parent = GraphSpec.create("parent-de", spec -> {
+            spec.entry("s"); spec.addStart("s").linkTo("e"); spec.addEnd("e");
+        }).create();
+        Graph child = GraphSpec.create("child-de", spec -> {
+            spec.entry("s"); spec.addStart("s").linkTo("e"); spec.addEnd("e");
+        }).create();
+        state.deadEnd(parent, "join");
+        assertNull(state.deadEnd("child-de"));
+        assertNotNull(state.deadEnd("parent-de"));
+    }
+
+    @Test
+    void bigNumberComparisonKeepsExactPrecision() {
+        assertTrue(ExprEvaluator.evalCondition("a > b", Map.of(
+            "a", new java.math.BigDecimal("9007199254740993"),
+            "b", new java.math.BigDecimal("9007199254740992"))));
+        assertTrue(ExprEvaluator.evalCondition("a > b", Map.of(
+            "a", new java.math.BigInteger("9007199254740993"),
+            "b", new java.math.BigInteger("9007199254740992"))));
+    }
+
+    @Test
+    void stepperDoesNotOverflowNearIntegerBounds() {
+        var stepper = new Stepper(Integer.MIN_VALUE + 1, Integer.MIN_VALUE + 5, 10);
+        assertTrue(stepper.hasNext());
+        assertEquals(Integer.MIN_VALUE + 1, stepper.next());
+        assertFalse(stepper.hasNext());
+    }
+
+    @Test
     void evaluationCopyKeepsExecState() {
         FlowEngine engine = FlowEngine.create();
         Graph graph = graphWithDriver("default");

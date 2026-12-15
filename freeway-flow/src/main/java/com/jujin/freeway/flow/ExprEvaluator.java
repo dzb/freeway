@@ -445,6 +445,21 @@ public final class ExprEvaluator {
         if (a instanceof Float fa && b instanceof Float fb) {
             return Float.compare(fa, fb);
         }
+        if (a instanceof java.math.BigDecimal || b instanceof java.math.BigDecimal
+                || a instanceof java.math.BigInteger || b instanceof java.math.BigInteger) {
+            // Wide/exact number types must not be compared through double:
+            // 9007199254740993 and 9007199254740992 collapse to one double,
+            // and decimal scales lose precision.
+            try {
+                java.math.BigDecimal left = a instanceof java.math.BigDecimal bd
+                    ? bd : new java.math.BigDecimal(a.toString());
+                java.math.BigDecimal right = b instanceof java.math.BigDecimal bd
+                    ? bd : new java.math.BigDecimal(b.toString());
+                return left.compareTo(right);
+            } catch (NumberFormatException ignored) {
+                // NaN/Infinity from a floating operand — use the double path.
+            }
+        }
         return Double.compare(a.doubleValue(), b.doubleValue());
     }
 

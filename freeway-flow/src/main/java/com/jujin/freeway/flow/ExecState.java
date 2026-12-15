@@ -59,12 +59,18 @@ final class ExecState {
     }
 
     /**
-     * First recorded dead-end of this evaluation, or {@code null} when the
-     * execution completed without getting stuck. No reset is needed at eval
-     * start: a fresh instance is created per top-level evaluation.
+     * First recorded dead-end in the given graph, or {@code null} when that
+     * graph completed without getting stuck. Filtering by graph keeps a
+     * parent's provisional join marker out of a sub-graph's completion check
+     * (and vice versa) while both share the execution state.
      */
-    public DeadEnd deadEnd() {
-        return deadEnds.isEmpty() ? null : deadEnds.iterator().next();
+    public DeadEnd deadEnd(String graphId) {
+        for (DeadEnd deadEnd : deadEnds) {
+            if (deadEnd.graphId().equals(graphId)) {
+                return deadEnd;
+            }
+        }
+        return null;
     }
 
     // --- join counters ---

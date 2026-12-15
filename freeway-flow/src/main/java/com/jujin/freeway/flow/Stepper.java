@@ -78,8 +78,11 @@ final class Stepper implements Iterator<Integer> {
 
         int result = nextValue;
 
-        if (nextValue < end - step) {
-            nextValue += step;
+        // Compare in long space: end - step overflows for negative ends with
+        // a large step, which made hasNext true past the exclusive bound.
+        long candidate = (long) nextValue + step;
+        if (candidate < end) {
+            nextValue = (int) candidate;
         } else {
             hasMore = false;
         }
