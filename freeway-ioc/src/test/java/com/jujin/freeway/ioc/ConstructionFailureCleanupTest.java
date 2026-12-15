@@ -293,6 +293,76 @@ class ConstructionFailureCleanupTest {
     }
 
     @Test
+    void middleInitializationFailureDuringOuterConstructorResolutionLeavesNoOuterInstance() {
+        Container container = Freeway.create(binder -> {
+            binder.bind(Leaf.class).to(Leaf.class);
+            binder.bind(MiddleFailure.class).to(MiddleFailure.class);
+            binder.bind(ConstructorOuter.class).to(ConstructorOuter.class);
+        });
+
+        RuntimeException ex = assertThrows(RuntimeException.class,
+            () -> container.get(ConstructorOuter.class));
+        assertTrue(rootMessage(ex).contains("middle init boom"), rootMessage(ex));
+        assertEquals(List.of(
+            "leaf-construct", "middle-construct", "middle-post",
+            "middle-pre", "middle-close"), events,
+            "constructor arguments resolve before outer construction: no outer instance exists,"
+                + " the failed middle is cleaned, and the leaf is untouched");
+        assertNotNull(container.get(Leaf.class), "the leaf stays cached under its own binding");
+        container.close();
+        assertEquals(List.of(
+            "leaf-construct", "middle-construct", "middle-post",
+            "middle-pre", "middle-close", "leaf-pre", "leaf-close"), events);
+    }
+
+    @Test
+    void middleInitializationFailureDuringOuterFieldInjectionTearsDownConstructedOuter() {
+        Container container = Freeway.create(binder -> {
+            binder.bind(Leaf.class).to(Leaf.class);
+            binder.bind(MiddleFailure.class).to(MiddleFailure.class);
+            binder.bind(FieldOuter.class).to(FieldOuter.class);
+        });
+
+        RuntimeException ex = assertThrows(RuntimeException.class,
+            () -> container.get(FieldOuter.class));
+        assertTrue(rootMessage(ex).contains("middle init boom"), rootMessage(ex));
+        assertEquals(List.of(
+            "outer-construct",
+            "leaf-construct", "middle-construct", "middle-post", "middle-pre", "middle-close",
+            "outer-pre", "outer-close"), events,
+            "the outer instance already exists when field resolution fails, so it is torn down"
+                + " after the failed middle while the leaf stays owned");
+        container.close();
+        assertEquals(List.of(
+            "outer-construct",
+            "leaf-construct", "middle-construct", "middle-post", "middle-pre", "middle-close",
+            "outer-pre", "outer-close", "leaf-pre", "leaf-close"), events);
+    }
+
+    @Test
+    void middleInitializationFailureDuringOuterPostConstructTearsDownOuter() {
+        Container container = Freeway.create(binder -> {
+            binder.bind(Leaf.class).to(Leaf.class);
+            binder.bind(MiddleFailure.class).to(MiddleFailure.class);
+            binder.bind(PostConstructOuter.class).to(c -> new PostConstructOuter(c));
+        });
+
+        RuntimeException ex = assertThrows(RuntimeException.class,
+            () -> container.get(PostConstructOuter.class));
+        assertTrue(rootMessage(ex).contains("middle init boom"), rootMessage(ex));
+        assertEquals(List.of(
+            "outer-construct", "outer-post-start",
+            "leaf-construct", "middle-construct", "middle-post", "middle-pre", "middle-close",
+            "outer-pre", "outer-close"), events,
+            "outer @PostConstruct failed after resolving the middle, so outer is torn down too");
+        container.close();
+        assertEquals(List.of(
+            "outer-construct", "outer-post-start",
+            "leaf-construct", "middle-construct", "middle-post", "middle-pre", "middle-close",
+            "outer-pre", "outer-close", "leaf-pre", "leaf-close"), events);
+    }
+
+    @Test
     void containerCreateFailureAfterConstructionRunsNoLifecycleCleanup() {
         Container container = Freeway.create();
         assertThrows(RuntimeException.class,
@@ -576,6 +646,100 @@ class ConstructionFailureCleanupTest {
             events.add("outer-pre-start");
             container.get(NestedFailureUnderCleanup.class);
             events.add("outer-pre-end");
+        }
+
+        @Override
+        public void close() {
+            events.add("outer-close");
+        }
+    }
+
+    static class Leaf implements AutoCloseable {
+        Leaf() {
+            events.add("leaf-construct");
+        }
+
+        @PreDestroy
+        void destroy() {
+            events.add("leaf-pre");
+        }
+
+        @Override
+        public void close() {
+            events.add("leaf-close");
+        }
+    }
+
+    static class MiddleFailure implements AutoCloseable {
+        MiddleFailure(Leaf leaf) {
+            events.add("middle-construct");
+        }
+
+        @PostConstruct
+        void init() {
+            events.add("middle-post");
+            throw new IllegalStateException("middle init boom");
+        }
+
+        @PreDestroy
+        void destroy() {
+            events.add("middle-pre");
+        }
+
+        @Override
+        public void close() {
+            events.add("middle-close");
+        }
+    }
+
+    static class ConstructorOuter {
+        ConstructorOuter(MiddleFailure middle) {
+            events.add("outer-construct");
+        }
+    }
+
+    static class FieldOuter implements AutoCloseable {
+        @Inject
+        MiddleFailure middle;
+
+        FieldOuter() {
+            events.add("outer-construct");
+        }
+
+        @PostConstruct
+        void init() {
+            events.add("outer-post");
+        }
+
+        @PreDestroy
+        void destroy() {
+            events.add("outer-pre");
+        }
+
+        @Override
+        public void close() {
+            events.add("outer-close");
+        }
+    }
+
+    static class PostConstructOuter implements AutoCloseable {
+        private final Container container;
+
+        PostConstructOuter(Container container) {
+            this.container = container;
+            events.add("outer-construct");
+        }
+
+        @PostConstruct
+        void init() {
+            events.add("outer-post-start");
+            container.get(MiddleFailure.class);
+            events.add("outer-post-end");
+        }
+
+        @PreDestroy
+        void destroy() {
+            events.add("outer-pre");
         }
 
         @Override
