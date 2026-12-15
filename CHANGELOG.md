@@ -13,7 +13,18 @@ All notable changes to Freeway will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.5] - 2026-12-15
+
+### Changed
+
+- **Jeno toolchain policy**: the repository and CI no longer pin a Jeno
+  version; CI compares the installed CLI with the latest release metadata and
+  runs the latest installer only when Jeno is missing or outdated
+  (`ci/install-jeno.sh`). Build metadata and toolchain inspection are
+  documented in `docs/README.md`.
+- **Jeno build metadata documentation**: `jeno --json build` is the
+  machine-readable build result; `META-INF/jeno/version.properties` is
+  generated per module; Jeno has no `build-info` subcommand.
 
 ### Fixed
 
@@ -5530,7 +5541,8 @@ Behaviour changes (no call sites need changing, but worth knowing):
 - **freeway-db** — JDBC data access with ORM, connection pooling, transactions, and query builder with named parameters and collection expansion.
 - Extension adapters (robaho, undertow, jetty, hikari, kafka) available in [freeway-ext](https://github.com/dzb/freeway-ext).
 
-[Unreleased]: https://github.com/dzb/freeway/compare/v2.0.4...HEAD
+[Unreleased]: https://github.com/dzb/freeway/compare/v2.0.5...HEAD
+[2.0.5]: https://github.com/dzb/freeway/compare/v2.0.4...v2.0.5
 [2.0.4]: https://github.com/dzb/freeway/compare/v2.0.3...v2.0.4
 [2.0.3]: https://github.com/dzb/freeway/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/dzb/freeway/compare/v2.0.1...v2.0.2
