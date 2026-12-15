@@ -10,6 +10,8 @@ import com.jujin.freeway.ioc.extension.Ordering;
 import com.jujin.freeway.ioc.symbol.SymbolProvider;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -282,7 +284,13 @@ final class ContributionStore {
             if (entry.initialize != null) {
                 entry.initialize.accept(entry.value);
             }
+            initialized.add(entry.value);
         }
+    }
+
+    /** Whether this container already initialized {@code instance} as a contribution. */
+    boolean ownsInitialized(Object instance) {
+        return initialized.contains(instance);
     }
 
     /** Closes the contribution window after composition. */
@@ -295,6 +303,9 @@ final class ContributionStore {
 
     /** Instances this registry constructed; handed to the container shutdown drain. */
     private final List<Object> constructed = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** Contribution instances that completed initialization. */
+    private final Set<Object> initialized =
+        Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
 
     /** Immutable snapshot for {@link Shutdown}; ownership stays with the container lifecycle. */
     List<Object> constructedTargets() {

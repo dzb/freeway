@@ -72,7 +72,7 @@ final class Lifecycle {
             if (found != null) {
                 if (result == null) {
                     result = found;
-                } else if (result.getName().equals(found.getName())) {
+                } else if (overrides(result, found)) {
                     // The subclass overrides the parent's method (both are
                     // zero-parameter void by the validation above): run the
                     // subclass's once, never the parent's — matching Java
@@ -80,9 +80,10 @@ final class Lifecycle {
                     continue;
                 } else {
                     // A parent and a child each declare a lifecycle method
-                    // with a different name. Silently picking one would skip
-                    // the other's cleanup/init — fail loudly instead and let
-                    // the user merge them.
+                    // that are distinct (different names, or a same-named
+                    // private/package-private method that Java does not
+                    // override). Silently picking one would skip the other's
+                    // cleanup/init — fail loudly instead.
                     throw new IllegalArgumentException(
                         "Multiple @" + annotationType.getSimpleName()
                             + " methods found in the type hierarchy of " + clazz.getName()
@@ -94,6 +95,28 @@ final class Lifecycle {
             }
         }
         return result;
+    }
+
+    /**
+     * Whether {@code child} really overrides {@code parent} under Java's
+     * visibility rules. Two same-named annotated methods are not one method
+     * when the parent is private or package-private in another package, so
+     * skipping the parent on name alone would silently drop its callback.
+     */
+    private static boolean overrides(Method child, Method parent) {
+        if (!child.getName().equals(parent.getName())) {
+            return false;
+        }
+        int parentModifiers = parent.getModifiers();
+        if (Modifier.isPrivate(parentModifiers) || Modifier.isPrivate(child.getModifiers())) {
+            return false;
+        }
+        if (Modifier.isPublic(parentModifiers) || Modifier.isProtected(parentModifiers)) {
+            return true;
+        }
+        // Package-private parent: an override exists only from the same package.
+        return child.getDeclaringClass().getPackageName()
+            .equals(parent.getDeclaringClass().getPackageName());
     }
 
     private record LifecyclePlan(MethodHandle postConstruct, MethodHandle preDestroy) {

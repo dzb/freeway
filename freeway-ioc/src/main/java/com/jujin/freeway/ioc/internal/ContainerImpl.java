@@ -24,9 +24,11 @@ import com.jujin.freeway.ioc.symbol.SymbolProvider;
 import com.jujin.freeway.ioc.symbol.SymbolSource;
 
 import java.lang.annotation.Annotation;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
@@ -45,6 +47,9 @@ public final class ContainerImpl implements Container {
     private final Object closeLock = new Object();
     /** True while the elected close pass is in progress; guarded by closeLock. */
     private boolean closing;
+    /** Instances already torn down when their initialization failed. */
+    private final Set<Object> destroyedOnFailure =
+        Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
     private final BindingIndex bindingIndex = new BindingIndex();
     private final MarkerIndex markerIndex = new MarkerIndex();
     private final CoercerDefault coercer;
@@ -171,13 +176,36 @@ public final class ContainerImpl implements Container {
         // that seal do its field injection and @PostConstruct run. A service
         // realized from a field-injection chain therefore sees the complete
         // extension view, never the prefix that happened to be drained.
-        new BinderImpl(this, contributions).load(moduleTree);
-        contributions.constructConfig();
-        contributions.initializeConfig();
-        contributions.constructEntries();
-        contributions.seal();
-        contributions.initializeEntries();
+        try {
+            new BinderImpl(this, contributions).load(moduleTree);
+            contributions.constructConfig();
+            contributions.initializeConfig();
+            contributions.constructEntries();
+            contributions.seal();
+            contributions.initializeEntries();
+        } catch (RuntimeException | Error ex) {
+            destroyCompositionFailure(ex);
+            throw ex;
+        }
         LOG.info("Loaded {} module(s):\n{}", moduleTree.bindOrder().size(), moduleTree.render());
+    }
+
+    /**
+     * Composition failed before the container was handed to its caller. Tear
+     * down every instance the container had already constructed or realized so
+     * a failed startup does not leak resources; an instance whose own
+     * initialization failure was already cleaned up is skipped by identity.
+     */
+    private void destroyCompositionFailure(Throwable primary) {
+        Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<Object> candidates = new ArrayList<>(contributions.constructedTargets());
+        candidates.addAll(serviceRuntime.targets().values());
+        for (Object target : candidates) {
+            if (target == null || !seen.add(target) || destroyedOnFailure.contains(target)) {
+                continue;
+            }
+            Shutdown.destroyFailedInitialization(target, primary);
+        }
     }
 
     BindingIndex bindingIndex() {
@@ -450,21 +478,30 @@ public final class ContainerImpl implements Container {
      * container.
      * </p>
      *
-     * <p>Field injection stays unconditional: it is assignment, so re-running
-     * it is harmless, and skipping it would be a real behaviour change for a
-     * caller that re-initializes on purpose. Only {@code @PostConstruct} is
-     * guarded, because only it is a one-shot side effect (opening a
-     * connection, registering a callback, starting a thread).
+     * <p>Field injection stays unconditional for a fresh instance: it is
+     * assignment, so re-running it is harmless, and skipping it would be a
+     * real behaviour change for a caller that re-initializes on purpose. Only
+     * {@code @PostConstruct} is guarded, because only it is a one-shot side
+     * effect (opening a connection, registering a callback, starting a
+     * thread).
      * </p>
      *
-     * <p>The guard is scoped to one realization, not to the instance: two
-     * bindings handed the same instance (a shared provider value, a memoized
-     * PROTOTYPE provider) realize it twice and post-construct it twice. Each
-     * realization is a managed lifecycle of its own, and neither knows about
-     * the other.
+     * <p>An instance already published as a singleton target (for example a
+     * provider returning {@code c.get(Impl.class)}) or already initialized as
+     * a contribution is skipped entirely: it has one lifecycle, and
+     * re-injecting or post-constructing it again would double the callback
+     * while {@link Shutdown} still destroys the identity once.
      * </p>
      */
     void initialize(Object instance, BindingImpl<?> owner) {
+        // A provider may return an instance this container already realized
+        // (c -> c.get(Impl.class)) or a contribution it already initialized.
+        // That instance owns one lifecycle: re-running field injection and
+        // @PostConstruct would double the callback while Shutdown still
+        // destroys the identity once.
+        if (serviceRuntime.ownsTarget(instance) || contributions.ownsInitialized(instance)) {
+            return;
+        }
         try {
             injectResolver.injectFields(instance, owner);
             if (claimPostConstruct(instance)) {
@@ -478,8 +515,9 @@ public final class ContainerImpl implements Container {
             // that aliases an already-published singleton leaves that live
             // target with its existing owner — a failed second realization must
             // not close the object another binding is still serving.
-            if (!serviceRuntime.ownsTarget(instance)) {
+            if (!serviceRuntime.ownsTarget(instance) && !contributions.ownsInitialized(instance)) {
                 Shutdown.destroyFailedInitialization(instance, ex);
+                destroyedOnFailure.add(instance);
             }
             throw ex;
         }

@@ -267,7 +267,7 @@ class ConstructionFailureCleanupTest {
     }
 
     @Test
-    void failingAliasInitializationDoesNotDestroyAnAlreadyPublishedTarget() {
+    void aliasingAnAlreadyPublishedTargetReusesItsInitialization() {
         SharedBean shared = new SharedBean();
         Container container = Freeway.create(binder -> {
             binder.bind(SharedBean.class).id("first").to(c -> shared);
@@ -277,19 +277,48 @@ class ConstructionFailureCleanupTest {
         assertTrue(container.get(SharedBean.class, "first") == shared);
         events.clear();
 
-        assertThrows(RuntimeException.class,
-            () -> container.get(SharedBean.class, "second"));
+        assertTrue(container.get(SharedBean.class, "second") == shared,
+            "the second binding resolves to the same live target");
         assertEquals(0, shared.preCount,
-            "a failed second realization must not destroy the live target owned by the first");
+            "the live target must not be destroyed while another binding serves it");
         assertEquals(0, shared.closeCount);
-        assertEquals(List.of("shared-post-2"), events);
-        assertTrue(container.get(SharedBean.class, "first") == shared,
-            "the first binding still serves its live instance");
+        assertEquals(List.of(), events,
+            "an already-published target is not re-initialized: one instance, one lifecycle");
 
         container.close();
         assertEquals(1, shared.preCount, "the shared target is destroyed exactly once at close");
         assertEquals(1, shared.closeCount);
-        assertEquals(List.of("shared-post-2", "shared-pre", "shared-close"), events);
+        assertEquals(List.of("shared-pre", "shared-close"), events);
+    }
+
+    @Test
+    void compositionFailureTearsDownAlreadyConstructedContributions() {
+        RuntimeException ex = assertThrows(RuntimeException.class,
+            () -> Freeway.create(binder -> {
+                binder.contribute(AutoCloseable.class).addDeferred("first", c -> new Leaf());
+                binder.contribute(AutoCloseable.class).addDeferred("second", c -> {
+                    throw new IllegalStateException("composition boom");
+                });
+            }));
+        assertTrue(rootMessage(ex).contains("composition boom"), rootMessage(ex));
+        assertEquals(List.of("leaf-construct", "leaf-pre", "leaf-close"), events,
+            "an earlier constructed contribution is torn down when later composition fails");
+    }
+
+    @Test
+    void compositionInitializationFailureTearsDownEarlierContributionsOnce() {
+        RuntimeException ex = assertThrows(RuntimeException.class,
+            () -> Freeway.create(binder -> {
+                binder.contribute(AutoCloseable.class).addDeferred("first", c -> new Leaf());
+                binder.contribute(AutoCloseable.class)
+                    .addDeferred("second", c -> new CompositionInitFailure());
+            }));
+        assertTrue(rootMessage(ex).contains("composition init boom"), rootMessage(ex));
+        assertEquals(List.of(
+            "leaf-construct", "bad-construct", "bad-post", "bad-pre", "bad-close",
+            "leaf-pre", "leaf-close"), events,
+            "the failing contribution is torn down once at its failure, then the previously"
+                + " initialized one is torn down during composition cleanup");
     }
 
     @Test
@@ -791,6 +820,28 @@ class ConstructionFailureCleanupTest {
             if (cleanupFails) {
                 throw new AssertionError("close boom");
             }
+        }
+    }
+
+    static class CompositionInitFailure implements AutoCloseable {
+        CompositionInitFailure() {
+            events.add("bad-construct");
+        }
+
+        @PostConstruct
+        void init() {
+            events.add("bad-post");
+            throw new IllegalStateException("composition init boom");
+        }
+
+        @PreDestroy
+        void destroy() {
+            events.add("bad-pre");
+        }
+
+        @Override
+        public void close() {
+            events.add("bad-close");
         }
     }
 

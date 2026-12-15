@@ -110,6 +110,23 @@ class SingleInitializationTest {
     }
 
     @Test
+    void providerReturningAnAlreadyManagedSingletonInitializesOnce() {
+        CountingGreeter.POST_CONSTRUCT.set(0);
+        CountingGreeter.PRE_DESTROY.set(0);
+
+        try (Container container = Freeway.create(binder -> {
+            binder.bind(CountingGreeter.class);
+            binder.bind(Greeter.class).to(c -> c.get(CountingGreeter.class));
+        })) {
+            assertEquals("hello", container.get(Greeter.class).greet());
+            assertEquals(1, CountingGreeter.POST_CONSTRUCT.get(),
+                "a provider returning c.get(Impl.class) must not post-construct the"
+                    + " already-managed singleton a second time");
+        }
+        assertEquals(1, CountingGreeter.PRE_DESTROY.get());
+    }
+
+    @Test
     void providerReturningAFreshInstanceInitializesOnce() {
         CountingGreeter.POST_CONSTRUCT.set(0);
 

@@ -180,6 +180,31 @@ class LifecycleCallbackTest {
     }
 
     @Test
+    void sameNamedPrivateLifecycleMethodsAreNotTreatedAsOverrides() {
+        Container container = Freeway.create(binder ->
+            binder.bind(PrivateLifecycleChild.class).to(PrivateLifecycleChild.class));
+
+        RuntimeException ex = assertThrows(RuntimeException.class,
+            () -> container.get(PrivateLifecycleChild.class));
+        assertInstanceOf(IllegalArgumentException.class, ex.getCause());
+        assertTrue(ex.getCause().getMessage().contains("Multiple @PreDestroy methods"),
+            "a private parent and child method with the same name are two distinct"
+                + " callbacks, not an override: " + ex.getCause().getMessage());
+    }
+
+    static class PrivateLifecycleParent {
+        @PreDestroy
+        private void cleanup() {
+        }
+    }
+
+    static class PrivateLifecycleChild extends PrivateLifecycleParent {
+        @PreDestroy
+        private void cleanup() {
+        }
+    }
+
+    @Test
     void capturedInstanceProviderGetsFullLifecycle() {
         // A singleton provider returning a pre-built instance must run the
         // same lifecycle as every other binding: field injection,
