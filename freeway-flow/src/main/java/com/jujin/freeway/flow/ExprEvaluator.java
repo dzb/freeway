@@ -1,5 +1,6 @@
 package com.jujin.freeway.flow;
 
+import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -442,25 +443,42 @@ public final class ExprEvaluator {
             if (b instanceof Integer ib) return Integer.compare(ia, ib);
             if (b instanceof Long lb) return Long.compare(ia.longValue(), lb);
         }
-        if (a instanceof Float fa && b instanceof Float fb) {
-            return Float.compare(fa, fb);
-        }
-        if (a instanceof java.math.BigDecimal || b instanceof java.math.BigDecimal
-                || a instanceof java.math.BigInteger || b instanceof java.math.BigInteger) {
-            // Wide/exact number types must not be compared through double:
-            // 9007199254740993 and 9007199254740992 collapse to one double,
-            // and decimal scales lose precision.
-            try {
-                java.math.BigDecimal left = a instanceof java.math.BigDecimal bd
-                    ? bd : new java.math.BigDecimal(a.toString());
-                java.math.BigDecimal right = b instanceof java.math.BigDecimal bd
-                    ? bd : new java.math.BigDecimal(b.toString());
-                return left.compareTo(right);
-            } catch (NumberFormatException ignored) {
-                // NaN/Infinity from a floating operand — use the double path.
+        if (isFloating(a) && isFloating(b)) {
+            if (a instanceof Float fa && b instanceof Float fb) {
+                return Float.compare(fa, fb);
             }
+            return Double.compare(a.doubleValue(), b.doubleValue());
+        }
+        // Exact decimal comparison for integral/decimal values and for mixed
+        // integral/floating operands: 9007199254740993L and 9007199254740992.0
+        // must not collapse through double.
+        BigDecimal left = exactDecimal(a);
+        BigDecimal right = exactDecimal(b);
+        if (left != null && right != null) {
+            return left.compareTo(right);
         }
         return Double.compare(a.doubleValue(), b.doubleValue());
+    }
+
+    private static boolean isFloating(Number n) {
+        return n instanceof Float || n instanceof Double;
+    }
+
+    private static BigDecimal exactDecimal(Number n) {
+        if (n instanceof BigDecimal bd) {
+            return bd;
+        }
+        if (n instanceof Float f) {
+            return Float.isFinite(f) ? new BigDecimal(Float.toString(f)) : null;
+        }
+        if (n instanceof Double d) {
+            return Double.isFinite(d) ? BigDecimal.valueOf(d) : null;
+        }
+        try {
+            return new BigDecimal(n.toString());
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
     }
 
     /**

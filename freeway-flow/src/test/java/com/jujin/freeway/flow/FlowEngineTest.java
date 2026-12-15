@@ -684,6 +684,93 @@ class FlowEngineTest {
         assertTrue(ExprEvaluator.evalCondition("a > b", Map.of(
             "a", new java.math.BigInteger("9007199254740993"),
             "b", new java.math.BigInteger("9007199254740992"))));
+        assertTrue(ExprEvaluator.evalCondition("a > b",
+            Map.<String, Object>of("a", 9007199254740993L, "b", 9007199254740992.0)));
+        assertFalse(ExprEvaluator.evalCondition("a == b",
+            Map.<String, Object>of("a", 9007199254740993L, "b", 9007199254740992.0)));
+    }
+
+    @Test
+    void loopWithInputFromItsOwnDataRunsForEachItem() {
+        var bodyCount = new AtomicInteger(0);
+        FlowEngine engine = newEngine(tasksRun(node -> {
+            if ("body".equals(node.id())) bodyCount.incrementAndGet();
+        }));
+        Graph g = GraphSpec.create("loopdata", spec -> {
+            spec.entry("l");
+            spec.addLoop("l").putMetadata("$for", "item")
+                .putMetadata("$in", "items")
+                .data(Map.of("items", List.of(1, 2, 3)))
+                .task("@noop").linkTo("body");
+            spec.addActivity("body").task("@dummy").linkTo("e");
+            spec.addEnd("e");
+        }).create();
+        engine.load(g);
+        engine.run("loopdata", FlowContext.of());
+        assertEquals(3, bodyCount.get(),
+            "the LOOP node's data must be applied before $in is resolved");
+    }
+
+    @Test
+    void parallelBranchesReachingCompletedLoopStillSkipIt() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            var loopTaskCount = new AtomicInteger(0);
+            var bodyCount = new AtomicInteger(0);
+            FlowEngine engine = concurrentEngine(executor, node -> {
+                if ("l".equals(node.id())) loopTaskCount.incrementAndGet();
+                if ("body".equals(node.id())) bodyCount.incrementAndGet();
+            });
+            Graph g = GraphSpec.create("parloopdone", spec -> {
+                spec.entry("s");
+                spec.addStart("s").linkTo("p");
+                spec.addParallel("p").task("@noop").linkTo("a").linkTo("b");
+                spec.addActivity("a").task("@dummy").linkTo("l");
+                spec.addActivity("b").task("@dummy").linkTo("l");
+                spec.addLoop("l").putMetadata("$for", "item")
+                    .putMetadata("$in", List.of(1, 2, 3))
+                    .task("@loopTask").linkTo("body");
+                spec.addActivity("body").task("@dummy").linkTo("e");
+                spec.addEnd("e");
+            }).create();
+            engine.load(g);
+            engine.run("parloopdone", FlowContext.of());
+            assertEquals(1, loopTaskCount.get(),
+                "a branch arriving after the completed loop must still skip it");
+            assertEquals(3, bodyCount.get());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void parallelBranchesWithEmptyLoopInputStillClaimLoopOnce() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            var loopTaskCount = new AtomicInteger(0);
+            FlowEngine engine = concurrentEngine(executor, node -> {
+                if ("l".equals(node.id())) loopTaskCount.incrementAndGet();
+            });
+            Graph g = GraphSpec.create("parloopempty", spec -> {
+                spec.entry("s");
+                spec.addStart("s").linkTo("p");
+                spec.addParallel("p").task("@noop").linkTo("a").linkTo("b");
+                spec.addActivity("a").task("@dummy").linkTo("l");
+                spec.addActivity("b").task("@dummy").linkTo("l");
+                spec.addLoop("l").putMetadata("$for", "item")
+                    .putMetadata("$in", List.of())
+                    .task("@loopTask").linkTo("body");
+                spec.addActivity("body").task("@dummy").linkTo("e");
+                spec.addEnd("e");
+            }).create();
+            engine.load(g);
+            assertThrows(FlowException.class,
+                () -> engine.run("parloopempty", FlowContext.of()));
+            assertEquals(1, loopTaskCount.get(),
+                "an empty $in is still a claimed loop activation");
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test

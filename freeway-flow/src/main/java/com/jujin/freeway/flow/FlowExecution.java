@@ -70,6 +70,10 @@ public final class FlowExecution {
      * {@link FlowException} at the calling node, not a silent success.
      */
     public void runGraph(Graph graph) {
+        // A new invocation of the child graph gets fresh LOOP claims: a
+        // repeated #graph call must run its loops again, while parallel
+        // branches inside this one invocation still share one claim each.
+        execState.resetLoops(graph);
         FlowExecution subExecution = new FlowExecution(
             graph, engine, engine.driver(graph), context, execState, true);
         engine.run(graph, subExecution);

@@ -654,20 +654,19 @@ public final class FlowEngineDefault implements FlowEngine {
         }
         String forKey = node.metadataAsString("$for");
 
-        ArrayDeque<Iterator<?>> stack = execution.execState().loopStack(node.graph(), node.id());
-        Iterator<?> iterator;
-        synchronized (stack) {
-            // Claim atomically: the "sibling already running this loop" check,
-            // the fresh iterator and the push happen under one monitor, so two
-            // branches reaching this node cannot both run the body — later
-            // arrivals skip the whole node. An exhausted iterator left by a
-            // completed run is popped first, re-arming a sequential re-entry.
-            if (loopBusy(stack)) return;
-            iterator = loopIterator(execution, node);
-            stack.push(iterator);
+        if (!execution.execState().claimLoop(node.graph(), node.id())) {
+            // Claim atomically: a sibling branch converging on this loop — even
+            // if it arrives after the first branch finished, or when $in is an
+            // empty iterator — skips the whole node.
+            return;
         }
 
         if (!taskExec(execution, node)) return;
+
+        // Resolve $in after node data/task has run, matching the node order
+        // (data is written before the task, and the task may populate the key
+        // named by $in).
+        Iterator<?> iterator = loopIterator(execution, node);
 
         // Guard against unbounded iteration: a misconfigured $in (e.g. a
         // multi-million-element collection) would otherwise spin here forever.
@@ -688,8 +687,10 @@ public final class FlowEngineDefault implements FlowEngine {
             execution.context().put(forKey, iterator.next());
             // A new iteration re-enters the body: join counters (and their
             // provisional dead-ends) left by the previous iteration must not
-            // leak into this one.
+            // leak into this one, and nested LOOPs are re-armed for the next
+            // enclosing iteration.
             resetLoopBodyJoins(execution, node);
+            resetNestedLoops(execution, node);
             // The body runs to completion per iteration (a nested walk per
             // matched link), not round-robin across iterations.
             List<Node> body = new ArrayList<>();
@@ -707,16 +708,6 @@ public final class FlowEngineDefault implements FlowEngine {
                 walk(execution, member);
             }
         }
-    }
-
-    /** True when the loop's top iterator still has items — caller holds the monitor. */
-    private static boolean loopBusy(ArrayDeque<Iterator<?>> stack) {
-        Iterator<?> top = stack.peek();
-        if (top != null) {
-            if (top.hasNext()) return true;
-            stack.pop();
-        }
-        return false;
     }
 
     /**
@@ -775,6 +766,34 @@ public final class FlowEngineDefault implements FlowEngine {
      * reachable from the LOOP node's outgoing links — the gateways executed
      * inside each iteration of the body.
      */
+    private void resetNestedLoops(FlowExecution execution, Node loopNode) {
+        List<String> nested = execution.execState().loopBodyLoops(
+            loopNode.graph(), loopNode.id(), () -> loopBodyLoops(loopNode));
+        Graph graph = loopNode.graph();
+        for (String loopId : nested) {
+            execution.execState().resetLoop(graph, loopId);
+        }
+    }
+
+    /** Nested iterating LOOP nodes reachable from this LOOP's body. */
+    private static List<String> loopBodyLoops(Node loopNode) {
+        List<String> loops = new ArrayList<>();
+        Set<String> visited = new HashSet<>();
+        ArrayDeque<Node> queue = new ArrayDeque<>();
+        for (Link link : loopNode.nextLinks()) queue.add(link.nextNode());
+        while (!queue.isEmpty()) {
+            Node n = queue.poll();
+            if (!visited.add(n.id())) continue;
+            if (n == loopNode) continue;
+            if (n.type() == NodeType.END) continue;
+            if (n.type() == NodeType.LOOP && n.iterates()) {
+                loops.add(n.id());
+            }
+            for (Link link : n.nextLinks()) queue.add(link.nextNode());
+        }
+        return loops;
+    }
+
     private static List<String> loopBodyJoins(Node loopNode) {
         Graph graph = loopNode.graph();
         List<String> joins = new ArrayList<>();

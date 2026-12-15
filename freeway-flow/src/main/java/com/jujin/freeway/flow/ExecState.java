@@ -40,8 +40,10 @@ final class ExecState {
     private final Map<String, Set<String>> skips = new ConcurrentHashMap<>();
     /** Joins whose real arrival was completed by a skip, awaiting their run. */
     private final Set<String> awakened = ConcurrentHashMap.newKeySet();
-    private final Map<String, ArrayDeque<Iterator<?>>> loopStacks = new ConcurrentHashMap<>();
+    private final Map<String, Object> loopLocks = new ConcurrentHashMap<>();
+    private final Set<String> claimedLoops = ConcurrentHashMap.newKeySet();
     private final Map<String, List<String>> loopBodyJoins = new ConcurrentHashMap<>();
+    private final Map<String, List<String>> loopBodyLoops = new ConcurrentHashMap<>();
 
     // --- dead-end tracking ---
 
@@ -186,14 +188,46 @@ final class ExecState {
 
     // --- loop bookkeeping ---
 
+    private static String loopKey(Graph graph, String nodeId) {
+        return graph.id() + "/" + nodeId;
+    }
+
     /**
-     * The iterator stack of one {@code $for} LOOP node, per this evaluation.
-     * The deque is the monitor for claim/peek — two branches reaching the
-     * same loop node cannot both run it; the engine synchronizes on it.
+     * Atomically claims a {@code $for} LOOP node for this activation. The
+     * claim remains in place after the loop finishes: a sibling PARALLEL
+     * branch arriving later still skips the node instead of re-running it.
+     * Re-entry inside an enclosing LOOP's next iteration or a new sub-graph
+     * invocation is re-armed explicitly via {@link #resetLoop} /
+     * {@link #resetLoops}.
      */
-    ArrayDeque<Iterator<?>> loopStack(Graph graph, String nodeId) {
-        return loopStacks.computeIfAbsent(graph.id() + "/" + nodeId,
-            k -> new ArrayDeque<>());
+    boolean claimLoop(Graph graph, String nodeId) {
+        String key = loopKey(graph, nodeId);
+        Object lock = loopLocks.computeIfAbsent(key, k -> new Object());
+        synchronized (lock) {
+            return claimedLoops.add(key);
+        }
+    }
+
+    void resetLoop(Graph graph, String nodeId) {
+        String key = loopKey(graph, nodeId);
+        Object lock = loopLocks.get(key);
+        if (lock == null) {
+            return;
+        }
+        synchronized (lock) {
+            claimedLoops.remove(key);
+        }
+    }
+
+    void resetLoops(Graph graph) {
+        String prefix = graph.id() + "/";
+        for (Map.Entry<String, Object> entry : loopLocks.entrySet()) {
+            if (entry.getKey().startsWith(prefix)) {
+                synchronized (entry.getValue()) {
+                    claimedLoops.remove(entry.getKey());
+                }
+            }
+        }
     }
 
     /**
@@ -203,7 +237,14 @@ final class ExecState {
      */
     List<String> loopBodyJoins(Graph graph, String nodeId,
             Supplier<List<String>> compute) {
-        return loopBodyJoins.computeIfAbsent(graph.id() + "/" + nodeId,
+        return loopBodyJoins.computeIfAbsent(loopKey(graph, nodeId),
+            k -> compute.get());
+    }
+
+    /** Cached nested LOOP ids inside a LOOP's body, reset per outer iteration. */
+    List<String> loopBodyLoops(Graph graph, String nodeId,
+            Supplier<List<String>> compute) {
+        return loopBodyLoops.computeIfAbsent(loopKey(graph, nodeId),
             k -> compute.get());
     }
 }
