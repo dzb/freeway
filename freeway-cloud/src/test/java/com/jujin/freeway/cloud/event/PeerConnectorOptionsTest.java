@@ -75,4 +75,14 @@ class PeerConnectorOptionsTest {
         assertEquals(1_000,
             PeerConnector.Options.defaults().withBackoff(1_000, 1_000).backoffMaxMs());
     }
+
+    @Test
+    void nonPositiveTimeoutsAreRejected() {
+        assertThrows(IllegalArgumentException.class,
+            () -> PeerConnector.Options.defaults().withConnectTimeout(Duration.ZERO));
+        assertThrows(IllegalArgumentException.class,
+            () -> PeerConnector.Options.defaults().withHandshakeTimeout(Duration.ofMillis(-1)));
+        assertThrows(IllegalArgumentException.class,
+            () -> PeerConnector.Options.defaults().withKeepalive(-1));
+    }
 }

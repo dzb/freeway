@@ -109,50 +109,78 @@ final class MeshEventLifecycleHook implements RuntimeHook {
         // starting the connector: a failed startup must not leave a wired hub
         // or a running dialer behind.
         validateDiscoveryFeed(container, symbols);
-        hub.wire(
-            new PeerHub.Deps(
-                container.get(MeshEventBus.class),
-                container.get(JsonCodec.class)),
-            new PeerHub.Options(
-                self.serviceId(),
-                self.instanceId(),
-                symbols.resolve(TOKEN),
-                keepaliveMs,
-                symbols.resolve(HANDSHAKE_TIMEOUT_MS)));
+        try {
+            hub.wire(
+                new PeerHub.Deps(
+                    container.get(MeshEventBus.class),
+                    container.get(JsonCodec.class)),
+                new PeerHub.Options(
+                    self.serviceId(),
+                    self.instanceId(),
+                    symbols.resolve(TOKEN),
+                    keepaliveMs,
+                    symbols.resolve(HANDSHAKE_TIMEOUT_MS)));
 
-        // Contributions are resolved lazily at lookup — safe even when the
-        // contribution view was built at bind time.
-        container.extension(MeshInterceptor.class).all()
-            .forEach(hub::addInterceptor);
+            // Contributions are resolved lazily at lookup — safe even when the
+            // contribution view was built at bind time.
+            container.extension(MeshInterceptor.class).all()
+                .forEach(hub::addInterceptor);
 
-        // The connector owns an HttpClient; create it only when the mesh is
-        // actually enabled so a disabled module stays cheap. The dial scheme
-        // is read off the identity resolved above — the same `auto` derivation
-        // the registry stores — so a node cannot register https:// and dial
-        // ws:// (or the reverse).
-        String wsScheme = switch (self.endpoint().scheme()) {
-            case "https" -> "wss";
-            case "http" -> "ws";
-            default -> throw new IllegalStateException(
-                "Unsupported registered scheme: " + self.endpoint().scheme());
-        };
-        warnIfTokenOverCleartext(wsScheme, hub.token());
-        // Outbound TLS material is shared with the RPC client: the mesh is an
-        // outbound path too, and a wss:// dial must present the same identity.
-        // Resolved optionally — the event module installs without the RPC one.
-        TransportSecurity security = OptionalBinding.get(container, TransportSecurity.class);
-        connector = new PeerConnector(hub,
-            PeerConnector.Options.defaults()
-                .withConnectTimeout(Duration.ofMillis(symbols.resolve(CONNECT_TIMEOUT_MS)))
-                .withScheme(wsScheme)
-                .withHandshakeTimeout(Duration.ofMillis(symbols.resolve(HANDSHAKE_TIMEOUT_MS)))
-                .withBackoff(symbols.resolve(BACKOFF_BASE_MS), symbols.resolve(BACKOFF_MAX_MS))
-                .withSslContext(security == null ? null : security.sslContext())
-                .withKeepalive(keepaliveMs));
-        container.get(MeshEventBus.class).installDiscoveredPeersSink(
-            connector::replaceDiscoveredPeers);
-        connector.start(peers);
-        startDiscoveryFeed(container, symbols, self);
+            // The connector owns an HttpClient; create it only when the mesh is
+            // actually enabled so a disabled module stays cheap. The dial scheme
+            // is read off the identity resolved above — the same `auto` derivation
+            // the registry stores — so a node cannot register https:// and dial
+            // ws:// (or the reverse).
+            String wsScheme = switch (self.endpoint().scheme()) {
+                case "https" -> "wss";
+                case "http" -> "ws";
+                default -> throw new IllegalStateException(
+                    "Unsupported registered scheme: " + self.endpoint().scheme());
+            };
+            warnIfTokenOverCleartext(wsScheme, hub.token());
+            // Outbound TLS material is shared with the RPC client: the mesh is an
+            // outbound path too, and a wss:// dial must present the same identity.
+            // Resolved optionally — the event module installs without the RPC one.
+            TransportSecurity security = OptionalBinding.get(container, TransportSecurity.class);
+            connector = new PeerConnector(hub,
+                PeerConnector.Options.defaults()
+                    .withConnectTimeout(Duration.ofMillis(symbols.resolve(CONNECT_TIMEOUT_MS)))
+                    .withScheme(wsScheme)
+                    .withHandshakeTimeout(Duration.ofMillis(symbols.resolve(HANDSHAKE_TIMEOUT_MS)))
+                    .withBackoff(symbols.resolve(BACKOFF_BASE_MS), symbols.resolve(BACKOFF_MAX_MS))
+                    .withSslContext(security == null ? null : security.sslContext())
+                    .withKeepalive(keepaliveMs));
+            container.get(MeshEventBus.class).installDiscoveredPeersSink(
+                connector::replaceDiscoveredPeers);
+            connector.start(peers);
+            startDiscoveryFeed(container, symbols, self);
+        } catch (RuntimeException | Error failure) {
+            // This boot is failing, so no runtime will call stop(): release the
+            // partially started mesh explicitly instead of leaving a scheduler,
+            // dialer or HttpClient behind.
+            try {
+                if (peerSource != null) {
+                    peerSource.close();
+                    peerSource = null;
+                }
+            } catch (RuntimeException cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            try {
+                if (connector != null) {
+                    connector.close();
+                    connector = null;
+                }
+            } catch (RuntimeException cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            try {
+                hub.shutdown();
+            } catch (RuntimeException cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
     }
 
     /** Validated keepalive interval; 0 when unset (off). Negative fails startup. */
@@ -219,8 +247,9 @@ final class MeshEventLifecycleHook implements RuntimeHook {
             container.get(ServiceDiscovery.class);
         } catch (MissingBindingException e) {
             throw new IllegalStateException(EventMeshModule.ConfigKeys.EVENT_DISCOVERY_FEED_MS
-                + " is set but no ServiceDiscovery is bound — install CloudModule (or a"
-                + " discovery adapter) so the mesh has a registry to ask", e);
+                + " is set but no ServiceDiscovery is bound — install a discovery module"
+                + " (StaticModule, DnsModule, or MemberModule with an adapter) so the"
+                + " mesh has a registry to ask", e);
         }
     }
 
@@ -239,8 +268,9 @@ final class MeshEventLifecycleHook implements RuntimeHook {
             discovery = container.get(ServiceDiscovery.class);
         } catch (MissingBindingException e) {
             throw new IllegalStateException(EventMeshModule.ConfigKeys.EVENT_DISCOVERY_FEED_MS
-                + " is set but no ServiceDiscovery is bound — install CloudModule (or a"
-                + " discovery adapter) so the mesh has a registry to ask", e);
+                + " is set but no ServiceDiscovery is bound — install a discovery module"
+                + " (StaticModule, DnsModule, or MemberModule with an adapter) so the"
+                + " mesh has a registry to ask", e);
         }
         peerSource = new DiscoveryPeerSource(discovery, self.serviceId(), self.instanceId(),
             container.get(MeshEventBus.class)::replaceDiscoveredPeers, feedMillis);

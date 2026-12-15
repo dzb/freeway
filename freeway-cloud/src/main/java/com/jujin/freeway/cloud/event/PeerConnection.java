@@ -56,6 +56,16 @@ public final class PeerConnection {
             }
             return true;
         }
+
+        /**
+         * Number of leading frames in {@code frames} actually written. The
+         * default assumes an all-or-nothing batch; senders whose batch loop
+         * can fail partway (the JDK WebSocket client leg) override this so the
+         * drain reports only the untouched tail as dropped.
+         */
+        default int sendBatchCount(List<String> frames) {
+            return sendBatch(frames) ? frames.size() : 0;
+        }
     }
 
     /**
@@ -202,16 +212,18 @@ public final class PeerConnection {
                     Thread.currentThread().interrupt();
                     return;
                 }
-                boolean sent;
+                int sentCount;
                 try {
-                    sent = sender.sendBatch(batch);
+                    sentCount = sender.sendBatchCount(batch);
                 } catch (RuntimeException ex) {
-                    sent = false;
+                    sentCount = 0;
                 }
-                if (!sent) {
-                    onFramesDropped.accept(batch.size());
+                sentCount = Math.max(0, Math.min(sentCount, batch.size()));
+                if (sentCount < batch.size()) {
+                    int dropped = batch.size() - sentCount;
+                    onFramesDropped.accept(dropped);
                     LOG.warn("Send to peer {} failed for {} queued frame(s) — dropping the connection",
-                        remoteOrigin, batch.size());
+                        remoteOrigin, dropped);
                     // Close: the server's read loop (inbound) or the connector's
                     // (outbound) unregisters the connection from the hub.
                     close();

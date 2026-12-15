@@ -556,6 +556,16 @@ public final class PeerHub implements WebSocketEndpoint {
                 return false;
             }
         }
+
+        @Override
+        public int sendBatchCount(List<String> frames) {
+            try {
+                session.sendTextBatch(frames);
+                return frames.size();
+            } catch (Exception e) {
+                return 0;
+            }
+        }
     }
 
     // ── inbound pipeline (shared by server + client legs) ─────────────────
@@ -578,6 +588,38 @@ public final class PeerHub implements WebSocketEndpoint {
         }
     }
 
+    /** Hello origin bound, matching the address format rather than a message cap. */
+    private static final int MAX_HELLO_ORIGIN_LENGTH = 1024;
+    /** Bound peer-declared subscription prefixes and each prefix length. */
+    private static final int MAX_HELLO_PREFIXES = 256;
+    private static final int MAX_HELLO_PREFIX_LENGTH = 1024;
+
+    static boolean validHelloOrigin(String origin) {
+        return origin != null && !origin.isBlank()
+            && origin.length() <= MAX_HELLO_ORIGIN_LENGTH;
+    }
+
+    static boolean validHelloSubscriptions(List<String> prefixes) {
+        if (prefixes == null || prefixes.size() > MAX_HELLO_PREFIXES) {
+            return false;
+        }
+        for (String prefix : prefixes) {
+            if (prefix == null || prefix.length() > MAX_HELLO_PREFIX_LENGTH) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static boolean validRawSubscriptionCount(Object raw) {
+        int count = switch (raw) {
+            case List<?> list -> list.size();
+            case JsonArray arr -> arr.size();
+            case null, default -> 0;
+        };
+        return count <= MAX_HELLO_PREFIXES;
+    }
+
     /** hello `subscribe` elements → prefix list (accepts strings or {prefix,group}). */
     static List<String> prefixes(Object raw) {
         List<String> prefixes = new ArrayList<>();
@@ -587,6 +629,9 @@ public final class PeerHub implements WebSocketEndpoint {
             case null, default -> List.of();
         };
         for (Object item : items) {
+            if (prefixes.size() >= MAX_HELLO_PREFIXES) {
+                break;
+            }
             if (item instanceof String s) {
                 prefixes.add(s);
             } else if (item instanceof Map<?, ?> m && m.get("prefix") != null) {
@@ -638,10 +683,20 @@ public final class PeerHub implements WebSocketEndpoint {
         if (remoteOrigin.isBlank()) {
             return HelloDecision.reject(null, 1002, "hello missing origin");
         }
+        if (!validHelloOrigin(remoteOrigin)) {
+            return HelloDecision.reject(null, 1002, "hello origin too long");
+        }
         if (!acceptsToken(frame.getString("token"), expectedToken)) {
             return HelloDecision.reject(remoteOrigin, 1008, "unauthorized");
         }
-        return HelloDecision.accept(remoteOrigin, prefixes(frame.get("subscribe")));
+        if (!validRawSubscriptionCount(frame.get("subscribe"))) {
+            return HelloDecision.reject(remoteOrigin, 1002, "hello subscriptions too large");
+        }
+        List<String> subscriptions = prefixes(frame.get("subscribe"));
+        if (!validHelloSubscriptions(subscriptions)) {
+            return HelloDecision.reject(remoteOrigin, 1002, "hello subscriptions too large");
+        }
+        return HelloDecision.accept(remoteOrigin, subscriptions);
     }
 
     /** Codec accessor for the connector (client leg parses acks too). */

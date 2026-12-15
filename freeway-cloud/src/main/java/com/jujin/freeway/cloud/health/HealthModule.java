@@ -19,7 +19,8 @@ import java.util.Map;
  *       contributor ships with {@code MemberModule} and answers
  *       {@code not registered} before registration, 503 while the drain window
  *       runs, 503 after three consecutive heartbeat failures, and otherwise the
- *       instance count; external-backend connectivity is contributed by adapters
+ *       registered/draining/failure state (the {@code registered} value carries
+ *       no instance count); external-backend connectivity is contributed by adapters
  *       bound primary (the Consul adapter ships in freeway-ext; the
  *       freeway-native fleet backend is {@code FleetModule}).
  *       Installing this module standalone yields an empty (always-ok)

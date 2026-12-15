@@ -50,6 +50,11 @@ public final class RpcPaths {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(what + " must not be blank");
         }
+        if (".".equals(value) || "..".equals(value)
+                || value.chars().allMatch(c -> c == '.')) {
+            throw new IllegalArgumentException(
+                what + " must not be a dot path segment: '" + value + "'");
+        }
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
             boolean ok = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'

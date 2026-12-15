@@ -79,7 +79,7 @@ class SecretStoreDefaultTest {
         SecretStoreDefault store = new SecretStoreDefault(file, java.time.Duration.ZERO);
         assertEquals("live", store.find("db.password").orElseThrow());
 
-        Files.writeString(file, "db.password=\\u12\n");
+        Files.writeString(file, "db.password=\\u12broken\n");
         assertEquals("live", store.find("db.password").orElseThrow(),
             "a malformed escape must be treated as a skipped rotation, not thrown");
         assertEquals("read-failed", store.lastSkippedRotation());

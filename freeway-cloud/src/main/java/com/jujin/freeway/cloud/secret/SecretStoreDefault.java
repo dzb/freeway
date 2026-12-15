@@ -27,10 +27,11 @@ import org.slf4j.LoggerFactory;
  * is fail-safe: an unreadable or momentarily absent file keeps the values
  * already loaded and warns, because dropping live secrets mid-rotation is worse
  * than serving the previous generation for another moment. A rotation that
- * parses to zero entries (an empty file, a half-written projected volume, a
- * file of malformed lines) is treated the same way: the previous generation
- * stays and the reason is logged, because {@link Properties} silently drops
- * lines it cannot parse.</p>
+ * fails to parse (including malformed Unicode escapes) or parses to zero
+ * entries (an empty file, a half-written projected volume, a file of malformed
+ * lines) is treated the same way: the previous generation stays and the reason
+ * is logged. A non-empty parse is accepted as the next generation; write the
+ * file atomically so a partial key set is never presented as a full one.</p>
  *
  * <p>Every skipped rotation reports one of four reasons — {@code file-missing},
  * {@code stat-failed}, {@code read-failed}, {@code empty-file} — together with

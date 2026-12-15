@@ -173,11 +173,22 @@ final class PeerConnector implements AutoCloseable {
     ) {
         public Options {
             connectTimeout = connectTimeout == null ? CONNECT_TIMEOUT : connectTimeout;
+            if (connectTimeout.isZero() || connectTimeout.isNegative()) {
+                throw new IllegalArgumentException(
+                    "connectTimeout must be positive: " + connectTimeout);
+            }
             scheme = scheme == null || scheme.isBlank() ? "ws" : scheme;
             handshakeTimeout = handshakeTimeout == null ? HANDSHAKE_TIMEOUT : handshakeTimeout;
+            if (handshakeTimeout.isZero() || handshakeTimeout.isNegative()) {
+                throw new IllegalArgumentException(
+                    "handshakeTimeout must be positive: " + handshakeTimeout);
+            }
             backoffBaseMs = backoffBaseMs <= 0 ? BACKOFF_BASE_MS : backoffBaseMs;
             backoffMaxMs = backoffMaxMs <= 0 ? BACKOFF_MAX_MS : backoffMaxMs;
-            keepaliveMs = Math.max(0, keepaliveMs);
+            if (keepaliveMs < 0) {
+                throw new IllegalArgumentException(
+                    "keepaliveMs must not be negative: " + keepaliveMs);
+            }
             // A cap below the base is not a cap: the curve clamps every attempt
             // to it, so the dial loop waits a millisecond and re-dials — the
             // opposite of what the pair was meant to say, and quietly so.
@@ -520,6 +531,9 @@ final class PeerConnector implements AutoCloseable {
         /** Set once this session was aborted/removed; a late onOpen must not
          *  resurrect a dropped peer. */
         private volatile boolean aborted;
+        /** Serializes the handshake watchdog timeout against handshake completion. */
+        private final Object handshakeLock = new Object();
+        private boolean handshakeResolved;
 
         ClientSessionHandler(PeerAddress peer, PeerDialer peerDialer) {
             this.peer = peer;
@@ -542,7 +556,15 @@ final class PeerConnector implements AutoCloseable {
             // The socket being open says nothing about the mesh handshake:
             // a peer that never answers the hello is aborted and retried.
             handshakeTimer = watchdog.schedule(() -> {
-                if (connection == null && !closed) {
+                boolean timedOut = false;
+                synchronized (handshakeLock) {
+                    if (!handshakeResolved && connection == null && !closed
+                            && !aborted && stillDialed(peer, peerDialer)) {
+                        handshakeResolved = true;
+                        timedOut = true;
+                    }
+                }
+                if (timedOut) {
                     LOG.warn("Peer {} never completed the mesh handshake — aborting", peer);
                     abort();
                 }
@@ -624,6 +646,29 @@ final class PeerConnector implements AutoCloseable {
             return null;
         }
 
+        private boolean sendOutbound(String json) {
+            WebSocket socket = ws;
+            if (socket == null) {
+                return false;
+            }
+            try {
+                sendLock.lockInterruptibly();
+                try {
+                    awaitHello(socket);
+                    socket.sendText(json, true).get();
+                } finally {
+                    sendLock.unlock();
+                }
+                return true;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            } catch (Exception e) {
+                LOG.debug("Send to peer {} failed: {}", peer, String.valueOf(e));
+                return false;
+            }
+        }
+
         private void acceptHandshake(com.jujin.freeway.commons.json.JsonObject frame) {
             if (aborted || closed || !stillDialed(peer, peerDialer)) {
                 abort();
@@ -637,17 +682,21 @@ final class PeerConnector implements AutoCloseable {
                 abort();
                 return;
             }
-            if (!accepted || remoteOrigin.isBlank()) {
-                LOG.warn("Peer {} rejected the connection — closing", peer);
+            if (!accepted || !PeerHub.validHelloOrigin(remoteOrigin)) {
+                LOG.warn("Peer {} rejected the connection or sent an invalid origin — closing", peer);
+                abort();
+                return;
+            }
+            if (!PeerHub.validRawSubscriptionCount(frame.get("subscribe"))) {
+                LOG.warn("Peer {} sent too many subscription prefixes — closing", peer);
                 abort();
                 return;
             }
             List<String> remoteSubs = PeerHub.prefixes(frame.get("subscribe"));
-            // The handshake completed — disarm the watchdog before its race
-            // window can abort a healthy connection.
-            ScheduledFuture<?> timer = handshakeTimer;
-            if (timer != null) {
-                timer.cancel(false);
+            if (!PeerHub.validHelloSubscriptions(remoteSubs)) {
+                LOG.warn("Peer {} sent invalid subscription prefixes — closing", peer);
+                abort();
+                return;
             }
             // The JDK WebSocket permits only one outstanding send. The drain
             // thread therefore waits for each frame's completion before the
@@ -655,46 +704,60 @@ final class PeerConnector implements AutoCloseable {
             // loop call sendText again while the previous frame is still
             // pending, which the JDK fails with IllegalStateException and
             // would tear down a healthy peer under a burst.
-            connection = new PeerConnection(remoteOrigin, remoteSubs,
-                json -> {
-                    WebSocket socket = ws;
-                    if (socket == null) {
-                        return false;
+            PeerConnection.Sender sender = new PeerConnection.Sender() {
+                @Override
+                public boolean send(String json) {
+                    return sendOutbound(json);
+                }
+
+                @Override
+                public int sendBatchCount(List<String> frames) {
+                    int sent = 0;
+                    for (String frame : frames) {
+                        if (!sendOutbound(frame)) break;
+                        sent++;
                     }
-                    try {
-                        sendLock.lockInterruptibly();
-                        try {
-                            awaitHello(socket);
-                            socket.sendText(json, true).get();
-                        } finally {
-                            sendLock.unlock();
-                        }
-                        return true;
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        return false;
-                    } catch (Exception e) {
-                        LOG.debug("Send to peer {} failed: {}", peer, String.valueOf(e));
-                        return false;
+                    return sent;
+                }
+            };
+            boolean proceed;
+            synchronized (handshakeLock) {
+                if (handshakeResolved || aborted || closed
+                        || !stillDialed(peer, peerDialer)) {
+                    proceed = false;
+                } else {
+                    handshakeResolved = true;
+                    ScheduledFuture<?> timer = handshakeTimer;
+                    if (timer != null) {
+                        timer.cancel(false);
                     }
-                },
-                true,
-                // Close the transport only. Whether this close must be
-                // followed by a re-dial is decided by handleDisconnect from
-                // the hub registry (the origin may still be served by the
-                // duplicate-resolution twin) — not by who invoked close():
-                // the plane's send-failure drop unregisters first and expects
-                // the connector to dial again.
-                this::abort,
-                hub.droppedFrameSink());
-            // Ack accepted — from here on frames are CE, and a second hello
-            // is rejected by the state machine in onText. The mesh handshake
-            // completing is the health signal the backoff keys on: clear it
-            // only here, not at socket open.
-            handshaken = true;
-            armKeepalive();
-            backoff.set(0);
-            hub.register(connection);
+                    connection = new PeerConnection(remoteOrigin, remoteSubs, sender,
+                        true,
+                        // Close the transport only. Whether this close must be
+                        // followed by a re-dial is decided by handleDisconnect from
+                        // the hub registry (the origin may still be served by the
+                        // duplicate-resolution twin) — not by who invoked close():
+                        // the plane's send-failure drop unregisters first and expects
+                        // the connector to dial again.
+                        this::abort,
+                        hub.droppedFrameSink());
+                    // Ack accepted — from here on frames are CE, and a second hello
+                    // is rejected by the state machine in onText. The mesh handshake
+                    // completing is the health signal the backoff keys on: clear it
+                    // only here, not at socket open.
+                    handshaken = true;
+                    armKeepalive();
+                    backoff.set(0);
+                    hub.register(connection);
+                    proceed = true;
+                }
+            }
+            if (!proceed) {
+                if (!aborted && !closed) {
+                    abort();
+                }
+                return;
+            }
             if (connection.isClosed()) {
                 return; // duplicate resolution closed this outbound connection
             }

@@ -66,6 +66,17 @@ class PeerHubHelloDecisionTest {
     }
 
     @Test
+    void oversizedOriginAndSubscriptionListsAreRejected() {
+        assertFalse(PeerHub.validateHello(
+            hello("x".repeat(2_000), null, List.of()), "").accepted());
+        List<String> many = java.util.Collections.nCopies(300, "greet.");
+        assertFalse(PeerHub.validateHello(
+            hello("peer-a", null, many), "").accepted());
+        assertFalse(PeerHub.validateHello(
+            hello("peer-a", null, List.of("p".repeat(2_000))), "").accepted());
+    }
+
+    @Test
     void helloWithUnsupportedOrMissingProtocolIsRejected() {
         JsonObject wrong = hello("peer-a", null, List.of());
         wrong.put("proto", 2);
