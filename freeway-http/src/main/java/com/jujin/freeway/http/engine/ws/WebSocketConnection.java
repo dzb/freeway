@@ -70,26 +70,33 @@ public final class WebSocketConnection implements WebSocketTransport {
     private void writeFragmented(OpCode opCode, byte[] data) throws IOException {
         synchronized (writeLock) {
             requireOpen();
-            int offset = 0;
-            boolean first = true;
-            while (offset < data.length) {
-                int end = Math.min(offset + MAX_FRAME_PAYLOAD, data.length);
-                if (end < data.length) {
-                    end = codePointBoundary(data, end);
-                }
-                WebSocketReadLoop.writeFrame(out, new WebSocketFrame(
-                    first ? opCode : OpCode.Continuation, end == data.length,
-                    Arrays.copyOfRange(data, offset, end)));
-                first = false;
-                offset = end;
-            }
+            writeFragmentedLocked(opCode, data);
         }
     }
 
-    /** Backs up to the start of the UTF-8 code point containing {@code pos}
-     *  (bytes 0x80-0xBF are continuation bytes of a multi-byte code point). */
-    private static int codePointBoundary(byte[] data, int pos) {
-        while (pos > 0 && (data[pos] & 0xC0) == 0x80) {
+    private void writeFragmentedLocked(OpCode opCode, byte[] data) throws IOException {
+        int offset = 0;
+        boolean first = true;
+        while (offset < data.length) {
+            int end = Math.min(offset + MAX_FRAME_PAYLOAD, data.length);
+            if (opCode == OpCode.Text && end < data.length) {
+                end = codePointBoundary(data, offset, end);
+                if (end == offset) {
+                    end = Math.min(offset + MAX_FRAME_PAYLOAD, data.length);
+                }
+            }
+            WebSocketReadLoop.writeFrameNoFlush(out, new WebSocketFrame(
+                first ? opCode : OpCode.Continuation, end == data.length,
+                Arrays.copyOfRange(data, offset, end)));
+            first = false;
+            offset = end;
+        }
+    }
+
+    /** Backs up to the start of the UTF-8 code point containing {@code pos};
+     *  never moves before the current fragment's {@code offset}. */
+    private static int codePointBoundary(byte[] data, int offset, int pos) {
+        while (pos > offset && (data[pos] & 0xC0) == 0x80) {
             pos--;
         }
         return pos;
@@ -112,7 +119,12 @@ public final class WebSocketConnection implements WebSocketTransport {
         synchronized (writeLock) {
             requireOpen();
             for (String text : texts) {
-                WebSocketReadLoop.writeFrameNoFlush(out, new WebSocketFrame(OpCode.Text, true, text));
+                if (text.length() <= MAX_FRAME_PAYLOAD / 4) {
+                    WebSocketReadLoop.writeFrameNoFlush(out,
+                        new WebSocketFrame(OpCode.Text, true, text));
+                } else {
+                    writeFragmentedLocked(OpCode.Text, text.getBytes(StandardCharsets.UTF_8));
+                }
             }
             out.flush();
         }

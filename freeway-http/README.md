@@ -82,9 +82,9 @@ FreewayApp.run(args, new HttpModule(), binder -> {
 
 | Package | Visibility | Contents |
 |---|---|---|
-| `http/` | public API | HttpServer, HttpContext, HttpEngine, RouteIndex, filter interfaces |
+| `http/` | public API | HttpServer, HttpExchange, HttpEngine, RouteIndex, filter interfaces |
 | `http/engine/` | implementation | `FreewayHttpEngine` (public), `HttpConnection`, `Http1xSession`, `Http1xParser`, HTTP/1.x framing and shared I/O |
-| `http/engine/http2/` | package | Http2Connection, 29 HTTP/2 frame/HPACK/stream files |
+| `http/engine/http2/` | package | Http2Connection, 33 HTTP/2 frame/HPACK/stream files |
 | `http/engine/ws/` | package | WebSocketFrame, WebSocketConnection, WebSocketReadLoop, opcode/close enums |
 
 ## Performance
@@ -130,8 +130,9 @@ and protocol/cipher-suite restrictions.
 ## Operational controls
 
 - `freeway.http.server.read-timeout` (default 30s, `0` disables): socket idle
-  timeout covering request reads, TLS handshakes, HTTP/2 frames, and
-  keep-alive waits.
+  timeout covering request reads, TLS handshakes, HTTP/2 frames while no stream
+  is active, and keep-alive waits; cleared after a WebSocket upgrade (TCP
+  keepalive probes take over).
 - `freeway.http.server.write-timeout` (default 30s, `0` disables): a socket
   write blocked longer than this (peer stopped reading) closes the connection
   instead of pinning the thread forever.
@@ -151,7 +152,7 @@ and protocol/cipher-suite restrictions.
   `freeway.http.ssl.reload-interval` (polls keystore mtime/size; a transiently
   missing file keeps the previous context until the new one is in place).
 - HTTP/1.1 `Expect: 100-continue` is acknowledged before the handler reads
-  the body; streaming responses use `HttpContext.output(InputStream, long)`
+  the body; streaming responses use `HttpResponse.body(InputStream, long)`
   and static files stream from disk instead of being buffered whole.
 - HTTP/1.1 requests without a valid single `Host` header are rejected with
   400 (RFC 7230 §5.4); HTTP/1.0 requests are exempt.

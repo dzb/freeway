@@ -89,6 +89,34 @@ class WebSocketReadLoopTest {
     }
 
     @Test
+    void largeBinaryMessageWithContinuationBytesStillMakesProgress() throws Exception {
+        var out = new ByteArrayOutputStream();
+        var session = new WebSocketConnection(new ByteArrayInputStream(new byte[0]), out);
+        int maxFrame = 16 * 1024 * 1024;
+        byte[] big = new byte[maxFrame + 100];
+        java.util.Arrays.fill(big, (byte) 0x80);
+        session.sendBinary(big);
+
+        var frames = readAllFrames(out);
+        assertEquals(2, frames.size());
+        assertArrayEquals(big, concatPayloads(frames));
+    }
+
+    @Test
+    void largeTextMessageIsSentFragmentedFromBatch() throws Exception {
+        var out = new ByteArrayOutputStream();
+        var session = new WebSocketConnection(new ByteArrayInputStream(new byte[0]), out);
+        String big = "x".repeat(17 * 1024 * 1024);
+        session.sendTextBatch(List.of(big, "tail"));
+
+        var frames = readAllFrames(out);
+        assertTrue(frames.size() >= 2);
+        assertEquals(OpCode.Text, frames.get(0).opCode());
+        assertFalse(frames.get(0).isFin());
+        assertTrue(frames.stream().allMatch(f -> f.payload().length <= 16 * 1024 * 1024));
+    }
+
+    @Test
     void largeBinaryMessageIsSentFragmented() throws Exception {
         var out = new ByteArrayOutputStream();
         var session = new WebSocketConnection(new ByteArrayInputStream(new byte[0]), out);

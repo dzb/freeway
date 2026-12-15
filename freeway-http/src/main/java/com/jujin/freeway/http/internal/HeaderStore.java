@@ -111,18 +111,21 @@ public final class HeaderStore {
         return Collections.unmodifiableMap(map);
     }
 
-    /** Key equality is case-insensitive for ASCII header names; header names
-     *  are validated as RFC 7230 tokens by {@code HttpExchange}, so the
-     *  lower-cased hash below is consistent with {@code equalsIgnoreCase}. */
-    private record Key(String name) {
+    /** Key equality is case-insensitive for ASCII header names; the lower-case
+     *  form is computed once per key instead of on every hash lookup. */
+    private record Key(String name, String lower) {
+        Key(String name) {
+            this(name, name.toLowerCase(Locale.ROOT));
+        }
+
         @Override
         public boolean equals(Object o) {
-            return o instanceof Key other && name.equalsIgnoreCase(other.name);
+            return o instanceof Key other && lower.equals(other.lower);
         }
 
         @Override
         public int hashCode() {
-            return name.toLowerCase(Locale.ROOT).hashCode();
+            return lower.hashCode();
         }
     }
 }

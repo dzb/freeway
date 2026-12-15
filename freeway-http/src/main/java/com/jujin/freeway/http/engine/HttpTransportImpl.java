@@ -170,6 +170,29 @@ public final class HttpTransportImpl implements HttpTransport {
 
     @Override
     public void writeResponse(ResponsePlan plan) throws IOException {
+        try {
+            writeResponseInternal(plan);
+        } catch (IOException | RuntimeException failure) {
+            // Only a failure after bytes reached the wire can leave the
+            // response unframed/truncated; an uncommitted failure (for example
+            // a missing file before the head) still lets the server map it to
+            // a fresh error response.
+            if (isCommitted()) {
+                keepAlive = false;
+                HttpResponseWriter current = writer;
+                if (current != null) {
+                    try {
+                        current.abort();
+                    } catch (IOException ignored) {
+                        // best effort; the primary write failure is rethrown
+                    }
+                }
+            }
+            throw failure;
+        }
+    }
+
+    private void writeResponseInternal(ResponsePlan plan) throws IOException {
         ResponseHead head = plan.head();
         if (!head.sendsBodyBytes()) {
             try {
@@ -182,8 +205,17 @@ public final class HttpTransportImpl implements HttpTransport {
         switch (plan.body()) {
             case ResponseBody.Empty ignored -> writeHeadOnly(head);
             case ResponseBody.Bytes bytes -> writeBytes(head, bytes.data(), plan.gzip());
-            case ResponseBody.Stream stream ->
-                writeStream(head, stream.stream(), stream.length(), plan.gzip());
+            case ResponseBody.Stream stream -> {
+                try {
+                    writeStream(head, stream.stream(), stream.length(), plan.gzip());
+                } finally {
+                    try {
+                        stream.stream().close();
+                    } catch (IOException ignored) {
+                        // best effort; the write outcome is authoritative
+                    }
+                }
+            }
             case ResponseBody.File file -> writeFile(head, file, plan.gzip());
             case ResponseBody.Channel channel ->
                 writeChannel(head, channel.channel(), channel.offset(),

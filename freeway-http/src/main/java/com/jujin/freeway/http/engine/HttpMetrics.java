@@ -39,9 +39,10 @@ final class HttpMetrics {
         if (method == null) {
             return "OTHER";
         }
-        return switch (method.toUpperCase(java.util.Locale.ROOT)) {
+        String upper = method.toUpperCase(java.util.Locale.ROOT);
+        return switch (upper) {
             case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE",
-                 "CONNECT" -> method.toUpperCase(java.util.Locale.ROOT);
+                 "CONNECT" -> upper;
             default -> "OTHER";
         };
     }

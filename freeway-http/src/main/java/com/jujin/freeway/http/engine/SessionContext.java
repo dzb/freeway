@@ -51,7 +51,7 @@ record SessionContext(
             Map<String, String> requestLabels = Map.of(
                 "method", method, "route", route);
             metrics().requestsTotal(requestLabels).increment();
-            requestTimer(Map.of("method", method, "route", route))
+            requestTimer(requestLabels)
                 .record(System.nanoTime() - startNanos);
             if (status >= 500) {
                 metrics().responses5xx(requestLabels).increment();

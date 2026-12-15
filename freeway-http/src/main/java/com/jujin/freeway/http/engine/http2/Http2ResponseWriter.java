@@ -80,6 +80,11 @@ public final class Http2ResponseWriter implements HttpResponseWriter {
         stream.abortResponse();
     }
 
+    @Override
+    public void abort() throws IOException {
+        stream.abortResponse(Http2ErrorCode.INTERNAL_ERROR);
+    }
+
     private static Set<String> connectionHeaderTokens(
             List<ResponseHead.Header> responseHeaders) {
         String connection = null;

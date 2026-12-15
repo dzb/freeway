@@ -72,7 +72,7 @@ final class HttpSession implements Runnable {
 
             if (context.engine().sslContext() != null) {
                 var sslSocket = (SSLSocket) context.engine().sslContext()
-                    .getSocketFactory().createSocket(rawSocket, null, false);
+                    .getSocketFactory().createSocket(rawSocket, null, true);
                 sslSocket.setUseClientMode(false);
                 sslSocket.setSoTimeout(timeoutMillis(context.config().readTimeout()));
                 configureKeepAliveProbe(sslSocket);

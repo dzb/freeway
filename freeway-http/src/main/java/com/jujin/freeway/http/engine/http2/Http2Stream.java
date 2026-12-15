@@ -84,9 +84,14 @@ public final class Http2Stream {
     public boolean isCommitted() { return committed.get(); }
 
     public void sendReset() throws IOException {
+        sendReset(Http2ErrorCode.INTERNAL_ERROR);
+    }
+
+    public void sendReset(Http2ErrorCode code) throws IOException {
         if (!peerReset && streamOpen && !connection.isClosed()
                 && responseAborted.compareAndSet(false, true)) {
-            connection.sendResetStream(Http2ErrorCode.INTERNAL_ERROR, streamId);
+            connection.sendResetStream(code, streamId);
+            streamOutputClosed = true;
         }
     }
 
@@ -112,8 +117,13 @@ public final class Http2Stream {
      * further DATA is emitted for it.
      */
     public void abortResponse() throws IOException {
-        if (responseAborted.compareAndSet(false, true)) {
-            connection.sendResetStream(Http2ErrorCode.PROTOCOL_ERROR, streamId);
+        abortResponse(Http2ErrorCode.PROTOCOL_ERROR);
+    }
+
+    public void abortResponse(Http2ErrorCode code) throws IOException {
+        if (!peerReset && streamOpen && !connection.isClosed()
+                && responseAborted.compareAndSet(false, true)) {
+            connection.sendResetStream(code, streamId);
         }
         streamOutputClosed = true;
         close();
@@ -293,11 +303,12 @@ public final class Http2Stream {
         public void write(byte[] data, int offset, int length) throws IOException {
             if (peerReset) throw new IOException("stream reset by peer");
             if (responseAborted.get() || !streamOpen) throw new IOException("stream closed");
-            waitForSendWindow();
-            // Checked before the header write: an aborted/reset stream must not
-            // emit a response head either.
+            // HEADERS are not flow-controlled: commit them before waiting for a
+            // DATA window (a peer can advertise INITIAL_WINDOW_SIZE=0 and wait
+            // for the response head before opening the window).
             if (streamOutputClosed) throw new IOException("output closed");
             writeResponseHeaders(false);
+            waitForSendWindow();
 
             while (length > 0) {
                 if (peerReset) throw new IOException("stream reset by peer");

@@ -53,14 +53,15 @@ public final class HttpModule implements ModuleEx {
     private static final Logger LOG = LoggerFactory.getLogger(HttpModule.class);
     public static final String SERVER_HOOK = "freeway.http.server";
 
-    // Read here rather than through a value type: the access log is a filter
-    // the module contributes, not a field of anything — no value type owns it.
+    // Read here rather than through a value type: the access log is an event
+    // sink observer the module contributes, not a field of anything — no value
+    // type owns it.
     private static final SymbolSpec<Boolean> ACCESS_LOG_ENABLED =
         SymbolSpec.of(ConfigKeys.ACCESS_LOG_ENABLED, Boolean.class, false);
     private static final SymbolSpec<Boolean> REQUEST_SCOPE_ENABLED =
         SymbolSpec.of(ConfigKeys.REQUEST_SCOPE_ENABLED, Boolean.class, false);
     // The built-in engine's own knobs: also read here (the module owns the
-    // keys), pushed into the engine's Wiring below — HttpServerConfig does not
+    // keys), pushed into the engine's Options below — HttpServerConfig does not
     // carry fields a third-party engine cannot apply.
     private static final SymbolSpec<Integer> H2_RESET_BURST_LIMIT =
         SymbolSpec.of(ConfigKeys.H2_RESET_BURST_LIMIT, Integer.class,
@@ -452,14 +453,15 @@ public final class HttpModule implements ModuleEx {
         /** Desired SO_SNDBUF for accepted sockets (default 0 = OS default). */
         public static final String SERVER_SEND_BUFFER    = "freeway.http.server.send-buffer-size";
         /** Inbound request-header size limit in bytes, shared by HTTP/1.1 (the
-         *  header block) and HTTP/2 (header-block and field-list limits, the
-         *  latter advertised in SETTINGS). Default 16 KiB. */
+         *  header block) and HTTP/2 (raw header-block and decoded field-list
+         *  limits, the latter advertised in SETTINGS; the HPACK dynamic table
+         *  keeps its own independent local cap). Default 16 KiB. */
         public static final String SERVER_MAX_HEADER_BYTES = "freeway.http.server.max-header-bytes";
         /** Inbound RST_STREAM burst guard: cancels arriving before the server
          *  committed a response, beyond this count within the reset window, trip the
          *  connection with GOAWAY(ENHANCE_YOUR_CALM) (0 disables the guard).
          *  Engine-private: {@code HttpModule} reads it into the built-in engine's
-         *  {@code Wiring}; a third-party engine reports a non-default at startup. */
+         *  {@code Options}; a third-party engine reports a non-default at startup. */
         public static final String H2_RESET_BURST_LIMIT = "freeway.http.h2.reset-burst-limit";
         /** Sliding window for the reset burst guard (default 10s). A no-op while
          *  {@link #H2_RESET_BURST_LIMIT} is 0 — the guard returns before reading it. */

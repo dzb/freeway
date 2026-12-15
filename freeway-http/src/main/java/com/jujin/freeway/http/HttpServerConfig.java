@@ -21,8 +21,11 @@ import com.jujin.freeway.http.HttpModule.ConfigKeys;
  *                          policy, state-shaped: engines push it into each
  *                          exchange (honor tiers on {@link HttpEngine#start})
  * @param readTimeout       socket read idle timeout (zero disables); applied
- *                          to request reads, TLS handshakes, HTTP/2 frames,
- *                          and keep-alive waits
+ *                          to request reads, TLS handshakes, HTTP/2 frames
+ *                          while no stream is active (active HTTP/2 streams
+ *                          are not timed out by this connection-level idle
+ *                          timeout), and keep-alive waits; cleared after a
+ *                          WebSocket upgrade
  * @param maxConnections    maximum concurrent connections (0 = unlimited);
  *                          excess connections are rejected at accept time
  * @param writeTimeout      per-socket-write timeout (zero disables); a write

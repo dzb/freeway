@@ -165,6 +165,12 @@ final class Http2Session {
         return headers;
     }
 
+    private static final class InvalidRequestException extends IOException {
+        InvalidRequestException(String message) {
+            super(message);
+        }
+    }
+
     private void handleHttp2Stream(Http2Stream stream, InputStream in,
                                     OutputStream out,
                                     Map<String, List<String>> reqHeaders,
@@ -173,17 +179,29 @@ final class Http2Session {
             String method = HttpSession.headerValue(reqHeaders, ":method");
             String fullPath = HttpSession.headerValue(reqHeaders, ":path");
             String authority = HttpSession.headerValue(reqHeaders, ":authority");
+            List<String> hostHeaders = reqHeaders.get("host");
+            String hostValue = null;
+            if (hostHeaders != null) {
+                if (hostHeaders.size() != 1) {
+                    throw new InvalidRequestException("Duplicate Host header");
+                }
+                String rawHost = hostHeaders.getFirst();
+                hostValue = rawHost == null ? null : rawHost.trim();
+                if (hostValue == null
+                        || com.jujin.freeway.http.internal.HttpHeaders.invalidHostValue(hostValue)) {
+                    throw new InvalidRequestException("Invalid Host header");
+                }
+            }
             // RFC 9113 §8.3.1: Host and :authority, when both present, must be
             // identical. Keeping one silently would let tenant/ACL checks
             // disagree with the authority the request was routed by.
-            List<String> hostHeaders = reqHeaders.get("host");
-            if (authority != null && hostHeaders != null
-                    && hostHeaders.stream().anyMatch(
-                        h -> !h.trim().equalsIgnoreCase(authority.trim()))) {
-                throw new IOException("Host header conflicts with :authority");
+            if (authority != null && hostValue != null
+                    && !hostValue.equalsIgnoreCase(authority.trim())) {
+                throw new InvalidRequestException("Host header conflicts with :authority");
             }
-            if (method == null || fullPath == null)
-                throw new IOException("Missing pseudo-headers");
+            if (method == null || fullPath == null) {
+                throw new InvalidRequestException("Missing pseudo-headers");
+            }
 
             String path = fullPath;
             String rawQuery = null;
@@ -196,31 +214,42 @@ final class Http2Session {
             var headers = new LinkedHashMap<>(reqHeaders);
             headers.remove(":method"); headers.remove(":path");
             headers.remove(":scheme"); headers.remove(":authority");
-            if (authority != null) headers.put("Host", List.of(authority));
+            headers.remove(":protocol");
+            headers.remove("host");
+            if (authority != null) {
+                headers.put("Host", List.of(authority));
+            } else if (hostValue != null) {
+                headers.put("Host", List.of(hostValue));
+            }
 
-            // RFC 9113 §8.1.1: a duplicated Content-Length must agree, and the
-            // body must match the declared length. Without this the view
-            // reported an unknown length while the bytes still arrived.
+            // RFC 9113 §8.1.1: duplicated Content-Length is malformed (matching
+            // HTTP/1.1), must be 1*DIGIT, and the body must match the declared
+            // length. Without this the view reported an unknown length while
+            // the bytes still arrived.
             List<String> declaredValues = reqHeaders.get("content-length");
             long declaredLength = -1;
             if (declaredValues != null && !declaredValues.isEmpty()) {
-                String first = null;
-                for (String value : declaredValues) {
-                    if (first == null) {
-                        first = value.trim();
-                    } else if (!first.equals(value.trim())) {
-                        throw new IOException("Conflicting Content-Length values: " + declaredValues);
+                if (declaredValues.size() > 1) {
+                    throw new InvalidRequestException("Duplicate Content-Length header");
+                }
+                String first = declaredValues.getFirst();
+                if (first == null || first.isEmpty()) {
+                    throw new InvalidRequestException("Invalid Content-Length");
+                }
+                for (int i = 0; i < first.length(); i++) {
+                    char c = first.charAt(i);
+                    if (c < '0' || c > '9') {
+                        throw new InvalidRequestException("Invalid Content-Length: " + first);
                     }
                 }
                 try {
                     declaredLength = Long.parseLong(first);
                 } catch (NumberFormatException e) {
-                    throw new IOException("Invalid Content-Length: " + first);
+                    throw new InvalidRequestException("Invalid Content-Length: " + first);
                 }
-                if (declaredLength < 0) throw new IOException("Invalid Content-Length: " + first);
             }
             InputStream body = declaredLength >= 0
-                ? new ContentLengthGuard(in, declaredLength) : in;
+                ? new ContentLengthGuard(stream, in, declaredLength) : in;
 
             String correlationId = HttpSession.headerValue(reqHeaders, "x-request-id");
             // The guard already owns the declared-length framing. Passing
@@ -242,6 +271,13 @@ final class Http2Session {
             HttpSession.echoRequestId(context);
             ctx.executeRequest(context);
             stream.close();
+        } catch (InvalidRequestException e) {
+            LOG.debug("HTTP/2 malformed request: {}", e.getMessage());
+            try {
+                stream.sendReset(Http2ErrorCode.PROTOCOL_ERROR);
+            } catch (Exception ignored) {
+            }
+            stream.close();
         } catch (Exception e) {
             LOG.debug("HTTP/2 stream error", e);
             try {
@@ -254,11 +290,13 @@ final class Http2Session {
 
     /** Enforces the declared request length on the body the handler reads. */
     private static final class ContentLengthGuard extends java.io.FilterInputStream {
+        private final Http2Stream stream;
         private final long expected;
         private long seen;
 
-        ContentLengthGuard(InputStream in, long expected) {
+        ContentLengthGuard(Http2Stream stream, InputStream in, long expected) {
             super(in);
+            this.stream = stream;
             this.expected = expected;
         }
 
@@ -286,13 +324,23 @@ final class Http2Session {
         }
 
         private IOException tooLong() {
+            abort();
             return new IOException("Request body exceeds Content-Length " + expected);
         }
 
         private void verify() throws IOException {
             if (seen != expected) {
+                abort();
                 throw new IOException("Request body length " + seen
                     + " does not match Content-Length " + expected);
+            }
+        }
+
+        private void abort() {
+            try {
+                stream.sendReset(Http2ErrorCode.PROTOCOL_ERROR);
+            } catch (IOException ignored) {
+                // connection already gone
             }
         }
     }

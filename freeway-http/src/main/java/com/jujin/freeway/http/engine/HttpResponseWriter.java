@@ -47,4 +47,9 @@ public interface HttpResponseWriter {
         // HTTP/1.1: the transport has already marked the connection
         // non-reusable; there is nothing further to write.
     }
+
+    /** Marks the response unusable after a write failure; HTTP/2 resets the stream. */
+    default void abort() throws IOException {
+        // HTTP/1.1 closes the connection at the transport/session layer.
+    }
 }
