@@ -13,6 +13,24 @@ All notable changes to Freeway will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **HTTP metrics split from cloud**: `MetricsDefault`, `MetricsSnapshot`,
+  `MetricsHandler` and the new `com.jujin.freeway.http.metrics.MetricsModule`
+  now live in `freeway-http`, so non-cloud HTTP applications can install the
+  in-memory metrics registry and Prometheus `GET /metrics` endpoint without
+  depending on `freeway-cloud`. `com.jujin.freeway.cloud.observe.ObserveModule`
+  remains the cloud tracing module and bundles `MetricsModule` via `@SubModule`,
+  so `CloudModule` and `ObserveModule` installs still provide metrics and
+  tracing together.
+- **Breaking**: imports for `MetricsDefault` and `MetricsSnapshot` move from
+  `com.jujin.freeway.cloud.observe` to `com.jujin.freeway.http.metrics`;
+  `ObserveModule.METRICS_PATH` is now `MetricsModule.METRICS_PATH`.
+- Tests and API budgets move with the implementation; `MetricCatalogTest`,
+  `MetricsSeriesBudgetTest` and `MetricsDefaultTest` now live in `freeway-http`.
+
 ## [2.0.5] - 2026-12-15
 
 ### Changed

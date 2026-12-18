@@ -179,7 +179,7 @@ class ResiliencePolicyTest {
     void budgetDenialIsCountedAgainstTheService() {
         FakeBreaker breaker = FakeBreaker.closed();
         RetryBudget budget = new RetryBudgetDefault(1);
-        var metrics = new com.jujin.freeway.cloud.observe.MetricsDefault();
+        var metrics = new com.jujin.freeway.http.metrics.MetricsDefault();
         ResiliencePolicy policy = new ResiliencePolicy(
             new FakeRetryer(10, 0), null, metrics, serviceId -> budget);
 

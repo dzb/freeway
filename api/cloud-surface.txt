@@ -42,8 +42,6 @@ freeway-cloud/src/main/java/com/jujin/freeway/cloud/health/HealthModule.java#Hea
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/http/HttpClients.java#HttpClients
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/identity/HttpServiceDeclaration.java#HttpServiceDeclaration
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/member/MemberModule.java#MemberModule
-freeway-cloud/src/main/java/com/jujin/freeway/cloud/observe/MetricsDefault.java#MetricsDefault
-freeway-cloud/src/main/java/com/jujin/freeway/cloud/observe/MetricsSnapshot.java#MetricsSnapshot
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/observe/ObserveModule.java#ObserveModule
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/observe/Tracer.java#Tracer
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/observe/TracerDefault.java#TracerDefault

@@ -2,10 +2,10 @@ package com.jujin.freeway.cloud.observe.internal;
 
 import com.jujin.freeway.cloud.context.InvocationContext;
 import com.jujin.freeway.cloud.health.HealthModule;
-import com.jujin.freeway.cloud.observe.ObserveModule;
 import com.jujin.freeway.cloud.observe.Tracer;
 import com.jujin.freeway.http.HttpExchange;
 import com.jujin.freeway.http.filter.HttpFilter;
+import com.jujin.freeway.http.metrics.MetricsModule;
 import com.jujin.freeway.http.route.RouteHandler;
 import java.util.List;
 import java.util.Objects;
@@ -53,7 +53,7 @@ public final class TracingFilter implements HttpFilter {
             healthPath,
             HealthModule.LIVE_PATH,
             HealthModule.READY_PATH,
-            ObserveModule.METRICS_PATH));
+            MetricsModule.METRICS_PATH));
     }
 
     @Override

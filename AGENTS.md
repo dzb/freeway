@@ -70,10 +70,10 @@ Core — only what every Freeway application needs:
 | `freeway-commons` | JSON, coercion, defer, scoped cache, validation, logging | — |
 | `freeway-ioc` | Container, bindings, scopes, injection, extensions, symbol config, event bus | commons |
 | `freeway-boot` | Launcher, runtime lifecycle, profiles, config cascade/hot reload | ioc + commons |
-| `freeway-http` | Routing, built-in HTTP engine, WebSocket, SSE | ioc + commons (+ boot, test) |
+| `freeway-http` | Routing, built-in HTTP engine, metrics registry/Prometheus export, WebSocket, SSE | ioc + commons (+ boot, test) |
 | `freeway-db` | JDBC, ORM, pooling, transactions, migrations | commons (+ ioc for `DbModule`) |
 | `freeway-flow` | Graph workflow engine, v3 DAG, task vocabulary | ioc + commons |
-| `freeway-cloud` | Service-membership lifecycle, RPC, mesh events, observability, resilience, health, secrets, storage, discovery contracts, static discovery | ioc + commons + http (+ boot, test) |
+| `freeway-cloud` | Service-membership lifecycle, RPC, mesh events, tracing observability, resilience, health, secrets, storage, discovery contracts, static discovery | ioc + commons + http (+ boot, test) |
 
 Optional modules live in [freeway-ext](https://github.com/dzb/freeway-ext):
 Fleet client/protocol, Fleet server, Consul, HTTP engines, Kafka, Hikari,

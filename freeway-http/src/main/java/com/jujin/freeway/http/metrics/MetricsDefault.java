@@ -1,4 +1,4 @@
-package com.jujin.freeway.cloud.observe;
+package com.jujin.freeway.http.metrics;
 
 import com.jujin.freeway.commons.metrics.Metrics;
 

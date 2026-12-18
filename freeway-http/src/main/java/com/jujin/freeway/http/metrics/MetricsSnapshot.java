@@ -1,11 +1,11 @@
-package com.jujin.freeway.cloud.observe;
+package com.jujin.freeway.http.metrics;
 
 /**
  * Rendered-text view of a {@code Metrics} registry. Implemented by
  * registries that can expose themselves for scraping (the built-in
  * {@code MetricsDefault} renders Prometheus text).
  *
- * <p>{@code ObserveModule} binds its own {@code MetricsDefault}
+ * <p>{@code MetricsModule} binds its own {@code MetricsDefault}
  * instance under both {@code Metrics} and {@code MetricsSnapshot}, and the
  * {@code /metrics} route serves whichever {@code MetricsSnapshot} binding is
  * active. A replacement metrics backend therefore binds its registry under

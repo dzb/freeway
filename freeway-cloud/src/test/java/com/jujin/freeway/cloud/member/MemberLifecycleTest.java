@@ -5,7 +5,7 @@ import com.jujin.freeway.cloud.identity.HttpServiceDeclaration;
 import com.jujin.freeway.boot.FreewayApp;
 import com.jujin.freeway.cloud.discovery.ServiceInstance;
 import com.jujin.freeway.cloud.discovery.TestDiscoveryModule;
-import com.jujin.freeway.cloud.observe.MetricsDefault;
+import com.jujin.freeway.http.metrics.MetricsDefault;
 import com.jujin.freeway.cloud.observe.ObserveModule;
 import com.jujin.freeway.http.HttpModule;
 import com.jujin.freeway.http.HttpServer;
