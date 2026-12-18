@@ -1,4 +1,4 @@
-package com.jujin.freeway.cloud.observe;
+package com.jujin.freeway.http.metrics;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;

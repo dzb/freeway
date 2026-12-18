@@ -5,6 +5,7 @@ import com.jujin.freeway.cloud.CloudModule;
 import com.jujin.freeway.boot.AppRuntime;
 import com.jujin.freeway.boot.FreewayApp;
 import com.jujin.freeway.commons.metrics.Metrics;
+import com.jujin.freeway.http.metrics.MetricsSnapshot;
 import com.jujin.freeway.http.route.Route;
 import com.jujin.freeway.ioc.AmbiguousBindingException;
 import com.jujin.freeway.ioc.Binder;

@@ -83,6 +83,7 @@ FreewayApp.run(args, new HttpModule(), binder -> {
 | Package | Visibility | Contents |
 |---|---|---|
 | `http/` | public API | HttpServer, HttpExchange, HttpEngine, RouteIndex, filter interfaces |
+| `http/metrics/` | public API | `MetricsModule` (in-memory `Metrics` registry + Prometheus `/metrics` export), `MetricsDefault`, `MetricsSnapshot` |
 | `http/engine/` | implementation | `FreewayHttpEngine` (public), `HttpConnection`, `Http1xSession`, `Http1xParser`, HTTP/1.x framing and shared I/O |
 | `http/engine/http2/` | package | Http2Connection, 33 HTTP/2 frame/HPACK/stream files |
 | `http/engine/ws/` | package | WebSocketFrame, WebSocketConnection, WebSocketReadLoop, opcode/close enums |
@@ -141,11 +142,14 @@ and protocol/cipher-suite restrictions.
 - Accepted sockets run with `TCP_NODELAY` and `SO_KEEPALIVE`.
 - `freeway.http.server.receive-buffer-size` / `send-buffer-size` tune
   `SO_RCVBUF` / `SO_SNDBUF` on accepted sockets (0 = OS default).
-- `Metrics` (freeway-commons SPI) is bound in the container and read by
-  `HttpModule` when it builds the built-in engine: counters for connections, requests,
-  4xx/5xx responses, WebSocket/HTTP/2 connections, plus active-connection
-  and in-flight-request gauges, and a `freeway.http.requests.duration` timer
-  recording per-request handler time in nanoseconds (`freeway.http.*`).
+- `Metrics` (freeway-commons SPI) is read by `HttpModule` when it builds the
+  built-in engine: counters for connections, requests, 4xx/5xx responses,
+  WebSocket/HTTP/2 connections, plus active-connection and in-flight-request
+  gauges, and a `freeway.http.requests.duration` timer recording per-request
+  handler time in nanoseconds (`freeway.http.*`). The container defaults to
+  `NoopMetrics`; install `com.jujin.freeway.http.metrics.MetricsModule` to bind
+  the in-memory registry (primary `Metrics` + `MetricsSnapshot`) and expose
+  Prometheus text at `GET /metrics` — without any `freeway-cloud` dependency.
 - TLS supports SNI certificate selection and hot reload through
   `freeway.http.ssl.sni-directory` (per-hostname keystores named
   `<host>.p12/.jks`, with `default.p12` as the fallback) and

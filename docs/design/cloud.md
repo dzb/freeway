@@ -63,10 +63,12 @@ freeway-cloud  (com.jujin.freeway.cloud)
   test dependencies: freeway-boot, junit
 ```
 
-`freeway-http` is used only to provide the HttpServer / routing surface: cloud contributes
-`/health/live|ready`, `/metrics`, `POST /rpc/{mapping}/{method}` and the
-`WS /cloud/event` endpoint on top of it, and plugs into propagation and tracing through the `HttpFilter` extension point.
-The dependency direction is one-way (cloud → http), and http has zero external dependencies.
+`freeway-http` provides the HttpServer / routing surface and the generic
+`com.jujin.freeway.http.metrics.MetricsModule` (in-memory registry + `/metrics`);
+cloud contributes `/health/live|ready`, `POST /rpc/{mapping}/{method}`, the
+`WS /cloud/event` endpoint and tracing on top of it, and plugs into propagation
+through the `HttpFilter` extension point. The dependency direction is one-way
+(cloud → http), and http has zero external dependencies.
 
 ### 3.1 Modules and Bundles
 
@@ -123,7 +125,7 @@ com.jujin.freeway.cloud
 │   └── internal/ DiscoveryPeerSource, MeshFrame, MeshKeepalive,
 │                 PeerAddress, TextMessageAssembler
 ├── http/         HttpClients (shared outbound client base)
-├── observe/      Tracer(+Default), MetricsDefault, MetricsSnapshot, ObserveModule
+├── observe/      Tracer(+Default), ObserveModule (bundles freeway-http MetricsModule)
 ├── resilience/   CircuitBreaker/RateLimiter/Retryer(+Default), ResilienceDefaults
 ├── health/       CloudHealthContributor, HealthModule (HealthResult is the shared HTTP value type)
 ├── secret/       SecretStore(+Default), SecretSymbolSource, SecretModule
@@ -133,9 +135,13 @@ com.jujin.freeway.cloud
 ├── context/internal/   AuthCodec, BaggageCodec, TraceCodec,
 │                       ContextFilter
 ├── health/internal/    ReadyHandler
-├── observe/internal/   MetricsHandler, TracingFilter
+├── observe/internal/   TracingFilter
 └── internal/           BackendTypeGuard
 ```
+
+The generic metrics registry and its export handler live in `freeway-http` under
+`com.jujin.freeway.http.metrics` (`MetricsModule`, `MetricsDefault`, `MetricsSnapshot`,
+`internal/MetricsHandler`).
 
 Fleet moved out of this repository in 2.0: the client/protocol
 (`FleetModule`) and the server (`FleetServerModule` + `LeaseStore`) live in
@@ -520,15 +526,21 @@ inert (installing the module alone produces no side effects). At shutdown the di
   (`/healthz`, `/health/live`, `/health/ready`, `/metrics`) create no span.
 - Inbound `ContextFilter` (order `-110`) performs decode → merge → `runWith`,
   and writes the inbound traceId into MDC.
-- `Metrics` is a commons SPI; `ObserveModule` binds the module's own
-  `MetricsDefault` registry **in three roles**: the concrete class (singleton), the `Metrics` SPI
-  (primary, overriding the container's built-in `NoopMetrics`), and the `MetricsSnapshot` export view read by the
-  `/metrics` route — all three always point at the same registry. `/metrics` outputs Prometheus
-  text format (`text/plain; version=0.0.4`, hand-written with zero dependencies); timers emit `_count` / `_seconds_total`.
+- `Metrics` is a commons SPI; `com.jujin.freeway.http.metrics.MetricsModule` (in **freeway-http**)
+  binds the generic `MetricsDefault` registry **in three roles**: the concrete class (singleton), the
+  `Metrics` SPI (primary, overriding the container's built-in `NoopMetrics`), and the
+  `MetricsSnapshot` export view read by the `/metrics` route — all three always point at the same
+  registry. `/metrics` outputs Prometheus text format (`text/plain; version=0.0.4`, hand-written
+  with zero dependencies); timers emit `_count` / `_seconds_total`. This module has no cloud or
+  tracing dependency, so non-cloud HTTP applications can install it directly.
+- `ObserveModule` owns the cloud tracing bindings (`Tracer` → `TracerDefault`, `TracingFilter`)
+  and bundles `MetricsModule` via `@SubModule`; installing `CloudModule` or `ObserveModule` still
+  provides metrics + tracing together, while `MetricsModule` alone is enough for HTTP-only apps.
 - **Metric families**: RPC and mesh metrics carry bounded `service`/`method`/`route` label dimensions (see
   `docs/reference/metrics.md`); labels are deliberately limited to bounded values, never raw paths or user input.
-- Switching the export backend = do not install `ObserveModule`; primary-bind `Metrics` /
-  `Tracer` yourself and provide the export route (see the `ObserveModule` javadoc).
+- Switching the export backend = do not install `MetricsModule` (nor a bundle that includes it);
+  primary-bind `Metrics` yourself and provide the export route; when cloud tracing is also wanted,
+  bind `Tracer` the same way (see the `MetricsModule`/`ObserveModule` javadocs).
 
 ### 5.5 Resilience (resilience)
 
@@ -831,7 +843,7 @@ bring your own backend marker and type-key consumption when needed, and it must 
 | Registry / discovery backend (Nacos, K8s endpoints are adapted by ext; **Fleet and Consul live in freeway-ext**: a node = a `FleetServerModule` composition, the client = `FleetModule`, write fan-out / discovery union, zero third-party dependencies) | `ServiceRegistry` + `ServiceDiscovery` | One adapter module + real-backend tests; `renew` already returns boolean, so the self-healing contract is ready |
 | Secrets backend (Vault, KMS) | `SecretStore` | The adapter owns leases/TTLs (the SPI has no `reload()`); file rotation semantics are settled |
 | Object storage backend (S3-compatible) | `ObjectStorage` | Schedule version capability together with version-addressed read/delete; do not deliver only half |
-| Metrics export (OTel/Prometheus push) | Do not install `ObserveModule`; primary-bind `Metrics` + provide your own export route | Design the label dimension of §8.2 along with it |
+| Metrics export (OTel/Prometheus push) | Do not install `MetricsModule` (bundled by `ObserveModule`/`CloudModule`); primary-bind `Metrics` + provide your own export route | Design the label dimension of §8.2 along with it |
 | trace export (OTLP) | Same as above (`Tracer`) | `tracestate` is already passed through, `TraceContext` is enough |
 | Kafka persistent stream plane | `KafkaEvents` (`freeway-mq-kafka` is already in ext) | Reliable delivery goes through it, not the mesh |
 

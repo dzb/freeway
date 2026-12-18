@@ -1,8 +1,11 @@
 # Metrics Reference
 
 Freeway exposes metrics through the `Metrics` SPI (`counter`, `timer`,
-`gauge`). The default registry renders Prometheus text at `GET /metrics`; a
-backend can replace the SPI without changing the names below.
+`gauge`). Install `com.jujin.freeway.http.metrics.MetricsModule` for the default
+in-memory registry and its Prometheus text endpoint at `GET /metrics`; it has no
+cloud dependency. `freeway-cloud`'s `ObserveModule` bundles `MetricsModule` and
+adds tracing, so cloud applications installing `CloudModule`/`ObserveModule` get
+both. A backend can replace the SPI without changing the names below.
 
 ## Instrumenting
 

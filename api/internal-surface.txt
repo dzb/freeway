@@ -24,7 +24,7 @@ freeway-cloud/src/main/java/com/jujin/freeway/cloud/event/internal/PeerAddress.j
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/event/internal/TextMessageAssembler.java#TextMessageAssembler
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/health/internal/ReadyHandler.java#ReadyHandler
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/internal/BackendTypeGuard.java#BackendTypeGuard
-freeway-cloud/src/main/java/com/jujin/freeway/cloud/observe/internal/MetricsHandler.java#MetricsHandler
+freeway-http/src/main/java/com/jujin/freeway/http/metrics/internal/MetricsHandler.java#MetricsHandler
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/observe/internal/TracingFilter.java#TracingFilter
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/rpc/internal/ReloadingKeyManager.java#ReloadingKeyManager
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/rpc/internal/ReloadingTrustManager.java#ReloadingTrustManager

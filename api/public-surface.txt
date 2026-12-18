@@ -144,6 +144,9 @@ freeway-http/src/main/java/com/jujin/freeway/http/HttpServerHandle.java#HttpServ
 freeway-http/src/main/java/com/jujin/freeway/http/HttpStatus.java#HttpStatus
 freeway-http/src/main/java/com/jujin/freeway/http/HttpTransport.java#HttpTransport
 freeway-http/src/main/java/com/jujin/freeway/http/MediaTypes.java#MediaTypes
+freeway-http/src/main/java/com/jujin/freeway/http/metrics/MetricsDefault.java#MetricsDefault
+freeway-http/src/main/java/com/jujin/freeway/http/metrics/MetricsModule.java#MetricsModule
+freeway-http/src/main/java/com/jujin/freeway/http/metrics/MetricsSnapshot.java#MetricsSnapshot
 freeway-http/src/main/java/com/jujin/freeway/http/RequestHead.java#RequestHead
 freeway-http/src/main/java/com/jujin/freeway/http/RequestView.java#RequestView
 freeway-http/src/main/java/com/jujin/freeway/http/RequestViewSupport.java#RequestViewSupport
