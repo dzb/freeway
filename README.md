@@ -1,6 +1,6 @@
 ## Freeway 2
 
-[![Version](https://img.shields.io/badge/version-2.0.5-blue)](docs/releases/release-notes-2.0.5.md) [![JDK](https://img.shields.io/badge/JDK-25%2B-orange)](https://jdk.java.net/25/) [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE) ![Runtime dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen)
+[![Version](https://img.shields.io/badge/version-2.0.6-blue)](docs/releases/release-notes-2.0.6.md) [![JDK](https://img.shields.io/badge/JDK-25%2B-orange)](https://jdk.java.net/25/) [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE) ![Runtime dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen)
 
 A modern, concise, compose-first Java application framework for JDK 25+.
 IoC, HTTP, DB, Flow and Cloud are one coherent stack: no classpath scanning, no
@@ -10,7 +10,7 @@ Freeway is built around one rule: **every shared fact has one owner**. APIs stat
 their intent, concepts pull their weight, and the framework stays predictable for
 both humans and coding agents.
 
-**Latest release: 2.0.5** — [release notes](docs/releases/release-notes-2.0.5.md) · [changelog](CHANGELOG.md)
+**Latest release: 2.0.6** — [release notes](docs/releases/release-notes-2.0.6.md) · [changelog](CHANGELOG.md)
 
 [Documentation](docs/README.md) · [Quick Start](#quick-start) · [Modules](#modules) · [Changelog](CHANGELOG.md) · [License](#license)
 
@@ -18,7 +18,7 @@ both humans and coding agents.
 
 ### Quick Start
 
-Add only the modules you need. The snippets use `${freeway.version}`; use `2.0.5`
+Add only the modules you need. The snippets use `${freeway.version}`; use `2.0.6`
 for the current release.
 
 ```xml
@@ -244,12 +244,12 @@ type = "jeno"
 url = "https://dzb.github.io/freeway/"
 
 [deps]
-"freeway-ioc" = "freeway:2.0.5"
+"freeway-ioc" = "freeway:2.0.6"
 ```
 
 Raise `max-depth` for the deepest module you consume (boot 4, http 5, cloud 6).
 
-For an offline mirror, download `freeway-repo-2.0.5.tar.gz` from the release,
+For an offline mirror, download `freeway-repo-2.0.6.tar.gz` from the release,
 extract it, and point the same repository at the directory:
 
 ```toml
@@ -285,6 +285,16 @@ see that repository for module coordinates and versions.
 The Maven group id keeps its original `com.jujin8` spelling while Java packages
 are `com.jujin.freeway`. Renaming either would break every consumer's build for
 no design gain.
+
+### 2.0.6
+
+`2.0.6` moves the generic in-memory metrics registry and Prometheus `/metrics`
+export into `freeway-http` as `MetricsModule`, so non-cloud HTTP applications
+can install observability without depending on `freeway-cloud`. `ObserveModule`
+keeps the cloud tracing wiring and bundles `MetricsModule` via `@SubModule`, so
+`CloudModule` and `ObserveModule` installs still provide metrics and tracing
+together. The [release notes](docs/releases/release-notes-2.0.6.md) list the
+breaking import changes and verification details.
 
 ### 2.0.5
 

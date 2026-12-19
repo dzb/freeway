@@ -13,7 +13,7 @@ All notable changes to Freeway will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.6] - 2026-12-19
 
 ### Changed
 
@@ -5568,7 +5568,8 @@ Behaviour changes (no call sites need changing, but worth knowing):
 - **freeway-db** — JDBC data access with ORM, connection pooling, transactions, and query builder with named parameters and collection expansion.
 - Extension adapters (robaho, undertow, jetty, hikari, kafka) available in [freeway-ext](https://github.com/dzb/freeway-ext).
 
-[Unreleased]: https://github.com/dzb/freeway/compare/v2.0.5...HEAD
+[Unreleased]: https://github.com/dzb/freeway/compare/v2.0.6...HEAD
+[2.0.6]: https://github.com/dzb/freeway/compare/v2.0.5...v2.0.6
 [2.0.5]: https://github.com/dzb/freeway/compare/v2.0.4...v2.0.5
 [2.0.4]: https://github.com/dzb/freeway/compare/v2.0.3...v2.0.4
 [2.0.3]: https://github.com/dzb/freeway/compare/v2.0.2...v2.0.3

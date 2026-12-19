@@ -107,7 +107,7 @@ Example (the exact numbers depend on the checkout and toolchain version):
         "fileCount": 121,
         "bytes": 424963,
         "durationMs": 1397,
-        "project": "freeway-commons@2.0.5"
+        "project": "freeway-commons@2.0.6"
       }
     }
   ],
