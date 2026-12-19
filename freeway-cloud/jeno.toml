@@ -1,6 +1,6 @@
 [project]
 name = "freeway-cloud"
-version = "2.0.5"
+version = "2.0.6"
 
 [java]
 version = 25
@@ -12,9 +12,9 @@ url = "../vendor"
 [deps]
 "org.slf4j:slf4j-api" = "2.0.18"
 
-"freeway-commons" = "cascade:2.0.5"
-"freeway-ioc" = "cascade:2.0.5"
-"freeway-http" = "cascade:2.0.5"
+"freeway-commons" = "cascade:2.0.6"
+"freeway-ioc" = "cascade:2.0.6"
+"freeway-http" = "cascade:2.0.6"
 
 [deps-dev]
-"freeway-boot" = "cascade:2.0.5"
+"freeway-boot" = "cascade:2.0.6"

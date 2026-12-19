@@ -11,19 +11,19 @@ depth = 1
 scope = "dev"
 [[artifacts]]
 id = "freeway-commons"
-version = "2.0.5"
+version = "2.0.6"
 source = "local:../vendor"
-url = "file:../vendor/freeway-commons/2.0.5/freeway-commons-2.0.5.jar"
-sha256 = "9f03040dcdbc9d5c87a355a42f5a0802a5dfb7548dd4d5104e8b34dd1eb549b7"
-meta-sha256 = "6c7c66c4b8afd1bdcd7310591befec659b2bf0bd9c83f957f5f77c258778e7d9"
+url = "file:../vendor/freeway-commons/2.0.6/freeway-commons-2.0.6.jar"
+sha256 = "4d99a71755de85e6645f9a6c75520338a3d9bfd36df2b468d1bf773c14f2e24b"
+meta-sha256 = "b1f42a18aa785bb54cf8416001a6f20682996d949e4404d0d8c91d665585b4a3"
 depth = 1
 [[artifacts]]
 id = "freeway-ioc"
-version = "2.0.5"
+version = "2.0.6"
 source = "local:../vendor"
-url = "file:../vendor/freeway-ioc/2.0.5/freeway-ioc-2.0.5.jar"
-sha256 = "39f238e218642bfb51f240c18c84e8528473e51df8c9bb1a936ed09a5aab7ff3"
-meta-sha256 = "56ab2c94ac835edd8c0f78ff69930f5f234c866d10663c0e1e43e4167cf261a2"
+url = "file:../vendor/freeway-ioc/2.0.6/freeway-ioc-2.0.6.jar"
+sha256 = "1ae2d069e0b2fe997cb02c0707451c1bd613c4d3af216444c87dc93e3da7a6d1"
+meta-sha256 = "89527d8d4d0812b462cbfa633e2e98faf0ce2285baff770babb380de1a4b0390"
 depth = 1
 [[artifacts]]
 id = "org.slf4j:slf4j-api"
