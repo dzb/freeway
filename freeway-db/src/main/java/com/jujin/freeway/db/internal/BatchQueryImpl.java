@@ -145,7 +145,7 @@ final class BatchQueryImpl implements BatchQuery {
                 return results;
             }
         } catch (SQLException e) {
-            LOG.warn("Batch execution failed: {}", sql, e);
+            LOG.debug("Batch execution failed: {}", sql, e);
             throw new SqlException(
                 "Batch execution failed: " + e.getMessage(),
                 e

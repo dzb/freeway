@@ -86,7 +86,10 @@ final class QueryImpl implements Query {
                 return list;
             }
         } catch (SQLException e) {
-            LOG.warn("Query list failed: {}", originalSql, e);
+            // Propagated to the caller, which may be probing for a missing
+            // table/column and handling the failure. Keep the full SQL + stack
+            // available at DEBUG without turning a handled probe into noise.
+            LOG.debug("Query list failed: {}", originalSql, e);
             throw new SqlException(failureMessage("Query", e), e);
         }
     }
@@ -103,7 +106,7 @@ final class QueryImpl implements Query {
                 return Optional.empty();
             }
         } catch (SQLException e) {
-            LOG.warn("Query one failed: {}", originalSql, e);
+            LOG.debug("Query one failed: {}", originalSql, e);
             throw new SqlException(failureMessage("Query", e), e);
         }
     }
@@ -141,6 +144,7 @@ final class QueryImpl implements Query {
                         return false;
                     } catch (SQLException e) {
                         resources.close();
+                        LOG.debug("Stream query failed: {}", originalSql, e);
                         throw new SqlException(failureMessage("Stream query", e), e);
                     } catch (Throwable e) {
                         // Mapping failures, consumer exceptions, AND Errors
@@ -164,7 +168,7 @@ final class QueryImpl implements Query {
                 resources::close
             );
         } catch (SQLException e) {
-            LOG.warn("Stream query failed: {}", originalSql, e);
+            LOG.debug("Stream query failed: {}", originalSql, e);
             throw new SqlException(failureMessage("Stream query", e), e);
         } finally {
             if (!returned) {
@@ -195,7 +199,7 @@ final class QueryImpl implements Query {
             }
             return new ExecuteResult(rows, key);
         } catch (SQLException e) {
-            LOG.warn("Execute failed: {}", originalSql, e);
+            LOG.debug("Execute failed: {}", originalSql, e);
             throw new SqlException(failureMessage("Update", e), e);
         }
     }

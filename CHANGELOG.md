@@ -13,6 +13,17 @@ All notable changes to Freeway will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **DB query failures stay at DEBUG**: `QueryImpl` and `BatchQueryImpl` no
+  longer log every propagated `SQLException` at WARN with a stack trace. The
+  caller receives a `SqlException` naming the SQL fragment and parameter count
+  and decides whether the failure is expected (a schema probe) or fatal; full
+  SQL and stack remain available at DEBUG. This removes startup WARN noise from
+  caller-handled probes such as duplicate-column checks.
+
 ## [2.0.6] - 2026-12-19
 
 ### Changed
