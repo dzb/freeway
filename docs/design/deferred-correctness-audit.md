@@ -1,10 +1,11 @@
 # Deferred Correctness Audit
 
 **Status:** partially resolved — see each finding's status. Fixed findings carry
-regression tests in their module; 2.1 and 3.3 remain pending verification; 4.1
-is a recorded design proposal in
+regression tests in their module; 2.1 and 3.3 remain pending verification; the
+4.1 design proposal is implemented in
 [construction-failure-cleanup.md](construction-failure-cleanup.md).  
-**Snapshot:** repository after commit `73e1b399` (2026-12-15).  
+**Audit baseline:** commit `73e1b399` (2026-12-15); statuses below reflect
+subsequent fixes.  
 **Scope:** `freeway-flow`, HTTP/2 in `freeway-http`, `freeway-ioc`,
 `freeway-cloud` and `freeway-db`.  
 **Rule:** a green suite is not evidence that a finding is closed. Each item
