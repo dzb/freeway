@@ -82,6 +82,37 @@ class MemberReadinessGateTest {
             "a gate closed while checks were in flight must not publish ready afterwards");
     }
 
+    @Test
+    void stopDoesNotWaitForAReadinessCheckHoldingTheRegistrationLock() throws Exception {
+        Registry registry = new Registry();
+        BlockingAfterFirstHealth health = new BlockingAfterFirstHealth();
+        try (Container container = Freeway.create(new TestMemberModule(registry, health))) {
+            MemberHook hook = new MemberHook(new MemberState(), Duration.ofHours(1));
+            hook.start(container);
+
+            health.block.set(true);
+            registry.evict("i1");
+            Thread beat = Thread.startVirtualThread(hook::heartbeat);
+            assertTrue(health.entered.await(5, TimeUnit.SECONDS),
+                "the heartbeat must be inside the readiness check");
+
+            Thread stopper = Thread.startVirtualThread(() -> hook.stop(container));
+            boolean stopped;
+            try {
+                stopper.join(2_000);
+                stopped = !stopper.isAlive();
+            } finally {
+                health.release.set(true);
+            }
+            assertTrue(stopped,
+                "stop() must not wait for a blocked readiness check holding the registration lock");
+            beat.join(5_000);
+            stopper.join(5_000);
+            assertFalse(registry.isPresent("i1"),
+                "a heartbeat that resumes after stop() must not re-register the instance");
+        }
+    }
+
     private static boolean await(BooleanSupplier condition) throws InterruptedException {
         long deadline = System.currentTimeMillis() + 6_000;
         while (System.currentTimeMillis() < deadline) {
@@ -186,7 +217,7 @@ class MemberReadinessGateTest {
         }
     }
 
-    private record TestMemberModule(Registry registry, MutableHealth health) implements ModuleEx {
+    private record TestMemberModule(Registry registry, CloudHealthContributor health) implements ModuleEx {
         @Override
         public void bind(Binder binder) {
             binder.bind(ServiceRegistry.class).to(container -> registry);
@@ -194,6 +225,34 @@ class MemberReadinessGateTest {
                 .add("test-declaration", container -> INSTANCE);
             binder.contribute(CloudHealthContributor.class)
                 .add("test-health", health);
+        }
+    }
+
+    /** Stays healthy during boot, then blocks inside check() until released. */
+    private static final class BlockingAfterFirstHealth implements CloudHealthContributor {
+        final AtomicBoolean block = new AtomicBoolean();
+        final AtomicBoolean release = new AtomicBoolean();
+        final CountDownLatch entered = new CountDownLatch(1);
+
+        @Override
+        public String name() {
+            return "blocking-after-first";
+        }
+
+        @Override
+        public HealthResult check() {
+            if (block.get()) {
+                entered.countDown();
+                while (!release.get()) {
+                    try {
+                        Thread.sleep(5);
+                    } catch (InterruptedException ignored) {
+                        // Like a real blocking contributor, keep the check
+                        // running until its own work finishes.
+                    }
+                }
+            }
+            return HealthResult.ok();
         }
     }
 }

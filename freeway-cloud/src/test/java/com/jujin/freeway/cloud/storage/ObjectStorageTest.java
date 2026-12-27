@@ -89,15 +89,32 @@ class ObjectStorageTest {
     }
 
     @Test
-    void uploadTempFilesLiveOutsideBuckets() throws Exception {
+    void uploadTempFilesStayInTheTargetDirectoryAndAreNotListed() throws Exception {
         ObjectStorageDefault storage = new ObjectStorageDefault(dir);
         storage.put("assets", "a.txt", new byte[]{1}, null);
 
-        assertTrue(Files.isDirectory(dir.resolve(".freeway-uploads")),
-            "in-progress uploads use the root scratch directory");
+        assertFalse(Files.exists(dir.resolve(".freeway-uploads")),
+            "uploads must not use a root-level scratch directory that can be on another filesystem");
+        Path bucket = dir.resolve("assets");
+        assertTrue(Files.isRegularFile(bucket.resolve("a.txt")));
+        try (var files = Files.list(bucket)) {
+            assertTrue(files.allMatch(path -> path.getFileName().toString().equals("a.txt")),
+                "a completed upload leaves no temp file beside the target");
+        }
+
+        // A crash-leftover temp file is internal state: listing and lookup
+        // must not expose it, and the reserved leaf name cannot be written.
+        Path stale = bucket.resolve(".freeway-upload-leftover.tmp");
+        Files.writeString(stale, "partial");
         assertFalse(storage.list("assets", "").stream()
-                .anyMatch(e -> e.key().contains("upload-")),
-            "list() must not expose upload scratch files");
+                .anyMatch(e -> e.key().contains(".freeway-upload-")),
+            "list() must not expose upload temp files");
+        assertTrue(storage.find("assets", ".freeway-upload-leftover.tmp").isEmpty(),
+            "find() must not expose an upload temp file");
+        assertThrows(StorageException.class,
+            () -> storage.put("assets", ".freeway-upload-new.tmp", new byte[]{1}, null),
+            "the upload temp namespace is reserved");
+        assertTrue(Files.exists(stale), "the internal temp file is left for its own cleanup");
         assertThrows(StorageException.class,
             () -> storage.put(".freeway-uploads", "x", new byte[]{1}, null));
     }

@@ -5,6 +5,7 @@ import com.jujin.freeway.cloud.observe.internal.TracingFilter;
 import com.jujin.freeway.commons.metrics.Metrics;
 import com.jujin.freeway.http.filter.HealthFilter;
 import com.jujin.freeway.http.filter.HttpFilter;
+import com.jujin.freeway.http.metrics.MetricsDefault;
 import com.jujin.freeway.http.metrics.MetricsModule;
 import com.jujin.freeway.ioc.Binder;
 import com.jujin.freeway.ioc.Container;
@@ -45,6 +46,14 @@ public final class ObserveModule implements ModuleEx {
     public void bind(Binder b) {
         b.bind(Tracer.class)
             .to((Container container) -> new TracerDefault(container.get(Metrics.class)))
+            .marker(Local.class);
+        // The old cloud ObserveModule marked the local in-memory Metrics
+        // binding @Local. The generic HTTP module cannot import a cloud
+        // annotation, so the cloud bundle restores the marker as an alias that
+        // resolves the same registry; @Local Metrics keeps selecting the
+        // local registry when an adapter supplies the primary Metrics.
+        b.bind(Metrics.class)
+            .to((Container container) -> container.get(MetricsDefault.class))
             .marker(Local.class);
         // Inbound server spans: this module owns the Tracer, so the filter is
         // contributed here rather than by the context module (which must stay

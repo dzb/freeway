@@ -248,6 +248,12 @@ final class MemberHook implements RuntimeHook {
             }
             state.renewFailure();
             healthy = false;
+            // Readiness checks are application code and may block. They run
+            // outside registerLock so stop() can always take the lock and
+            // deregister; stopped is re-checked inside the lock before any
+            // registration can undo the shutdown.
+            boolean checksHealthy = readinessRegistry == null
+                || ReadinessGate.allHealthy(healthChecks, state);
             synchronized (registerLock) {
                 if (stopped) {
                     // A deregistration is in flight (stop() set the flag before it
@@ -258,8 +264,6 @@ final class MemberHook implements RuntimeHook {
                     // Re-registration re-publishes the readiness the instance
                     // actually has: a warming instance that lost its lease must not
                     // come back as ready.
-                    boolean checksHealthy = readinessRegistry == null
-                        || ReadinessGate.allHealthy(healthChecks, state);
                     ServiceHealth health = checksHealthy
                         ? ServiceHealth.up()
                         : ServiceHealth.starting();

@@ -41,6 +41,9 @@ import org.slf4j.LoggerFactory;
 public final class ObjectStorageDefault implements ObjectStorage {
 
     private static final Logger LOG = LoggerFactory.getLogger(ObjectStorageDefault.class);
+    /** Prefix for in-bucket upload temp files; reserved and never listed. */
+    static final String UPLOAD_TEMP_PREFIX = ".freeway-upload-";
+    private static final String UPLOAD_TEMP_SUFFIX = ".tmp";
 
     private final Path root;
     private final Consumer<Object> events;
@@ -58,6 +61,9 @@ public final class ObjectStorageDefault implements ObjectStorage {
     public Optional<byte[]> find(String bucket, String key) throws StorageException {
         String safeBucket = requireBucket(bucket);
         Path relative = requireKey(key);
+        if (isUploadTemp(relative)) {
+            return Optional.empty();
+        }
         try {
             Path bucketReal = existingBucket(safeBucket);
             if (bucketReal == null) {
@@ -93,7 +99,6 @@ public final class ObjectStorageDefault implements ObjectStorage {
         Path relative = requireKey(key);
         try {
             Path bucketReal = ensureBucket(safeBucket);
-            Path rootReal = root.toRealPath();
             // Validate every existing ancestor before creating a missing one:
             // a symlinked bucket/subdirectory must never let
             // createDirectory/createDirectories touch a path outside the bucket.
@@ -112,13 +117,17 @@ public final class ObjectStorageDefault implements ObjectStorage {
                     "Path escapes storage bucket: " + bucket + "/" + key);
             }
             Path target = parentReal.resolve(fileName).normalize();
-            // Write-then-rename: the temp upload lives outside the bucket so
-            // list()/find() never expose an in-progress or crash-leftover file;
-            // the final move is atomic within the bucket and replaces whatever
-            // sits at the target (including a symlink planted after the check
-            // above) without following it.
-            Path tempDir = ensureTempDir(rootReal);
-            Path temp = Files.createTempFile(tempDir, "upload-", ".tmp");
+            if (isUploadTemp(target)) {
+                throw new StorageException(
+                    "key uses the reserved upload temp namespace: " + bucket + "/" + key);
+            }
+            // Write-then-rename in the target's own directory: the temp file is
+            // on the same filesystem as the target even when a bucket or a
+            // nested directory is a mount point, so the final ATOMIC_MOVE is a
+            // rename rather than a cross-filesystem copy. list()/find() ignore
+            // the reserved temp names so an in-progress or crash-leftover
+            // upload is never exposed as an object.
+            Path temp = Files.createTempFile(parentReal, UPLOAD_TEMP_PREFIX, UPLOAD_TEMP_SUFFIX);
             try {
                 Files.write(temp, data);
                 try {
@@ -149,6 +158,9 @@ public final class ObjectStorageDefault implements ObjectStorage {
     public void delete(String bucket, String key) throws StorageException {
         String safeBucket = requireBucket(bucket);
         Path relative = requireKey(key);
+        if (isUploadTemp(relative)) {
+            return;
+        }
         boolean deleted = false;
         try {
             Path bucketReal = existingBucket(safeBucket);
@@ -188,6 +200,7 @@ public final class ObjectStorageDefault implements ObjectStorage {
             try (Stream<Path> stream = Files.walk(bucketReal)) {
                 return stream
                     .filter(Files::isRegularFile)
+                    .filter(path -> !isUploadTemp(path))
                     // A symlinked file pointing outside the bucket is skipped:
                     // find() would refuse it, so listing it would leak names.
                     .filter(path -> insideBucket(path, bucketReal))
@@ -224,21 +237,14 @@ public final class ObjectStorageDefault implements ObjectStorage {
         }
     }
 
-    /** Root-level scratch directory for put() temp files; never inside a bucket. */
-    private static Path ensureTempDir(Path rootReal) throws IOException {
-        Path dir = rootReal.resolve(".freeway-uploads");
-        if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
-            try {
-                Files.createDirectory(dir);
-            } catch (FileAlreadyExistsException raced) {
-                // another writer created it first
-            }
+    /** True when the leaf name belongs to the internal upload namespace. */
+    private static boolean isUploadTemp(Path path) {
+        Path name = path.getFileName();
+        if (name == null) {
+            return false;
         }
-        requireRealDirectory(dir, "storage temp path is not a directory inside the storage root");
-        if (!dir.toRealPath().startsWith(rootReal)) {
-            throw new StorageException("storage temp path escapes storage root");
-        }
-        return dir;
+        String leaf = name.toString();
+        return leaf.startsWith(UPLOAD_TEMP_PREFIX) && leaf.endsWith(UPLOAD_TEMP_SUFFIX);
     }
 
     /** Validates and normalizes a bucket directory directly under the root (no symlink). */

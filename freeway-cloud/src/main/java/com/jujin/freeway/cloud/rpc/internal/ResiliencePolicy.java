@@ -168,7 +168,12 @@ public final class ResiliencePolicy {
                         deadlineNanos > 0
                             && failure.kind() == RpcException.Kind.TIMEOUT
                             && failure.getCause() == null;
-                    if ((probe || failure.retryable()) && !callerBoundedTimeout) {
+                    // An admitted HALF_OPEN probe always needs an outcome:
+                    // skipping settlement for a caller-bounded timeout would
+                    // leave the probe in flight until the breaker's own
+                    // re-arm window. Only non-probe failures consult the
+                    // "does this say anything about the service?" rule.
+                    if (probe || (failure.retryable() && !callerBoundedTimeout)) {
                         breaker.onFailure();
                     }
                     // Two gates: the category (retryable class of failure)

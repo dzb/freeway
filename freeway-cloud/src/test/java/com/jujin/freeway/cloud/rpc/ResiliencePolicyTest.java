@@ -370,6 +370,23 @@ class ResiliencePolicyTest {
     }
 
     @Test
+    void halfOpenProbeSettlesEvenWhenTheCallerDeadlineEndedTheAttempt() {
+        // A caller-bounded timeout normally says nothing about the service,
+        // but an admitted HALF_OPEN probe still owns the outcome. Leaving it
+        // unsettled wedges the circuit until the breaker's re-arm window.
+        FakeBreaker breaker = FakeBreaker.halfOpen();
+        ResiliencePolicy policy = policy(Retryer.NO_RETRY);
+        long deadline = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
+
+        assertThrows(RpcException.class,
+            () -> policy.run("svc", deadline, breaker, FakeLimiter.unlimited(), true, () -> {
+                throw RpcException.timeout("svc");
+            }));
+        assertEquals(1, breaker.failures,
+            "the admitted probe must be settled even by a caller-bounded timeout");
+    }
+
+    @Test
     void deadlineExpiredBeforeFirstAttemptThrowsTimeoutWithoutTouchingAnything() {
         FakeBreaker breaker = FakeBreaker.closed();
         ResiliencePolicy policy = policy(Retryer.NO_RETRY);

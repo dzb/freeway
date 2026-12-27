@@ -1,6 +1,7 @@
 package com.jujin.freeway.cloud.observe;
 
 import com.jujin.freeway.cloud.CloudModule;
+import com.jujin.freeway.cloud.annotation.Local;
 
 import com.jujin.freeway.boot.AppRuntime;
 import com.jujin.freeway.boot.FreewayApp;
@@ -71,6 +72,17 @@ class MetricsAssemblyTest {
             String text = container.get(MetricsSnapshot.class).prometheusText();
             assertTrue(text.contains("hits 2"),
                 "the snapshot binding must expose the module registry (one shared instance)");
+        }
+    }
+
+    @Test
+    void localMarkerSelectsTheBuiltInMetricsRegistry() {
+        try (Container container = Freeway.create(CloudModule.class)) {
+            Metrics local = container.get(Metrics.class, Local.class);
+            local.counter("local_hits").increment();
+            assertTrue(container.get(MetricsSnapshot.class).prometheusText()
+                    .contains("local_hits 1"),
+                "@Local Metrics must resolve the same in-memory registry the module binds as primary");
         }
     }
 
