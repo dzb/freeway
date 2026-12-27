@@ -309,6 +309,54 @@ class Http2ProtocolTest {
     }
 
     @Test
+    void h2ShutdownDoesNotLingerEachUnreadStreamSequentially() throws Exception {
+        int streams = 6;
+        var started = new CountDownLatch(streams);
+        var never = new CountDownLatch(1);
+        var server = HttpServer.create(TestHttp.engine(),
+            TestServerConfig.loopback().withShutdownGrace(Duration.ofMillis(200)),
+            HttpPipeline.of(Route.post("/hold", ctx -> {
+                started.countDown();
+                try {
+                    never.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            })));
+        server.start();
+        try (var socket = new Socket("127.0.0.1", server.port())) {
+            var out = socket.getOutputStream();
+            out.write(PREFACE_BYTES);
+            writeH2Frame(out, 0, 4, 0, 0);
+            byte[] block = {
+                0x03, 0x04, 'P', 'O', 'S', 'T',
+                0x06, 0x04, 'h', 't', 't', 'p',
+                0x04, 0x05, '/', 'h', 'o', 'l', 'd',
+                0x01, 0x01, 'x'
+            };
+            for (int i = 0; i < streams; i++) {
+                writeH2Frame(out, block.length, 1, 0x04, 1 + i * 2);
+                out.write(block);
+            }
+            out.flush();
+            assertTrue(started.await(5, TimeUnit.SECONDS),
+                "all stream handlers must start before shutdown");
+
+            long start = System.nanoTime();
+            server.stop();
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertTrue(elapsedMs < 1_500,
+                "shutdown must not wait " + streams
+                    + " sequential 500ms lingers (took " + elapsedMs + "ms)");
+        } finally {
+            never.countDown();
+            if (server.isRunning()) {
+                server.stop();
+            }
+        }
+    }
+
+    @Test
     void aRejectedUploadIsResetAfterABoundedLingerInsteadOfDrainedToEof() throws Exception {
         // 413 arrives while the client is still uploading. The server must not
         // read the rest of the body to EOF (an unbounded drain: no limit, no
@@ -1699,8 +1747,6 @@ class Http2ProtocolTest {
         out.write(length);
         out.write(type);
         out.write(flags);
-        out.write(0);
-        out.write(0);
         out.write(streamId >>> 24);
         out.write(streamId >>> 16);
         out.write(streamId >>> 8);

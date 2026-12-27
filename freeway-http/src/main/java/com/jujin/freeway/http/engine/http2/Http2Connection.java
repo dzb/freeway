@@ -231,7 +231,7 @@ public final class Http2Connection {
             }
             // Wake writers blocked on flow control — they re-check closed and exit.
             unparkWindowWaiters();
-            for (var stream : streams.values()) stream.close();
+            for (var stream : streams.values()) stream.closeForConnectionShutdown();
             try {
                 socket.close();
             } catch (IOException ignored) {

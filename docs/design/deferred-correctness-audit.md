@@ -1,7 +1,8 @@
 # Deferred Correctness Audit
 
 **Status:** partially resolved — see each finding's status. Fixed findings carry
-regression tests in their module; 2.1 and 3.3 remain pending verification; the
+regression tests in their module; 3.3's connection-shutdown path is fixed, with
+peer-reset/blocked-writer edge coverage still pending; the
 4.1 design proposal is implemented in
 [construction-failure-cleanup.md](construction-failure-cleanup.md).  
 **Audit baseline:** commit `73e1b399` (2026-12-15); statuses below reflect
@@ -175,10 +176,11 @@ streams, and close during a blocked read.
 
 ### 3.3 `DataIn` linger and shutdown blocking writes
 
-**Status: pending verification.** The linger path is bounded (64KB/500ms), but
-the interaction between `DataIn`, peer reset, response close and connection
-shutdown still needs the deterministic harness below before a change is
-attempted.
+**Status: partially fixed.** Connection shutdown now calls
+`Http2Stream.closeForConnectionShutdown()`, which aborts `DataIn` before close
+so an unread stream cannot hold shutdown for its 500ms linger. Normal response
+completion keeps the bounded linger. The peer-reset and blocked-writer
+interleavings below still need focused tests before a broader rewrite.
 
 **Finding:** an already-answered request uses `Http2Stream.DataIn` linger
 close (bounded bytes and time) to drain or reset the upload. The audit flagged

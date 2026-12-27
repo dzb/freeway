@@ -161,6 +161,17 @@ public final class Http2Stream {
     }
 
     /**
+     * Connection shutdown must not wait out the per-stream upload linger:
+     * that path exists to keep a still-open connection reusable, not to delay
+     * closing a connection that is going away. End the input first so
+     * {@link DataIn#close()} observes EOF immediately.
+     */
+    void closeForConnectionShutdown() {
+        dataIn.abort();
+        close();
+    }
+
+    /**
      * The peer cancelled this stream (RST_STREAM) — the single state transition
      * every live-reset path funnels through. Mark the stream dead on both
      * sides (writes fail cleanly, {@link #close()} emits no response frames)
@@ -384,6 +395,7 @@ public final class Http2Stream {
                 Http2Stream.this.close();
             }
         }
+
     }
 
     /** InputStream adapter that reads request body from DATA frames using park/unpark for blocking. */
@@ -427,6 +439,13 @@ public final class Http2Stream {
             } else {
                 LockSupport.unpark(reader);
             }
+        }
+
+        /** Ends input immediately for connection shutdown, bypassing linger. */
+        void abort() {
+            halfClosed = true;
+            queue.clear();
+            wakeupReader();
         }
 
         /**

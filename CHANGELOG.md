@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Flow subgraph recursion through PARALLEL**: the subgraph call chain is now
   immutable per execution rather than a thread-local, so worker branches
   inherit it and recursive `#graph` calls are rejected across parallel forks.
+- **HTTP/2 shutdown linger**: connection shutdown ends each unread stream's
+  `DataIn` immediately instead of waiting through the per-stream 500ms linger
+  serially; normal completed responses keep the bounded linger. The wire test
+  helper now emits a standard 9-byte HTTP/2 frame header.
 
 ## [2.0.6] - 2026-12-19
 
