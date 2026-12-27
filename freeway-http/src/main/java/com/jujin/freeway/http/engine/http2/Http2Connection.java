@@ -7,7 +7,6 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -77,13 +76,14 @@ public final class Http2Connection {
     private final ExecutorService executor;
     private final StreamHandler handler;
     /**
-     * Stream identifiers this connection has actually seen opened (accepted or
-     * refused with RST_STREAM). A lower identifier that is not in this set was
-     * skipped while idle and is already closed; a HEADERS frame on it would be
-     * a new stream with an unexpected identifier (RFC 9113 §5.1.1), not a
-     * frame for a stream that once existed. Reader-thread only.
+     * Odd client stream identifiers skipped by the monotonic opening order,
+     * stored as inclusive ranges. Only these lower ids are "never opened": a
+     * HEADERS frame on one would establish a new stream with an unexpected
+     * identifier (RFC 9113 §5.1.1). Keeping the gaps instead of every opened id
+     * keeps an ordinary long-lived connection with sequential streams at zero
+     * history cost. Reader-thread only.
      */
-    private final Set<Integer> openedStreamIds = new HashSet<>();
+    private final List<int[]> skippedStreamRanges = new ArrayList<>();
     /** Socket read idle timeout in millis (0 = disabled). Only applied while
      *  the connection has no open streams — an active stream must never be
      *  killed by connection-level idle timeout (RFC 7540 multiplexing). */
@@ -275,29 +275,23 @@ public final class Http2Connection {
     }
 
     private void checkIdle(long generation) {
-        if (closed.get()) {
-            return;
-        }
-        long remainingMs;
         synchronized (idleLock) {
-            if (generation != idleGeneration || !streams.isEmpty()) {
+            if (closed.get() || generation != idleGeneration || !streams.isEmpty()) {
                 return;
             }
             long budget = TimeUnit.MILLISECONDS.toNanos(readTimeoutMillis);
             long since = Math.max(idleSinceNanos, lastActivityNanos);
             long remaining = budget - (System.nanoTime() - since);
-            if (remaining <= 0) {
-                remainingMs = 0;
-            } else {
-                remainingMs = Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining));
+            if (remaining > 0) {
+                long remainingMs = Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining));
+                IDLE_MONITOR.schedule(
+                    () -> checkIdle(generation),
+                    remainingMs,
+                    TimeUnit.MILLISECONDS);
+                return;
             }
-        }
-        if (remainingMs > 0) {
-            IDLE_MONITOR.schedule(
-                () -> checkIdle(generation),
-                remainingMs,
-                TimeUnit.MILLISECONDS);
-        } else {
+            // Hold idleLock across the close decision so a new stream or an
+            // arriving byte cannot slip in between the check and close().
             close();
         }
     }
@@ -335,7 +329,6 @@ public final class Http2Connection {
             updateReadTimeout();
             var frame = FrameSerializer.deserialize(
                 inputStream, FrameHeader.DEFAULT_MAX_FRAME_SIZE, frameHeaderBuffer);
-            lastActivityNanos = System.nanoTime();
             int streamId = frame.header().streamId();
             Http2FrameValidator.requireClientStreamId(streamId);
 
@@ -525,8 +518,7 @@ public final class Http2Connection {
                 target = new Http2Stream(streamId, this, requestHeaders, handler);
                 streams.put(streamId, target);
                 onStreamOpened();
-                openedStreamIds.add(streamId);
-                lastSeenStreamId = streamId;
+                recordSeenStreamId(streamId);
                 lastHandledStreamId = streamId;
                 if (requestEndStream) {
                     target.markHalfClosed();
@@ -586,7 +578,7 @@ public final class Http2Connection {
                 if (streamId <= lastSeenStreamId) {
                     if ((frame.header().type() == FrameType.HEADERS
                             || frame.header().type() == FrameType.CONTINUATION)
-                            && !openedStreamIds.contains(streamId)) {
+                            && isSkippedStreamId(streamId)) {
                         // The lower identifier was skipped, never opened:
                         // opening it now reuses an unexpected stream id.
                         throw new Http2Exception(Http2ErrorCode.PROTOCOL_ERROR);
@@ -636,7 +628,7 @@ public final class Http2Connection {
                                  HeaderBlockState headerBlock) throws IOException {
         // (decodeFields below is required: this overload is used when the block
         // has not been decoded yet, e.g. the concurrent-stream limit.)
-        lastSeenStreamId = streamId;
+        recordSeenStreamId(streamId);
         // Deliberately not lastHandledStreamId: nothing was dispatched, so
         // a later GOAWAY must not claim this stream as possibly handled.
         // The block must still be decoded: HPACK is connection-level state, and
@@ -648,15 +640,13 @@ public final class Http2Connection {
         } finally {
             headerBlock.reset();
         }
-        openedStreamIds.add(streamId);
         sendResetStream(code, streamId);
     }
 
     /** Resets a stream whose header block has already been decoded. */
     private void resetRefusedStream(Http2ErrorCode code, int streamId,
                                     HeaderBlockState headerBlock) throws IOException {
-        lastSeenStreamId = streamId;
-        openedStreamIds.add(streamId);
+        recordSeenStreamId(streamId);
         headerBlock.reset();
         sendResetStream(code, streamId);
     }
@@ -771,6 +761,37 @@ public final class Http2Connection {
      * the whole multiplexed connection. Called at a frame boundary, so the
      * SO_TIMEOUT change never splits a partially-read frame.
      */
+    /**
+     * Advances the highest seen client stream id and records any odd ids the
+     * peer skipped between the previous id and this one.
+     */
+    private void recordSeenStreamId(int streamId) {
+        int low = lastSeenStreamId == 0 ? 1 : lastSeenStreamId + 2;
+        int high = streamId - 2;
+        if (low <= high) {
+            skippedStreamRanges.add(new int[]{low, high});
+        }
+        lastSeenStreamId = streamId;
+    }
+
+    /** Whether {@code streamId} is in a recorded skipped (never-opened) range. */
+    private boolean isSkippedStreamId(int streamId) {
+        int low = 0;
+        int high = skippedStreamRanges.size() - 1;
+        while (low <= high) {
+            int mid = (low + high) >>> 1;
+            int[] range = skippedStreamRanges.get(mid);
+            if (streamId < range[0]) {
+                high = mid - 1;
+            } else if (streamId > range[1]) {
+                low = mid + 1;
+            } else {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void updateReadTimeout() throws IOException {
         int timeout = streams.isEmpty() ? readTimeoutMillis : 0;
         if (timeout != currentSoTimeout) {
@@ -795,7 +816,9 @@ public final class Http2Connection {
         public int read() throws IOException {
             int value = super.read();
             if (value >= 0) {
-                lastActivityNanos = System.nanoTime();
+                synchronized (idleLock) {
+                    lastActivityNanos = System.nanoTime();
+                }
             }
             return value;
         }
@@ -804,7 +827,9 @@ public final class Http2Connection {
         public int read(byte[] buffer, int offset, int length) throws IOException {
             int read = super.read(buffer, offset, length);
             if (read > 0) {
-                lastActivityNanos = System.nanoTime();
+                synchronized (idleLock) {
+                    lastActivityNanos = System.nanoTime();
+                }
             }
             return read;
         }
@@ -874,8 +899,7 @@ public final class Http2Connection {
             throw new IllegalStateException("upgrade stream 1 already in use");
         var target = new Http2Stream(1, this, requestHeaders, handler);
         streams.put(1, target);
-        openedStreamIds.add(1);
-        lastSeenStreamId = 1;
+        recordSeenStreamId(1);
         lastHandledStreamId = 1;
         target.markHalfClosed();
         target.startRequest(executor);

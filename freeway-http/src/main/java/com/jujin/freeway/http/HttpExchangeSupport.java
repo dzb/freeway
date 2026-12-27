@@ -470,9 +470,11 @@ public final class HttpExchangeSupport implements HttpExchange {
             responseWriteFailed = true;
             // Keep the tracing id: it belongs to the exchange, not to the
             // response that failed to materialize. Everything else on the
-            // prepared head is the failed attempt's state.
+            // prepared head is the failed attempt's state. The fallback status
+            // is 500, not 200, so an exchange that never gets a replacement
+            // response is reported to metrics and access logs as a failure.
             String requestId = responseHeaders.get("X-Request-Id");
-            responseStatus = 200;
+            responseStatus = 500;
             responseHeaders.clear();
             if (requestId != null) {
                 responseHeaders.set("X-Request-Id", requestId);

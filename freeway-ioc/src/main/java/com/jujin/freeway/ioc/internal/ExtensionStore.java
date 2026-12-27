@@ -137,6 +137,30 @@ public final class ExtensionStore<T> implements Extension<T> {
     }
 
     /**
+     * Removes a contribution that failed initialization after it had been
+     * published. Composition-time cleanup only: the container uses this before
+     * startup returns, so no published consumer may hold the failed value.
+     */
+    boolean removeValue(Object value) {
+        synchronized (this) {
+            boolean removed = entries.removeIf(entry -> entry.value == value);
+            if (!removed) {
+                return false;
+            }
+            ids.clear();
+            for (Entry entry : entries) {
+                if (entry.id != null) {
+                    ids.add(entry.id);
+                }
+            }
+            sorted = null;
+            sortedEntries = null;
+            mapCache = null;
+            return true;
+        }
+    }
+
+    /**
      * Returns contributions as an id→value map. Unnamed entries
      * (id=null) are excluded. Maintains insertion order.
      *

@@ -15,8 +15,8 @@ defined by this contract:
 | Constructor throws (`new`, `to(Class)`) | no | no | none — constructor's problem |
 | Provider throws before returning (`to(c -> ...)`) | depends on provider | no | none |
 | Provider returns null | no | no | none (fails with a clear error) |
-| Field injection (`@Inject`) throws after construction | yes (partially injected) | yes, locally | container runs `@PreDestroy` then `close` once; not published |
-| `@PostConstruct` throws | yes (constructed and injected) | yes, locally | container runs `@PreDestroy` then `close` once; not published |
+| Field injection (`@Inject`) throws after construction | yes (partially injected) | yes, locally | container runs `@PreDestroy` then `close` once; never cached, deferred contribution evicted |
+| `@PostConstruct` throws | yes (constructed and injected) | yes, locally | container runs `@PreDestroy` then `close` once; never cached, deferred contribution evicted |
 
 Dependencies realized during a failed attempt are **not** the failed instance's
 resources: they are cached singletons owned by their own bindings and receive
@@ -26,10 +26,9 @@ the current behaviour is intentional and stays unchanged.
 
 The gap is the failed binding's **own** resources. When no instance reaches the
 container, Java cannot expose a failed constructor's `this`, so the container
-cannot invoke `@PreDestroy` or `AutoCloseable.close` on it. When the instance
-does exist locally (initialization failure), the container *can* clean it up but
-currently throws the exception and drops the reference, orphaning resources the
-constructor or field injection already acquired.
+cannot invoke `@PreDestroy` or `AutoCloseable.close` on it; allocation owns
+that failure. When the instance does exist locally (initialization failure),
+the container can clean it up, and this contract makes that cleanup explicit.
 
 Without a stated contract, callers cannot tell whether the framework will clean
 up on their behalf or whether they must do it themselves. The two halves below
@@ -55,7 +54,8 @@ This gives three rules:
    teardown on that instance (the same teardown sequence as shutdown:
    `@PreDestroy`, then `AutoCloseable.close`), at most once, and suppresses a
    teardown failure under the original initialization failure. The instance is
-   never published or cached.
+   never cached; a deferred contribution already published for composition is
+   evicted from its extension point when its initialization fails.
 3. **Caller-owned instances remain caller-owned.** `Container.create(Class)`
    and `Container.create(Class, Binding)` run no `@PostConstruct` and no
    cleanup, as today; a caller that constructs manually owns resource cleanup on
@@ -129,16 +129,18 @@ container can observe: **the instance returned by construction**.
 
 ## 4. Initialization-failure cleanup mechanics
 
-Cleanup lives in `ContainerImpl.initialize(instance, owner)`, the shared path
-every realization and contribution factory already goes through.
-`BindingImpl.directInstance()` calls `container.initialize(...)`; there is no
-separate `materialize` / `destroyAfterFailedInitialize` wrapper.
+`BindingImpl.directInstance()` calls `materialize(created, this)`, which wraps
+`container.initialize(value, owner)` only to add the usual "Unable to
+initialize" exception frame; there is no `destroyAfterFailedInitialize`
+wrapper. Cleanup lives in `ContainerImpl.initialize(instance, owner)`, the
+shared path every realization and contribution factory already goes through.
 
 When field injection or `@PostConstruct` throws, `initialize`:
 
-1. releases the contribution's initialization claim (if it was one) and marks
-   that contribution terminally failed, so a later deferred drain cannot
-   initialize or destroy it a second time;
+1. releases the contribution's initialization claim (if it was one), marks
+   that contribution terminally failed, evicts it from its extension point and
+   removes it from the constructed-target list, so a later deferred drain
+   cannot initialize or destroy it a second time;
 2. leaves an instance that is already a live singleton target alone — another
    binding still owns it;
 3. otherwise calls `Shutdown.destroyFailedInitialization(instance, ex)` once,
@@ -152,9 +154,9 @@ When field injection or `@PostConstruct` throws, `initialize`:
    retained until `close()`.
 
 Because the failed instance never enters `targetCache`, `Shutdown` will not
-see it as a live target later. A contribution that failed initialization was
-also removed from the constructed-target list; its successful siblings remain
-owned normally.
+see it as a live target later. Re-resolving a failed contribution through its
+binding throws instead of re-publishing the destroyed instance; its successful
+siblings remain owned normally.
 
 `Container.create(Class)` does not call `initialize`, so this path does not
 change its caller-owned contract.
@@ -178,9 +180,10 @@ change its caller-owned contract.
   has already published as a singleton under another binding, a failed second
   realization does not destroy that live target; its lifecycle remains with the
   existing owner and it is torn down once at container close.
-- **Memoized failed instances**: a provider that returns the same instance
-  again after its initialization failed and the container destroyed it is
-  outside the contract; the provider must return a fresh instance for a retry.
+- **Memoized failed instances**: a contribution whose initialization failed is
+  terminally failed and re-resolution throws; for an ordinary binding, a
+  provider that returns the same instance again after the container destroyed
+  it is outside the contract and must return a fresh instance for a retry.
 
 ## 5. Tests required
 

@@ -526,9 +526,13 @@ public final class ContainerImpl implements Container {
         // That instance owns one lifecycle: re-running field injection and
         // @PostConstruct would double the callback while Shutdown still
         // destroys the identity once.
-        if (serviceRuntime.ownsTarget(instance) || contributions.ownsInitialized(instance)
-                || contributions.initializationFailed(instance)) {
+        if (serviceRuntime.ownsTarget(instance) || contributions.ownsInitialized(instance)) {
             return;
+        }
+        if (contributions.initializationFailed(instance)) {
+            throw new IllegalStateException(
+                "Service " + instance.getClass().getName()
+                    + " failed initialization and was already torn down");
         }
         boolean contribution = contributions.ownsContribution(instance);
         if (contribution && !contributions.claimInitialized(instance)) {

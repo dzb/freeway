@@ -132,6 +132,7 @@ public final class MetricsDefault implements Metrics, MetricsSnapshot {
 
     @Override
     public void gauge(String name, Map<String, String> labels, Supplier<Number> supplier) {
+        Objects.requireNonNull(supplier, "supplier");
         Key key = key(name, labels);
         String base = prometheusName(key.name());
         synchronized (registrationLock) {

@@ -49,4 +49,14 @@ class MetricsSeriesBudgetTest {
         metrics.counter("c").increment();
         assertTrue(metrics.prometheusText().contains("c 1"));
     }
+
+    @Test
+    void nullGaugeSupplierDoesNotConsumeBudgetOrNames() {
+        MetricsDefault metrics = new MetricsDefault(1);
+        assertThrows(NullPointerException.class,
+            () -> metrics.gauge("g", (java.util.function.Supplier<Number>) null));
+
+        metrics.counter("ok").increment();
+        assertTrue(metrics.prometheusText().contains("ok 1"));
+    }
 }

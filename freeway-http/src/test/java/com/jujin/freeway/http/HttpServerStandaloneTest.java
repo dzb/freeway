@@ -227,6 +227,30 @@ class HttpServerStandaloneTest {
             assertEquals(2, transport.writeAttempts,
                 "the handler response and its 500 fallback both failed; no third empty 200 may be attempted");
             assertFalse(transport.isCommitted());
+            assertEquals(500, ctx.status(),
+                "an uncommitted failed exchange must be reported as a failure, not 200");
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void failedHandlerResponseStillAllowsTheMappedErrorToCommit() throws Exception {
+        var capturing = new CapturingEngine();
+        var server = HttpServer.create(capturing, loopback(),
+            HttpPipeline.of(Route.get("/fail", ctx -> ctx.sendText(200, "ok"))));
+        server.start();
+        try {
+            var transport = new FailingTransport(1);
+            var ctx = new HttpExchangeSupport(transport,
+                new JsonCodecDefault(), new CoercerDefault(),
+                HttpServerConfig.DEFAULT_MAX_BODY_SIZE,
+                HttpServerConfig.CompressionConfig.DEFAULT, null);
+            capturing.handler.handle(ctx);
+
+            assertEquals(2, transport.writeAttempts);
+            assertTrue(transport.isCommitted(), "the error fallback must be allowed to commit");
+            assertEquals(500, ctx.status());
         } finally {
             server.stop();
         }

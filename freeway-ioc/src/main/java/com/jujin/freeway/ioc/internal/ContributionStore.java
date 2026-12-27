@@ -277,6 +277,7 @@ final class ContributionStore {
             entry.publish.accept(entry.value);
             if (entry.value != null) {
                 contributionInstances.add(entry.value);
+                contributionTypes.put(entry.value, entry.entryType);
             }
             pending.get(entry.entryType).decrementAndGet();
         }
@@ -284,6 +285,9 @@ final class ContributionStore {
 
     private void initialize(List<Deferred> deferred) {
         for (Deferred entry : deferred) {
+            if (initializationFailed(entry.value)) {
+                continue;
+            }
             if (entry.initialize != null) {
                 entry.initialize.accept(entry.value);
             }
@@ -310,6 +314,14 @@ final class ContributionStore {
         // handed to Shutdown again at close(), where the constructed target
         // list would otherwise run its lifecycle a second time.
         constructed.removeIf(candidate -> candidate == instance);
+        contributionInstances.remove(instance);
+        Class<?> entryType = contributionTypes.remove(instance);
+        if (entryType != null) {
+            ExtensionStore<?> ext = extensions.get(entryType);
+            if (ext != null) {
+                ext.removeValue(instance);
+            }
+        }
     }
 
     /** Whether {@code instance} was published by a deferred contribution in this container. */
@@ -347,6 +359,9 @@ final class ContributionStore {
     /** Contribution values published before initialization (used to claim their turn). */
     private final Set<Object> contributionInstances =
         Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+    /** Published contribution → extension point, so a failed one can be evicted. */
+    private final Map<Object, Class<?>> contributionTypes =
+        Collections.synchronizedMap(new IdentityHashMap<>());
     /** Contributions whose initialization failed and were torn down exactly once. */
     private final Set<Object> initializationFailed =
         Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
@@ -360,6 +375,7 @@ final class ContributionStore {
     void clear() {
         constructed.clear();
         contributionInstances.clear();
+        contributionTypes.clear();
         initialized.clear();
         initializationFailed.clear();
         extensions.clear();

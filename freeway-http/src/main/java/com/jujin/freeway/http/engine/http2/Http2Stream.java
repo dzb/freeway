@@ -141,6 +141,11 @@ public final class Http2Stream {
     public void close() {
         streamOpen = false;
         boolean removed = connection.streams.remove(streamId, this);
+        if (connection.isClosed()) {
+            // A stream removed from the map before connection shutdown would
+            // otherwise run its bounded upload linger unseen by close().
+            dataIn.abort();
+        }
         try { dataIn.close(); } catch (IOException ignored) {}
         // A RST received from the peer (or a server-initiated abort that already
         // sent RST) means the stream is dead on both sides — emit no response
@@ -461,6 +466,9 @@ public final class Http2Stream {
             byte[] buffer = new byte[2048];
             int total = 0;
             while (total < MAX_LINGER_BYTES) {
+                if (connection.isClosed()) {
+                    return;
+                }
                 int wanted = Math.min(buffer.length, MAX_LINGER_BYTES - total);
                 int read = read(buffer, 0, wanted, deadline);
                 if (read == -1) {
@@ -474,6 +482,9 @@ public final class Http2Stream {
             if (halfClosed) {
                 // The body ended exactly at the cap: END_STREAM already arrived,
                 // so there is nothing to reset.
+                return;
+            }
+            if (connection.isClosed()) {
                 return;
             }
             halfClosed = true;
@@ -506,6 +517,7 @@ public final class Http2Stream {
                     InboundData inbound;
                     while ((inbound = queue.peek()) == null) {
                         if (bytesRead > 0) return bytesRead;
+                        if (connection.isClosed()) return -1;
                         if (halfClosed) return -1;
                         if (deadlineNanos != 0L) {
                             long remaining = deadlineNanos - System.nanoTime();

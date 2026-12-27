@@ -351,6 +351,15 @@ class ConstructionFailureCleanupTest {
         assertEquals(List.of(
             "shared-post", "shared-pre", "shared-close", "trigger-caught"), events,
             "an early-caught contribution failure is torn down once");
+        assertTrue(container.extension(SharedContribution.class).all().isEmpty(),
+            "a failed contribution must be evicted from its extension point");
+        RuntimeException retry = assertThrows(RuntimeException.class,
+            () -> container.get(SharedContribution.class),
+            "a destroyed contribution must not be re-published through its binding");
+        assertTrue(rootMessage(retry).contains("failed initialization"), rootMessage(retry));
+        assertEquals(List.of(
+            "shared-post", "shared-pre", "shared-close", "trigger-caught"), events,
+            "re-resolving the failed contribution must not tear it down again");
 
         events.clear();
         container.close();
