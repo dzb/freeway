@@ -5,7 +5,7 @@ All notable changes to Freeway will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.7] - 2026-12-28
 
 ### Changed
 
@@ -24,8 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   artifacts, README badge and release-note links, snapshot-like versions, and
   the IoC SLF4J runtime declaration; structural TOML parsing catches retired
   `[deps.cascade]` tables even when indented or quoted. The CI ext alignment
-  edits POM fields by
-  tag rather than by repository-wide string replacement and always runs its
+  edits POM fields by tag rather than by repository-wide string replacement and always runs its
   idempotent alignment; workflow-dispatch release jobs remain dry runs without
   tag-only publishing steps.
 - **H2 build alignment**: the Maven test and demo H2 declarations now use
@@ -64,8 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed attempt and reports 500 rather than 200 until a replacement response
   commits; the failure marker is also carried as an exchange attribute so
   wrapping adapters observe it; HTTP/1 closes and HTTP/2 resets an uncommitted
-  stream, while a
-  handler that never attempted a response still gets the empty 200.
+  stream, while a handler that never attempted a response still gets the empty
+  200.
 - **IoC failed-startup cleanup**: composition failure now drains services
   created by cleanup callbacks in bounded rounds, failed runtime realizations
   are not retained until close, and a contribution that failed initialization
@@ -5656,7 +5655,8 @@ Behaviour changes (no call sites need changing, but worth knowing):
 - **freeway-db** — JDBC data access with ORM, connection pooling, transactions, and query builder with named parameters and collection expansion.
 - Extension adapters (robaho, undertow, jetty, hikari, kafka) available in [freeway-ext](https://github.com/dzb/freeway-ext).
 
-[Unreleased]: https://github.com/dzb/freeway/compare/v2.0.6...HEAD
+[Unreleased]: https://github.com/dzb/freeway/compare/v2.0.7...HEAD
+[2.0.7]: https://github.com/dzb/freeway/compare/v2.0.6...v2.0.7
 [2.0.6]: https://github.com/dzb/freeway/compare/v2.0.5...v2.0.6
 [2.0.5]: https://github.com/dzb/freeway/compare/v2.0.4...v2.0.5
 [2.0.4]: https://github.com/dzb/freeway/compare/v2.0.3...v2.0.4
