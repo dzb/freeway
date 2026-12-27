@@ -105,6 +105,27 @@ class SqlTest {
     }
 
     @Test
+    void selectHeadQuestionOperatorIsNotMistakenForABind() {
+        Sql nested = Sql.select("id").from("orders")
+            .where("total > ?", 10).offset(10);
+        Sql query = Sql.select("data ? 'key'").from("a").join("b")
+            .on("b.id = (?)", nested);
+
+        String sql = query.toSql(new PostgresDialect());
+        assertTrue(sql.startsWith(
+            "SELECT data ? 'key' FROM a JOIN b ON b.id = (SELECT id FROM orders WHERE total > ? LIMIT 2147483647 OFFSET 10)"),
+            sql);
+        assertArrayEquals(new Object[]{10}, query.args());
+    }
+
+    @Test
+    void rawSelectExpressionsAreNotReparsedAsParameters() {
+        String sql = Sql.select("count(*) FILTER (WHERE x > :threshold)")
+            .from("t").toSql();
+        assertEquals("SELECT count(*) FILTER (WHERE x > :threshold) FROM t", sql);
+    }
+
+    @Test
     void dialectRenderingAlsoRejectsUnfinishedJoin() {
         Sql q = Sql.select("a.id").from("accounts a").leftJoin("labels l");
         assertThrows(IllegalStateException.class, () -> q.toSql(new H2Dialect()));

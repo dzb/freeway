@@ -542,6 +542,25 @@ class SqlTextParserTest {
     }
 
     @Test
+    void mysqlExecutableCommentKeepsTokenBoundaries() {
+        var stmts = SqlTextParser.splitStatements(
+            "SELECT/*!40101 1*/FROM t",
+            new MySqlDialect());
+        assertEquals(List.of("SELECT 1 FROM t"), stmts);
+    }
+
+    @Test
+    void mysqlExecutableCommentHonorsTheServerVersion() {
+        String sql = "select/*!80000 1; */2";
+        assertEquals(List.of("select 2"),
+            SqlTextParser.splitStatements(sql, new MySqlDialect(50700)),
+            "a server older than the gate must ignore the executable comment");
+        assertEquals(List.of("select 1", "2"),
+            SqlTextParser.splitStatements(sql, new MySqlDialect(80000)),
+            "a server at the gate executes its content");
+    }
+
+    @Test
     void sqliteProfileRecognizesBackticks() {
         // SQLite accepts ANSI double quotes and MySQL-style backticks.
         var r = SqlTextParser.parseNamed(

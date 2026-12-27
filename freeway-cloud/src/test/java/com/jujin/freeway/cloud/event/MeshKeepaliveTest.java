@@ -1,6 +1,7 @@
 package com.jujin.freeway.cloud.event;
 
 import com.jujin.freeway.cloud.event.internal.MeshKeepalive;
+import com.jujin.freeway.cloud.event.internal.MeshKeepalive.PingResult;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -52,7 +53,7 @@ class MeshKeepaliveTest {
         AtomicInteger timeouts = new AtomicInteger();
         AtomicInteger pings = new AtomicInteger();
         try (MeshKeepalive keepalive = probe(
-                payload -> { pings.incrementAndGet(); return true; },
+                payload -> { pings.incrementAndGet(); return PingResult.SENT; },
                 () -> { timeouts.incrementAndGet(); fired.countDown(); })) {
             keepalive.start();
             assertTrue(fired.await(2, TimeUnit.SECONDS),
@@ -94,7 +95,7 @@ class MeshKeepaliveTest {
                             current.pongReceived();
                         }
                     });
-                    return true;
+                    return PingResult.SENT;
                 },
                 timeouts::incrementAndGet,
                 20, 300)) {
@@ -119,7 +120,7 @@ class MeshKeepaliveTest {
                     if (current != null) {
                         current.pongReceived(); // the peer answered instantly
                     }
-                    return true;
+                    return PingResult.SENT;
                 },
                 timeouts::incrementAndGet)) {
             self.set(keepalive);
@@ -134,10 +135,44 @@ class MeshKeepaliveTest {
     @Test
     void a_refused_ping_is_a_dead_peer() throws Exception {
         CountDownLatch timedOut = new CountDownLatch(1);
-        try (MeshKeepalive keepalive = probe(payload -> false, timedOut::countDown)) {
+        try (MeshKeepalive keepalive = probe(payload -> PingResult.FAILED,
+                timedOut::countDown)) {
             keepalive.start();
             assertTrue(timedOut.await(2, TimeUnit.SECONDS),
                 "a transport that cannot even send the probe is a dead link");
+        }
+    }
+
+    @Test
+    void a_busy_transport_does_not_arm_a_pong_timeout() throws Exception {
+        AtomicInteger attempts = new AtomicInteger();
+        CountDownLatch sent = new CountDownLatch(1);
+        AtomicInteger timeouts = new AtomicInteger();
+        try (MeshKeepalive keepalive = probe(
+                payload -> {
+                    if (attempts.incrementAndGet() < 3) {
+                        return PingResult.BUSY;
+                    }
+                    sent.countDown();
+                    return PingResult.SENT;
+                },
+                timeouts::incrementAndGet, 20, 300)) {
+            keepalive.start();
+            assertTrue(sent.await(2, TimeUnit.SECONDS),
+                "the busy transport must eventually get a chance to send");
+            assertEquals(0, timeouts.get(),
+                "BUSY means no ping was sent and must not start the pong budget");
+        }
+    }
+
+    @Test
+    void a_permanently_busy_transport_eventually_times_out() throws Exception {
+        CountDownLatch timedOut = new CountDownLatch(1);
+        try (MeshKeepalive keepalive = probe(
+                payload -> PingResult.BUSY, timedOut::countDown, 20, 80)) {
+            keepalive.start();
+            assertTrue(timedOut.await(2, TimeUnit.SECONDS),
+                "a transport lock that never clears must still hit the liveness budget");
         }
     }
 }

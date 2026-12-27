@@ -161,6 +161,9 @@ public final class Sql {
      * interleave.
      */
     private final List<Object> headArgs;
+    /** Character offsets in {@link #head} of the argument slots that correspond
+     *  to {@link #headArgs}; raw SQL {@code ?} operators are not slots. */
+    private final List<Integer> headArgPositions;
     /** True between join()/leftJoin()/innerJoin() and its on(). */
     private boolean pendingJoin;
     /** Operands of a compound SELECT, rendered with the caller's dialect. */
@@ -178,7 +181,8 @@ public final class Sql {
         String dmlTable,
         List<String> dmlTargets,
         List<Object> dmlValues,
-        List<Object> headArgs
+        List<Object> headArgs,
+        List<Integer> headArgPositions
     ) {
         this.head = head;
         this.conditions = conditions;
@@ -191,6 +195,7 @@ public final class Sql {
         this.dmlTargets = dmlTargets;
         this.dmlValues = dmlValues;
         this.headArgs = headArgs;
+        this.headArgPositions = headArgPositions;
     }
 
     /** Copies state that fluent methods must carry without exposing a setter. */
@@ -206,25 +211,25 @@ public final class Sql {
     /** SELECT:{@code Sql.select("id, name").from("users").where(...)} */
     public static Sql select(String columns) {
         return new Sql("SELECT " + columns, List.of(), Clauses.NONE, new Object[0], new Object[0],
-            null, List.of(), null, List.of(), List.of(), List.of());
+            null, List.of(), null, List.of(), List.of(), List.of(), List.of());
     }
 
     /** UPDATE:{@code Sql.update("users").setExpression("name = ?", v).where("id = ?", id)} */
     public static Sql update(String tableName) {
         return new Sql("UPDATE " + tableName, List.of(), Clauses.NONE, new Object[0], new Object[0],
-            null, List.of(), tableName, List.of(), List.of(), List.of());
+            null, List.of(), tableName, List.of(), List.of(), List.of(), List.of());
     }
 
     /** INSERT:{@code Sql.insert("users").value("name", v).value("status", v)} */
     public static Sql insert(String tableName) {
         return new Sql(null, List.of(), Clauses.NONE, new Object[0], new Object[0],
-            null, List.of(), tableName, List.of(), List.of(), List.of());
+            null, List.of(), tableName, List.of(), List.of(), List.of(), List.of());
     }
 
     /** DELETE:{@code Sql.delete("users").where("id = ?", id)} */
     public static Sql delete(String tableName) {
         return new Sql("DELETE FROM " + tableName, List.of(), Clauses.NONE, new Object[0], new Object[0],
-            null, List.of(), null, List.of(), List.of(), List.of());
+            null, List.of(), null, List.of(), List.of(), List.of(), List.of());
     }
 
     public Sql with(String name, Sql query) {
@@ -255,7 +260,7 @@ public final class Sql {
         newCtes.add(new Cte(trimmed, columns, query));
         return inherit(new Sql(head, conditions, clauses, args, havingArgs,
             compoundQuery, newCtes,
-            dmlTable, dmlTargets, dmlValues, headArgs));
+            dmlTable, dmlTargets, dmlValues, headArgs, headArgPositions));
     }
 
     // ====================== FROM / JOIN ======================
@@ -301,7 +306,14 @@ public final class Sql {
         List<Object> merged = new ArrayList<>(headArgs.size() + parsed.args().length);
         merged.addAll(headArgs);
         Collections.addAll(merged, parsed.args());
-        Sql completed = withHead(head + " ON " + parsed.expr(), Collections.unmodifiableList(merged));
+        List<Integer> mergedPositions = new ArrayList<>(headArgPositions);
+        int offset = head.length() + " ON ".length();
+        for (int position : parsed.argPositions()) {
+            mergedPositions.add(offset + position);
+        }
+        Sql completed = withHead(head + " ON " + parsed.expr(),
+            Collections.unmodifiableList(merged),
+            Collections.unmodifiableList(mergedPositions));
         completed.pendingJoin = false;
         return completed;
     }
@@ -362,7 +374,7 @@ public final class Sql {
             concat(args, parsed.args()), havingArgs,
             compoundQuery,
             ctes,
-            dmlTable, dmlTargets, dmlValues, headArgs));
+            dmlTable, dmlTargets, dmlValues, headArgs, headArgPositions));
     }
 
     private Sql addGroupedCondition(String connector, Consumer<Group> builder) {
@@ -631,7 +643,7 @@ public final class Sql {
             newValues.add(value);
         }
         return inherit(new Sql(head, conditions, clauses, args, havingArgs,
-            compoundQuery, ctes, dmlTable, newTargets, newValues, headArgs));
+            compoundQuery, ctes, dmlTable, newTargets, newValues, headArgs, headArgPositions));
     }
 
     /**
@@ -843,7 +855,7 @@ public final class Sql {
         appendArgs(newValues, parsed.args());
 
         return inherit(new Sql(head, conditions, clauses, args, havingArgs,
-            compoundQuery, ctes, dmlTable, newTargets, newValues, headArgs));
+            compoundQuery, ctes, dmlTable, newTargets, newValues, headArgs, headArgPositions));
     }
 
     // ====================== output ======================
@@ -909,8 +921,7 @@ public final class Sql {
                 "UPDATE requires at least one SET clause — call setExpression(\"col = ?\", value) before building"
             );
         }
-        var sb = new StringBuilder(renderFragment(
-            head, headArgs.toArray(), new int[]{0}, dialect));
+        var sb = new StringBuilder(renderHead(dialect));
 
         if (!dmlTargets.isEmpty()) {
             sb.append(" SET ");
@@ -955,7 +966,7 @@ public final class Sql {
      * text with every placeholder unified to {@code ?}, plus the bound
      * values in placeholder order.
      */
-    private record NormalizedFragment(String expr, Object[] args) {}
+    private record NormalizedFragment(String expr, Object[] args, int[] argPositions) {}
 
     public static final class Group {
         private final List<Condition> conditions = new ArrayList<>();
@@ -1013,13 +1024,18 @@ public final class Sql {
     }
 
     private Sql withHead(String newHead) {
-        return withHead(newHead, headArgs);
+        return withHead(newHead, headArgs, headArgPositions);
     }
 
     private Sql withHead(String newHead, List<Object> newHeadArgs) {
+        return withHead(newHead, newHeadArgs, headArgPositions);
+    }
+
+    private Sql withHead(String newHead, List<Object> newHeadArgs,
+            List<Integer> newHeadArgPositions) {
         return inherit(new Sql(newHead, conditions, clauses, args, havingArgs,
             compoundQuery, ctes,
-            dmlTable, dmlTargets, dmlValues, newHeadArgs));
+            dmlTable, dmlTargets, dmlValues, newHeadArgs, newHeadArgPositions));
     }
 
     private Sql withPendingJoin(String newHead) {
@@ -1036,7 +1052,7 @@ public final class Sql {
             Object[] newHavingArgs) {
         return inherit(new Sql(head, conditions, newClauses, newArgs, newHavingArgs,
             compoundQuery, ctes,
-            dmlTable, dmlTargets, dmlValues, headArgs));
+            dmlTable, dmlTargets, dmlValues, headArgs, headArgPositions));
     }
 
     private String returningClause() {
@@ -1120,7 +1136,7 @@ public final class Sql {
         // caller grouped.
         Sql combined = new Sql(null, List.of(), Clauses.NONE,
             concat(args(), other.args()), new Object[0],
-            operator, List.of(), null, List.of(), List.of(), List.of());
+            operator, List.of(), null, List.of(), List.of(), List.of(), List.of());
         combined.compoundLeft = this;
         combined.compoundRight = other;
         return combined;
@@ -1257,6 +1273,41 @@ public final class Sql {
     }
 
     /**
+     * Renders the SELECT/UPDATE/DELETE head. Only argument slots recorded when
+     * the fragment was normalized are substituted; a raw {@code ?} operator in
+     * the SQL text stays literal (for example PostgreSQL's JSONB {@code ?}).
+     */
+    private String renderHead(Dialect dialect) {
+        if (headArgPositions.isEmpty()) {
+            return head;
+        }
+        if (headArgPositions.size() != headArgs.size()) {
+            throw new IllegalStateException(
+                "SQL head argument positions do not match its argument values");
+        }
+        var out = new StringBuilder(head.length() + 16);
+        int cursor = 0;
+        for (int i = 0; i < headArgPositions.size(); i++) {
+            int position = headArgPositions.get(i);
+            if (position < cursor || position >= head.length()
+                    || head.charAt(position) != '?') {
+                throw new IllegalStateException(
+                    "SQL head argument position " + position + " does not point at a placeholder");
+            }
+            out.append(head, cursor, position);
+            Object arg = headArgs.get(i);
+            if (arg instanceof Sql nested) {
+                out.append(nested.toSql(dialect));
+            } else {
+                out.append('?');
+            }
+            cursor = position + 1;
+        }
+        out.append(head, cursor, head.length());
+        return out.toString();
+    }
+
+    /**
      * Renders one normalized fragment in {@code dialect}: bound placeholders
      * stay {@code ?}, while a nested {@link Sql} value is rendered with the
      * outer statement's dialect so its dialect-specific clauses agree with
@@ -1349,6 +1400,7 @@ public final class Sql {
     private static NormalizedFragment normalizeArgs(String fragment, Object... values) {
         var sb = new StringBuilder(fragment.length());
         var matched = new ArrayList<>();
+        var positions = new ArrayList<Integer>();
         var seen = new HashMap<String, Object>();
         class Normalizer implements SqlTextParser.TokenSink {
             int vi;
@@ -1362,11 +1414,11 @@ public final class Sql {
             public void named(String name, int sourceIndex) {
                 if (seen.containsKey(name)) {
                     // repeated named parameter — reuse the first value
-                    appendValue(sb, matched, seen.get(name));
+                    appendValue(sb, matched, positions, seen.get(name));
                 } else if (vi < values.length) {
                     Object value = values[vi++];
                     seen.put(name, value);
-                    appendValue(sb, matched, value);
+                    appendValue(sb, matched, positions, value);
                 } else {
                     throw new SqlException(
                         "Missing value for named parameter at position " + sourceIndex
@@ -1377,7 +1429,7 @@ public final class Sql {
             @Override
             public void positional(int sourceIndex) {
                 if (vi < values.length) {
-                    appendValue(sb, matched, values[vi++]);
+                    appendValue(sb, matched, positions, values[vi++]);
                 } else {
                     throw new SqlException(
                         "Missing value for '?' at position " + sourceIndex + " in fragment: " + fragment);
@@ -1393,7 +1445,8 @@ public final class Sql {
                     + " — " + normalizer.vi + " placeholder(s) but " + values.length + " value(s) provided");
         }
 
-        return new NormalizedFragment(sb.toString(), matched.toArray());
+        return new NormalizedFragment(sb.toString(), matched.toArray(),
+            positions.stream().mapToInt(Integer::intValue).toArray());
     }
 
     /**
@@ -1408,7 +1461,9 @@ public final class Sql {
      * #value(String, Object)} does not come through here: it has no fragment
      * for the caller to write parentheses in, so it renders them itself.
      */
-    private static void appendValue(StringBuilder sb, List<Object> matched, Object value) {
+    private static void appendValue(StringBuilder sb, List<Object> matched,
+            List<Integer> positions, Object value) {
+        positions.add(sb.length());
         if (value instanceof Sql sql) {
             requireParens(sb, sql);
             sb.append('?');

@@ -44,6 +44,7 @@ public final class SqlTextParser {
         private final boolean backslashEscapesStrings;
         private final boolean nestedBlockComments;
         private final boolean mysqlExecutableComments;
+        private final int mysqlServerVersion;
 
         private LexerConfig(
             String identifierQuoteChars,
@@ -53,7 +54,8 @@ public final class SqlTextParser {
             boolean escapeStringPrefix,
             boolean backslashEscapesStrings,
             boolean nestedBlockComments,
-            boolean mysqlExecutableComments
+            boolean mysqlExecutableComments,
+            int mysqlServerVersion
         ) {
             this.identifierQuoteChars = identifierQuoteChars;
             this.hashLineComments = hashLineComments;
@@ -63,6 +65,7 @@ public final class SqlTextParser {
             this.backslashEscapesStrings = backslashEscapesStrings;
             this.nestedBlockComments = nestedBlockComments;
             this.mysqlExecutableComments = mysqlExecutableComments;
+            this.mysqlServerVersion = mysqlServerVersion;
         }
 
         /**
@@ -82,7 +85,8 @@ public final class SqlTextParser {
             true,
             true,
             true,
-            true
+            true,
+            40101
         );
 
         /**
@@ -110,7 +114,8 @@ public final class SqlTextParser {
                 dialect.escapeStringPrefix(),
                 dialect.backslashEscapesStrings(),
                 dialect.nestedBlockComments(),
-                dialect.mysqlExecutableComments()
+                dialect.mysqlExecutableComments(),
+                dialect.mysqlServerVersion()
             );
         }
 
@@ -144,6 +149,10 @@ public final class SqlTextParser {
 
         boolean mysqlExecutableComments() {
             return mysqlExecutableComments;
+        }
+
+        int mysqlServerVersion() {
+            return mysqlServerVersion;
         }
     }
 
@@ -514,7 +523,8 @@ public final class SqlTextParser {
             }
             char c = sql.charAt(i);
             if (c == '/' && i + 2 < len && sql.charAt(i + 1) == '*'
-                    && sql.charAt(i + 2) == '!') {
+                    && sql.charAt(i + 2) == '!'
+                    && executableCommentApplies(sql, i, config)) {
                 int close = sql.indexOf("*/", i + 3);
                 if (close < 0) {
                     close = len;
@@ -526,7 +536,24 @@ public final class SqlTextParser {
                 if (contentStart < close && Character.isWhitespace(sql.charAt(contentStart))) {
                     contentStart++;
                 }
+                // The executable text is spliced as SQL, so keep a token
+                // boundary on both sides: SELECT/*!40101 1*/FROM must not
+                // become SELECT1FROM. Do not duplicate whitespace already
+                // present beside the comment.
+                boolean contentStartsNonSpace = contentStart < close
+                    && !Character.isWhitespace(sql.charAt(contentStart));
+                if (contentStartsNonSpace && !out.isEmpty()
+                        && !Character.isWhitespace(out.charAt(out.length() - 1))) {
+                    out.append(' ');
+                }
                 out.append(sql, contentStart, close);
+                boolean contentEndsNonSpace = contentStart < close
+                    && !Character.isWhitespace(sql.charAt(close - 1));
+                boolean nextStartsNonSpace = close + 2 < len
+                    && !Character.isWhitespace(sql.charAt(close + 2));
+                if (contentEndsNonSpace && nextStartsNonSpace) {
+                    out.append(' ');
+                }
                 i = close < len ? close + 2 : len;
                 continue;
             }
@@ -537,6 +564,30 @@ public final class SqlTextParser {
     }
 
     // ====================== skip primitives ======================
+
+    /**
+     * Whether a MySQL executable comment at {@code start} is visible to the
+     * configured server version. A comment without version digits is
+     * unconditional; a versioned comment above the target server is an
+     * ordinary comment.
+     */
+    private static boolean executableCommentApplies(
+            String sql, int start, LexerConfig config
+    ) {
+        int len = sql.length();
+        int i = start + 3; // after /*!
+        long version = 0;
+        boolean digits = false;
+        while (i < len && Character.isDigit(sql.charAt(i))) {
+            digits = true;
+            int digit = sql.charAt(i) - '0';
+            version = version > (Long.MAX_VALUE - digit) / 10
+                ? Long.MAX_VALUE
+                : version * 10 + digit;
+            i++;
+        }
+        return !digits || version <= config.mysqlServerVersion();
+    }
 
     /**
      * When {@code i} starts a comment region — {@code --} line comment,
@@ -562,7 +613,8 @@ public final class SqlTextParser {
         }
         if (c == '/' && i + 1 < len && sql.charAt(i + 1) == '*') {
             if (config.mysqlExecutableComments()
-                    && i + 2 < len && sql.charAt(i + 2) == '!') {
+                    && i + 2 < len && sql.charAt(i + 2) == '!'
+                    && executableCommentApplies(sql, i, config)) {
                 // MySQL executes the enclosed text; scan through it as SQL
                 // instead of skipping it as a comment.
                 return i;

@@ -18,6 +18,27 @@ import java.util.Set;
  * a custom {@link Dialect} implementation with the replacement upsert syntax.
  */
 public final class MySqlDialect implements Dialect {
+    /** MySQL 4.1.1: comments gated up to this version apply without server knowledge. */
+    public static final int DEFAULT_SERVER_VERSION = 40101;
+
+    private final int serverVersion;
+
+    public MySqlDialect() {
+        this(DEFAULT_SERVER_VERSION);
+    }
+
+    /**
+     * @param serverVersion target server version in MySQL's numeric form (e.g.
+     *                      {@code 80000} for 8.0.0); executable comments above
+     *                      this version are treated as ordinary comments.
+     */
+    public MySqlDialect(int serverVersion) {
+        if (serverVersion < 0) {
+            throw new IllegalArgumentException("serverVersion must not be negative");
+        }
+        this.serverVersion = serverVersion;
+    }
+
     private static final Set<String> RESERVED = Dialect.buildReserved(
         "status", "show", "describe", "explain", "use", "repeat", "loop", "leave",
         "iterate", "return", "while", "declare", "handler", "condition", "signal",
@@ -55,6 +76,11 @@ public final class MySqlDialect implements Dialect {
     @Override
     public boolean mysqlExecutableComments() {
         return true;
+    }
+
+    @Override
+    public int mysqlServerVersion() {
+        return serverVersion;
     }
 
     @Override

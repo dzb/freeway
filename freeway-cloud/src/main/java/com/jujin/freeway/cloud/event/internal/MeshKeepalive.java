@@ -28,9 +28,21 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class MeshKeepalive implements AutoCloseable {
 
-    /** Sends one ping; returns false when the transport refused it. */
+    /**
+     * Result of one ping attempt. {@link #BUSY} means the transport could not
+     * take the ping now (a data send holds its lock); it is not evidence that
+     * the peer is dead, so the next tick retries instead of arming a pong
+     * timeout.
+     */
+    public enum PingResult {
+        SENT,
+        BUSY,
+        FAILED
+    }
+
+    /** Sends one ping, distinguishing a real send from a busy transport. */
     public interface PingSender {
-        boolean ping(String payload);
+        PingResult ping(String payload);
     }
 
     /** The timeout budget for an interval: three probes, never under one second. */
@@ -46,11 +58,16 @@ public final class MeshKeepalive implements AutoCloseable {
     private final Runnable onTimeout;
     private final long intervalMillis;
     private final long timeoutMillis;
+    private final long timeoutNanos;
     private final String payload;
     private final AtomicBoolean awaitingPong = new AtomicBoolean();
     private final AtomicBoolean closed = new AtomicBoolean();
     /** When the in-flight probe was sent; read only by the tick thread. */
     private long probeSentNanos;
+    /** Last successful send, or the start of the keepalive; the busy path
+     *  uses it to eventually declare a peer dead when a data send never
+     *  releases the transport lock. */
+    private long lastSentOrStartNanos;
     /** Volatile so close() can cancel it; a missed cancel would leave a no-op
      *  task firing for the life of the scheduler — one per closed connection. */
     private volatile ScheduledFuture<?> ticker;
@@ -65,10 +82,12 @@ public final class MeshKeepalive implements AutoCloseable {
         this.onTimeout = onTimeout;
         this.intervalMillis = intervalMillis;
         this.timeoutMillis = Math.max(timeoutMillis, intervalMillis);
+        this.timeoutNanos = TimeUnit.MILLISECONDS.toNanos(this.timeoutMillis);
         this.payload = payload;
     }
 
     public void start() {
+        lastSentOrStartNanos = System.nanoTime();
         ScheduledFuture<?> scheduled = scheduler.scheduleWithFixedDelay(
             this::tick, intervalMillis, intervalMillis, TimeUnit.MILLISECONDS);
         ticker = scheduled;
@@ -88,32 +107,44 @@ public final class MeshKeepalive implements AutoCloseable {
         if (closed.get()) {
             return;
         }
+        long now = System.nanoTime();
         if (awaitingPong.get()) {
             // One probe in flight — a pong clears it, and only an expired
             // budget declares the peer dead. Do not stack pings.
-            if (elapsedMillis() < timeoutMillis) {
+            if (now - probeSentNanos < timeoutNanos) {
                 return;
             }
-            if (closed.compareAndSet(false, true)) {
-                onTimeout.run();
-            }
+            fail();
             return;
         }
         if (!awaitingPong.compareAndSet(false, true)) {
             return;
         }
-        probeSentNanos = System.nanoTime();
-        if (!pingSender.ping(payload)) {
-            // The transport already refused the probe — the peer is gone.
-            awaitingPong.set(false);
-            if (closed.compareAndSet(false, true)) {
-                onTimeout.run();
-            }
+        PingResult result;
+        try {
+            result = pingSender.ping(payload);
+        } catch (RuntimeException e) {
+            result = PingResult.FAILED;
+        }
+        if (result == PingResult.SENT) {
+            probeSentNanos = now;
+            lastSentOrStartNanos = now;
+            return;
+        }
+        // Not sent: do not leave an impossible pong expected. A transport that
+        // refused the probe is dead immediately; a busy transport retries,
+        // but a lock that never clears still exceeds the liveness budget.
+        awaitingPong.set(false);
+        if (result == PingResult.FAILED
+                || now - lastSentOrStartNanos >= timeoutNanos) {
+            fail();
         }
     }
 
-    private long elapsedMillis() {
-        return (System.nanoTime() - probeSentNanos) / 1_000_000;
+    private void fail() {
+        if (closed.compareAndSet(false, true)) {
+            onTimeout.run();
+        }
     }
 
     @Override

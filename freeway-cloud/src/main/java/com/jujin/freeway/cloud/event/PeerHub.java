@@ -391,9 +391,9 @@ public final class PeerHub implements WebSocketEndpoint {
                 payload -> {
                     try {
                         session.ping(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                        return true;
+                        return MeshKeepalive.PingResult.SENT;
                     } catch (Exception e) {
-                        return false;
+                        return MeshKeepalive.PingResult.FAILED;
                     }
                 },
                 () -> {

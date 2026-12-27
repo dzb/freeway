@@ -797,14 +797,15 @@ final class PeerConnector implements AutoCloseable {
                 payload -> {
                     WebSocket socket = ws;
                     if (socket == null) {
-                        return false;
+                        return MeshKeepalive.PingResult.FAILED;
                     }
                     try {
                         if (!sendLock.tryLock()) {
                             // A data frame send is in flight; do not block the
-                            // shared watchdog. The keepalive timeout still
-                            // covers a genuinely stalled peer.
-                            return true;
+                            // shared watchdog. BUSY does not arm a pong wait;
+                            // the next tick retries once the data send releases
+                            // the lock.
+                            return MeshKeepalive.PingResult.BUSY;
                         }
                         boolean handedOff = false;
                         try {
@@ -814,7 +815,7 @@ final class PeerConnector implements AutoCloseable {
                                 .toCompletableFuture()
                                 .whenComplete((ignored, error) -> sendLock.unlock());
                             handedOff = true;
-                            return true;
+                            return MeshKeepalive.PingResult.SENT;
                         } finally {
                             if (!handedOff) {
                                 sendLock.unlock();
@@ -822,9 +823,9 @@ final class PeerConnector implements AutoCloseable {
                         }
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
-                        return false;
+                        return MeshKeepalive.PingResult.FAILED;
                     } catch (Exception e) {
-                        return false;
+                        return MeshKeepalive.PingResult.FAILED;
                     }
                 },
                 () -> {

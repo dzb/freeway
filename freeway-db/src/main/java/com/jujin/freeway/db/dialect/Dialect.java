@@ -305,6 +305,18 @@ public interface Dialect {
         return false;
     }
 
+    /**
+     * The MySQL/MariaDB server version used to evaluate versioned executable
+     * comments ({@code /*!NNNNN ... *&#47;}). The value uses MySQL's numeric
+     * version form (for example {@code 40101} for 4.1.1, {@code 80000} for
+     * 8.0.0). The default is the conservative baseline 4.1.1; a dialect that
+     * knows the target server should override this (or construct
+     * {@link MySqlDialect} with its version).
+     */
+    default int mysqlServerVersion() {
+        return 40101;
+    }
+
     // ====================== DDL syntax features ======================
 
     /**

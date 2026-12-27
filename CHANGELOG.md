@@ -16,6 +16,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SQL and stack remain available at DEBUG. This removes startup WARN noise from
   caller-handled probes such as duplicate-column checks.
 
+### Fixed
+
+- **Cloud keepalive under write contention**: `MeshKeepalive` now distinguishes
+  a sent ping from a busy transport (a data write holds the send lock) and a
+  failed ping. A busy tick no longer arms an impossible pong timeout, while a
+  send lock that never clears still exceeds the liveness budget.
+- **SQL SELECT-head rendering**: `Sql` tracks explicit argument slots in the
+  SELECT/UPDATE/DELETE head instead of rescanning the raw head text; PostgreSQL
+  `?` operators and raw named-operator text are preserved, while nested `Sql`
+  arguments still render in the outer dialect.
+- **MySQL executable comments**: statement splitting keeps token boundaries
+  around executable comments and gates versioned `/*!NNNNN ... */` comments by
+  the configured server version; `MySqlDialect` exposes
+  `DEFAULT_SERVER_VERSION` and accepts an explicit server version.
+- **Flow subgraph recursion through PARALLEL**: the subgraph call chain is now
+  immutable per execution rather than a thread-local, so worker branches
+  inherit it and recursive `#graph` calls are rejected across parallel forks.
+
 ## [2.0.6] - 2026-12-19
 
 ### Changed

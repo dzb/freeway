@@ -1,6 +1,7 @@
 package com.jujin.freeway.flow;
 
-import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -25,39 +26,47 @@ public final class FlowExecution {
     private final boolean subgraphExecution;
     /** Graphs whose END node was reached in this execution. */
     private final Set<String> graphEnded = ConcurrentHashMap.newKeySet();
-    /** Per-thread sub-graph call chain, used to reject recursion and bound depth. */
-    private static final ThreadLocal<ArrayDeque<String>> ACTIVE_SUBGRAPHS = new ThreadLocal<>();
+    /**
+     * The sub-graph call chain of this execution, outermost first. It is an
+     * immutable value so parallel branches inherit it independently and a
+     * worker thread cannot lose the parent chain.
+     */
+    private final List<String> subgraphChain;
     private static final int MAX_SUBGRAPH_DEPTH = 64;
 
     public FlowExecution(Graph graph, FlowEngine engine, FlowDriver driver,
             FlowContext context) {
-        this(graph, engine, driver, context, new ExecState(), false);
+        this(graph, engine, driver, context, new ExecState(), false, List.of());
     }
 
     FlowExecution(Graph graph, FlowEngine engine, FlowDriver driver,
             FlowContext context, ExecState execState) {
-        this(graph, engine, driver, context, execState, false);
+        this(graph, engine, driver, context, execState, false, List.of());
     }
 
     private FlowExecution(Graph graph, FlowEngine engine, FlowDriver driver,
-            FlowContext context, ExecState execState, boolean subgraphExecution) {
+            FlowContext context, ExecState execState, boolean subgraphExecution,
+            List<String> subgraphChain) {
         this.graph = Objects.requireNonNull(graph, "graph");
         this.engine = Objects.requireNonNull(engine, "engine");
         this.driver = Objects.requireNonNull(driver, "driver");
         this.context = Objects.requireNonNull(context, "context");
         this.execState = Objects.requireNonNull(execState, "execState");
         this.subgraphExecution = subgraphExecution;
+        this.subgraphChain = List.copyOf(subgraphChain);
     }
 
     /** The same evaluation continued on another graph, sharing the run state. */
     public FlowExecution copy(Graph graphNew) {
-        return new FlowExecution(graphNew, engine, driver, context, execState, subgraphExecution);
+        return new FlowExecution(graphNew, engine, driver, context, execState,
+            subgraphExecution, subgraphChain);
     }
 
     /** The same evaluation continued on another graph and context (e.g. a
      *  sub-graph run with isolated variables). */
     public FlowExecution copy(Graph graphNew, FlowContext contextNew) {
-        return new FlowExecution(graphNew, engine, driver, contextNew, execState, subgraphExecution);
+        return new FlowExecution(graphNew, engine, driver, contextNew, execState,
+            subgraphExecution, subgraphChain);
     }
 
     public Graph graph() { return graph; }
@@ -75,41 +84,33 @@ public final class FlowExecution {
      */
     public void runGraph(Graph graph) {
         Objects.requireNonNull(graph, "graph");
-        ArrayDeque<String> active = ACTIVE_SUBGRAPHS.get();
-        if (active == null) {
-            active = new ArrayDeque<>();
-            ACTIVE_SUBGRAPHS.set(active);
-        }
-        if (active.contains(graph.id())) {
+        if (subgraphChain.contains(graph.id())) {
+            List<String> cycle = new ArrayList<>(subgraphChain);
+            cycle.add(graph.id());
             throw new FlowException(
                 "Recursive #graph call cycle detected for graph '" + graph.id()
-                    + "': " + String.join(" -> ", active) + " -> " + graph.id());
+                    + "': " + String.join(" -> ", cycle));
         }
-        if (active.size() >= MAX_SUBGRAPH_DEPTH) {
+        if (subgraphChain.size() >= MAX_SUBGRAPH_DEPTH) {
             throw new FlowException(
                 "Sub-graph call depth limit exceeded (" + MAX_SUBGRAPH_DEPTH
                     + ") while calling graph '" + graph.id() + "'");
         }
-        active.push(graph.id());
-        try {
-            // A new invocation of the child graph gets fresh LOOP claims: a
-            // repeated #graph call must run its loops again, while parallel
-            // branches inside this one invocation still share one claim each.
-            execState.resetLoops(graph);
-            FlowExecution subExecution = new FlowExecution(
-                graph, engine, engine.driver(graph), context, execState, true);
-            engine.run(graph, subExecution);
-            if (!isStopped() && !subExecution.isGraphEnded(graph.id())) {
-                throw new FlowException(
-                    "Sub-graph '" + graph.id() + "' did not reach its END node "
-                        + "(a gateway took no branch, or an interceptor stopped "
-                        + "the sub-run) — the calling flow cannot continue");
-            }
-        } finally {
-            active.pop();
-            if (active.isEmpty()) {
-                ACTIVE_SUBGRAPHS.remove();
-            }
+        List<String> childChain = new ArrayList<>(subgraphChain);
+        childChain.add(graph.id());
+        // A new invocation of the child graph gets fresh LOOP claims: a
+        // repeated #graph call must run its loops again, while parallel
+        // branches inside this one invocation still share one claim each.
+        execState.resetLoops(graph);
+        FlowExecution subExecution = new FlowExecution(
+            graph, engine, engine.driver(graph), context, execState, true,
+            childChain);
+        engine.run(graph, subExecution);
+        if (!isStopped() && !subExecution.isGraphEnded(graph.id())) {
+            throw new FlowException(
+                "Sub-graph '" + graph.id() + "' did not reach its END node "
+                    + "(a gateway took no branch, or an interceptor stopped "
+                    + "the sub-run) — the calling flow cannot continue");
         }
     }
 

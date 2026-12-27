@@ -21,6 +21,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -746,6 +748,30 @@ class FlowEngineTest {
         FlowException ex = assertThrows(FlowException.class,
             () -> engine.run("recA", FlowContext.of()));
         assertTrue(ex.getMessage().contains("Recursive #graph call"), ex.getMessage());
+    }
+
+    @Test
+    void recursiveSubgraphFromAParallelBranchIsRejected() throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            FlowEngine engine = concurrentEngine(executor, node -> { });
+            Graph recursive = GraphSpec.create("recParallel", spec -> {
+                spec.entry("s");
+                spec.addStart("s").linkTo("p");
+                spec.addParallel("p").task("@noop").linkTo("a").linkTo("b");
+                spec.addActivity("a").task("#recParallel").linkTo("e");
+                spec.addActivity("b").task("@dummy").linkTo("e");
+                spec.addEnd("e");
+            }).create();
+            engine.load(recursive);
+
+            FlowException ex = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> assertThrows(FlowException.class,
+                    () -> engine.run("recParallel", FlowContext.of())));
+            assertTrue(ex.getMessage().contains("Recursive #graph call"), ex.getMessage());
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test
@@ -2182,7 +2208,13 @@ class FlowEngineTest {
 
             @Override
             public void handleTask(FlowExecution evaluation, TaskDesc task) throws Throwable {
-                if (!task.isEmpty()) body.accept(task.node());
+                if (task.isEmpty()) return;
+                if (task.isGraphRef()) {
+                    evaluation.runGraph(evaluation.engine().require(
+                        task.description().substring(1)));
+                    return;
+                }
+                body.accept(task.node());
             }
         }));
     }

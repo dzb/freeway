@@ -19,6 +19,7 @@ freeway-cloud/src/main/java/com/jujin/freeway/cloud/context/internal/TraceCodec.
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/event/internal/DiscoveryPeerSource.java#DiscoveryPeerSource
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/event/internal/MeshFrame.java#MeshFrame
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/event/internal/MeshKeepalive.java#MeshKeepalive
+freeway-cloud/src/main/java/com/jujin/freeway/cloud/event/internal/MeshKeepalive.java#PingResult
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/event/internal/MeshKeepalive.java#PingSender
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/event/internal/PeerAddress.java#PeerAddress
 freeway-cloud/src/main/java/com/jujin/freeway/cloud/event/internal/TextMessageAssembler.java#TextMessageAssembler
