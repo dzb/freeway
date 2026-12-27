@@ -505,9 +505,10 @@ public final class HttpServer implements AutoCloseable {
     }
 
     /** Whether the shared exchange implementation recorded a failed response attempt. */
-    private static boolean responseWriteFailed(HttpExchange ctx) {
-        return ctx instanceof HttpExchangeSupport support
-            && support.responseWriteFailed();
+    static boolean responseWriteFailed(HttpExchange ctx) {
+        return Boolean.TRUE.equals(ctx.attribute(
+                HttpExchangeSupport.RESPONSE_WRITE_FAILED_ATTRIBUTE))
+            || (ctx instanceof HttpExchangeSupport support && support.responseWriteFailed());
     }
 
 }

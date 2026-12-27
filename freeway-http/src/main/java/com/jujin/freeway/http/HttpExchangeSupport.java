@@ -45,6 +45,10 @@ import com.jujin.freeway.http.sse.SseEmitter;
  */
 public final class HttpExchangeSupport implements HttpExchange {
 
+    /** Framework-owned attribute carrying an uncommitted response failure across wrappers. */
+    static final String RESPONSE_WRITE_FAILED_ATTRIBUTE =
+        "freeway.http.response-write-failed";
+
     private final HttpTransport transport;
     private final JsonCodec jsonCodec;
     private final Coercer coercer;
@@ -468,6 +472,7 @@ public final class HttpExchangeSupport implements HttpExchange {
     private void resetIfUncommitted() {
         if (!transport.isCommitted()) {
             responseWriteFailed = true;
+            setAttribute(RESPONSE_WRITE_FAILED_ATTRIBUTE, Boolean.TRUE);
             // Keep the tracing id: it belongs to the exchange, not to the
             // response that failed to materialize. Everything else on the
             // prepared head is the failed attempt's state. The fallback status

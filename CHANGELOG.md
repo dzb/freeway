@@ -22,7 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lockfiles remain generated output. `ci/release-gate.sh` now validates every
   module directory, lockfile headers/entries/hash format and required internal
   artifacts, README badge and release-note links, snapshot-like versions, and
-  the IoC SLF4J runtime declaration. The CI ext alignment edits POM fields by
+  the IoC SLF4J runtime declaration; structural TOML parsing catches retired
+  `[deps.cascade]` tables even when indented or quoted. The CI ext alignment
+  edits POM fields by
   tag rather than by repository-wide string replacement and always runs its
   idempotent alignment; workflow-dispatch release jobs remain dry runs without
   tag-only publishing steps.
@@ -60,7 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **HTTP error responses**: a response or error response that failed before
   commit is no longer replaced by an empty 200. The exchange remembers the
   failed attempt and reports 500 rather than 200 until a replacement response
-  commits; HTTP/1 closes and HTTP/2 resets an uncommitted stream, while a
+  commits; the failure marker is also carried as an exchange attribute so
+  wrapping adapters observe it; HTTP/1 closes and HTTP/2 resets an uncommitted
+  stream, while a
   handler that never attempted a response still gets the empty 200.
 - **IoC failed-startup cleanup**: composition failure now drains services
   created by cleanup callbacks in bounded rounds, failed runtime realizations

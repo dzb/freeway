@@ -15,6 +15,11 @@ import re
 import sys
 from pathlib import Path
 
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 and older: keep the line-based checks
+    tomllib = None
+
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
 
 ROOT_PROJECT_RE = re.compile(
@@ -39,8 +44,10 @@ INTERNAL_PIN_RE = re.compile(
     r'(?P<eq>\s*=\s*)(?P<quote>["\'])(?P<value>[^"\']+)(?P=quote)(?P<rest>.*)$',
     re.MULTILINE,
 )
-PROJECT_SECTION_RE = re.compile(r"^\[project\]\s*$")
-TOML_VERSION_RE = re.compile(r'^(\s*version\s*=\s*")([^"]*)(".*)$')
+PROJECT_SECTION_RE = re.compile(r"^\[project\]\s*(?:#.*)?$")
+TOML_VERSION_RE = re.compile(
+    r'^(\s*(?:"version"|version)\s*=\s*)(["\'])([^"\']*)(\2.*)$'
+)
 
 
 def fail(message: str) -> "None":
@@ -118,7 +125,7 @@ def project_version(text: str, label: str) -> str:
         if match is not None:
             if found is not None:
                 fail(f"{label}: more than one [project] version")
-            found = match.group(2)
+            found = match.group(3)
     if found is None:
         fail(f"{label}: [project] version not found")
     return found
@@ -140,7 +147,7 @@ def set_project_version(text: str, version: str, label: str) -> str:
             continue
         if found:
             fail(f"{label}: more than one [project] version")
-        lines[index] = match.group(1) + version + match.group(3)
+        lines[index] = match.group(1) + version + match.group(4)
         found = True
     if not found:
         fail(f"{label}: [project] version not found")
@@ -318,11 +325,55 @@ def check(root: Path, version: str) -> list[str]:
                 problems.append(f"{manifest}: project version is {found}, expected {version}")
         except SystemExit:
             problems.append(f"{manifest}: [project] version field not found")
-        pins = internal_pins(text)
-        for pin in pins:
-            if pin != version:
-                problems.append(f"{manifest}: internal dependency pin is {pin}, expected {version}")
-        expected_ids = [dependency for dependency, _ in internal_dependencies(text)]
+        parsed_pins = None
+        if tomllib is not None:
+            try:
+                data = tomllib.loads(text)
+            except Exception as failure:
+                problems.append(f"{manifest}: invalid TOML: {failure}")
+            else:
+                parsed_pins = []
+                for section in ("deps", "deps-dev"):
+                    table = data.get(section)
+                    if not isinstance(table, dict):
+                        continue
+                    if isinstance(table.get("cascade"), dict):
+                        problems.append(
+                            f"{manifest}: retired [deps.cascade] syntax; "
+                            "use [deps] with '<repo>:<version>'"
+                        )
+                    for dependency, value in table.items():
+                        if not dependency.startswith("freeway-"):
+                            continue
+                        if not isinstance(value, str):
+                            problems.append(
+                                f"{manifest}: internal dependency {dependency} "
+                                "must be a '<repo>:<version>' string"
+                            )
+                            continue
+                        pin = _pin_version(value)
+                        parsed_pins.append(pin)
+                        if pin != version:
+                            problems.append(
+                                f"{manifest}: internal dependency {dependency} "
+                                f"is version {pin}, expected {version}"
+                            )
+        if parsed_pins is None:
+            pins = internal_pins(text)
+            for pin in pins:
+                if pin != version:
+                    problems.append(
+                        f"{manifest}: internal dependency pin is {pin}, expected {version}"
+                    )
+            expected_ids = [dependency for dependency, _ in internal_dependencies(text)]
+        else:
+            expected_ids = [
+                dependency
+                for section in ("deps", "deps-dev")
+                if isinstance(data.get(section), dict)
+                for dependency, value in data[section].items()
+                if dependency.startswith("freeway-") and isinstance(value, str)
+            ]
 
         lock = module / "jeno.lock"
         if not lock.is_file():

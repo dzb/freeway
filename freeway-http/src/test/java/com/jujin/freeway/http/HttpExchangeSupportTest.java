@@ -454,6 +454,11 @@ class HttpExchangeSupportTest {
 
         assertFalse(ctx.isCommitted(),
             "the transport never committed, so the error handler may still write a 500");
+        assertEquals(Boolean.TRUE,
+            ctx.attribute(HttpExchangeSupport.RESPONSE_WRITE_FAILED_ATTRIBUTE),
+            "the failure marker must survive a wrapping HttpExchange implementation");
+        assertTrue(HttpServer.responseWriteFailed(ctx),
+            "the server must recognize a failed response through a wrapper");
         assertEquals(500, ctx.status(),
             "an uncommitted failure reports failure until a retry writes a status");
         assertNull(ctx.responseHeader("Date"), "prepared headers must be rolled back");
