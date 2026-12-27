@@ -288,6 +288,16 @@ public interface Dialect {
     }
 
     /**
+     * Whether a double-quoted run is a string literal whose backslash escapes
+     * follow {@link #backslashEscapesStrings()} — MySQL's default SQL mode.
+     * When false, {@code "} is an ANSI identifier quote and a backslash inside
+     * it is an ordinary character (PostgreSQL, SQLite, H2, and the standard).
+     */
+    default boolean doubleQuotedStrings() {
+        return false;
+    }
+
+    /**
      * Whether block comments nest ({@code /* outer /* inner *&#47; *&#47;}).
      * PostgreSQL nests them; MySQL, SQLite and H2 close at the first
      * {@code *&#47;}.

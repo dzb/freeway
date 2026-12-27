@@ -248,7 +248,7 @@ public final class Sql {
         }
         requireColumnName(trimmed);
         if (columns != null && !columns.isBlank()) {
-            for (String rawColumn : columns.split(",", -1)) {
+            for (String rawColumn : splitColumnList(columns)) {
                 String column = rawColumn.trim();
                 if (column.isEmpty()) {
                     throw new IllegalArgumentException("CTE column name must not be blank");
@@ -261,6 +261,31 @@ public final class Sql {
         return inherit(new Sql(head, conditions, clauses, args, havingArgs,
             compoundQuery, newCtes,
             dmlTable, dmlTargets, dmlValues, headArgs, headArgPositions));
+    }
+
+    /** Splits a CTE column list on commas outside identifier quotes. */
+    private static List<String> splitColumnList(String columns) {
+        List<String> parts = new ArrayList<>();
+        int start = 0;
+        char close = 0;
+        for (int i = 0; i < columns.length(); i++) {
+            char c = columns.charAt(i);
+            if (close == 0) {
+                close = SqlTextParser.LexerConfig.closingIdentifierQuote(c);
+                if (close == 0 && c == ',') {
+                    parts.add(columns.substring(start, i));
+                    start = i + 1;
+                }
+            } else if (c == close) {
+                if (i + 1 < columns.length() && columns.charAt(i + 1) == close) {
+                    i++;
+                } else {
+                    close = 0;
+                }
+            }
+        }
+        parts.add(columns.substring(start));
+        return parts;
     }
 
     // ====================== FROM / JOIN ======================

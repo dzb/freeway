@@ -780,6 +780,17 @@ class SqlTest {
     }
 
     @Test
+    void cteColumnListSplitsOnCommasOnlyOutsideQuotes() {
+        Sql query = Sql.select("*").from("t")
+            .with("recent", "\"a,b\", \"c\"\"d\", `e,f`, [g,h]",
+                Sql.select("id").from("u"));
+        assertEquals(
+            "WITH recent (\"a,b\", \"c\"\"d\", `e,f`, [g,h]) AS (SELECT id FROM u) "
+                + "SELECT * FROM t",
+            query.toSql());
+    }
+
+    @Test
     void plainValuesAreUnaffected() {
         Sql q = Sql.insert("users").value("name", "john").value("status", 1);
         assertEquals("INSERT INTO users (name, status) VALUES (?, ?)", q.toSql());

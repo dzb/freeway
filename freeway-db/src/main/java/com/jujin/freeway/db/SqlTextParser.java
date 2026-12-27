@@ -42,6 +42,7 @@ public final class SqlTextParser {
         private final boolean dollarQuoting;
         private final boolean escapeStringPrefix;
         private final boolean backslashEscapesStrings;
+        private final boolean doubleQuotedStrings;
         private final boolean nestedBlockComments;
         private final boolean mysqlExecutableComments;
         private final int mysqlServerVersion;
@@ -53,6 +54,7 @@ public final class SqlTextParser {
             boolean dollarQuoting,
             boolean escapeStringPrefix,
             boolean backslashEscapesStrings,
+            boolean doubleQuotedStrings,
             boolean nestedBlockComments,
             boolean mysqlExecutableComments,
             int mysqlServerVersion
@@ -63,6 +65,7 @@ public final class SqlTextParser {
             this.dollarQuoting = dollarQuoting;
             this.escapeStringPrefix = escapeStringPrefix;
             this.backslashEscapesStrings = backslashEscapesStrings;
+            this.doubleQuotedStrings = doubleQuotedStrings;
             this.nestedBlockComments = nestedBlockComments;
             this.mysqlExecutableComments = mysqlExecutableComments;
             this.mysqlServerVersion = mysqlServerVersion;
@@ -75,7 +78,11 @@ public final class SqlTextParser {
          * string literals; in the no-dialect case the union errs on the side
          * of skipping more text, so a {@code :name} after {@code 'it\'s'} is
          * still recognized. Nested block comments and MySQL executable
-         * comments follow the same lenient union.
+         * comments follow the same lenient union. Double quotes are treated as
+         * ANSI identifier quoting (backslash literal); MySQL's default
+         * double-quoted string mode is declared by the dialect capability
+         * {@link Dialect#doubleQuotedStrings()} instead of being inferred from
+         * the single-quote backslash rule.
          */
         public static final LexerConfig SUPERSET = new LexerConfig(
             "\"`",
@@ -84,6 +91,7 @@ public final class SqlTextParser {
             true,
             true,
             true,
+            false,
             true,
             true,
             40101
@@ -113,6 +121,7 @@ public final class SqlTextParser {
                 dialect.dollarQuoting(),
                 dialect.escapeStringPrefix(),
                 dialect.backslashEscapesStrings(),
+                dialect.doubleQuotedStrings(),
                 dialect.nestedBlockComments(),
                 dialect.mysqlExecutableComments(),
                 dialect.mysqlServerVersion()
@@ -141,6 +150,10 @@ public final class SqlTextParser {
 
         boolean backslashEscapesStrings() {
             return backslashEscapesStrings;
+        }
+
+        boolean doubleQuotedStrings() {
+            return doubleQuotedStrings;
         }
 
         boolean nestedBlockComments() {
@@ -640,11 +653,12 @@ public final class SqlTextParser {
             return skipQuoted(sql, i, '\'', config.backslashEscapesStrings());
         }
         if (config.isQuoteChar(c)) {
-            // MySQL treats a double-quoted run as a string by default, where
-            // backslash escapes apply; ANSI double-quoted identifiers are only
-            // in play with ANSI_QUOTES. Other dialects keep identifier quotes
-            // backslash-literal.
-            boolean backslash = c == '"' && config.backslashEscapesStrings();
+            // MySQL's default mode treats "..." as a string, where backslash
+            // escapes apply. Every other dialect's "..." is an ANSI identifier
+            // quote whose backslash is ordinary text; conflating the two made a
+            // trailing backslash swallow the closing quote and the SQL after it.
+            boolean backslash = c == '"' && config.doubleQuotedStrings()
+                && config.backslashEscapesStrings();
             return skipQuoted(sql, i, c, backslash);
         }
         if (config.bracketQuoting() && c == '[') {

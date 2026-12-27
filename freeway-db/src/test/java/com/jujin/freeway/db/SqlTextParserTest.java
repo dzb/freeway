@@ -501,6 +501,24 @@ class SqlTextParserTest {
     }
 
     @Test
+    void standardDoubleQuotedIdentifierClosesBeforeATrailingBackslash() {
+        // In an ANSI identifier quote a backslash is ordinary text, so the
+        // closing quote still ends the identifier and the parameter after it
+        // must be recognized. MySQL's default double-quoted *string* mode
+        // keeps its backslash escape (pinned by the test above).
+        String sql = "select \"trailing\\\" from t where x = :x";
+        for (var result : List.of(
+                SqlTextParser.parseNamed(sql),
+                SqlTextParser.parseNamed(sql, new PostgresDialect()),
+                SqlTextParser.parseNamed(sql, new SqliteDialect()))) {
+            assertEquals(List.of("x"), result.names(), result.sql());
+            assertEquals(sql.replace(":x", "?"), result.sql());
+        }
+        assertEquals(List.of("select \"trailing\\\" from t", "select 2"),
+            SqlTextParser.splitStatements("select \"trailing\\\" from t; select 2"));
+    }
+
+    @Test
     void postgresNestedBlockCommentsHidePlaceholdersAndSemicolons() {
         String sql = "select 1 /* outer /* inner */ :hidden; */ where x = :shown";
         var r = SqlTextParser.parseNamed(sql, new PostgresDialect());

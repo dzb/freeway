@@ -74,6 +74,14 @@ public final class MySqlDialect implements Dialect {
     }
 
     @Override
+    public boolean doubleQuotedStrings() {
+        // MySQL's default mode treats "..." as a string literal (backslash
+        // escapes apply); ANSI_QUOTES, which makes it an identifier quote, is
+        // not part of this built-in dialect's declared mode.
+        return true;
+    }
+
+    @Override
     public boolean mysqlExecutableComments() {
         return true;
     }
