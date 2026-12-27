@@ -147,7 +147,14 @@ def set_project_version(text: str, version: str, label: str) -> str:
             continue
         if found:
             fail(f"{label}: more than one [project] version")
-        lines[index] = match.group(1) + version + match.group(4)
+        ending = line[len(line.rstrip("\r\n")):]
+        content = line[:-len(ending)] if ending else line
+        match = TOML_VERSION_RE.match(content)
+        if match is None:
+            fail(f"{label}: [project] version does not use a supported TOML form")
+        lines[index] = (
+            match.group(1) + match.group(2) + version + match.group(4) + ending
+        )
         found = True
     if not found:
         fail(f"{label}: [project] version not found")
