@@ -322,6 +322,43 @@ class ConstructionFailureCleanupTest {
     }
 
     @Test
+    void compositionCleanupDrainsServicesConstructedByCleanupCallbacks() {
+        RuntimeException ex = assertThrows(RuntimeException.class,
+            () -> Freeway.create(binder -> {
+                binder.bind(SpawnedOnCleanup.class).to(SpawnedOnCleanup.class);
+                binder.contribute(AutoCloseable.class).addDeferred("cleaner",
+                    c -> new CleanupSpawns(c));
+                binder.contribute(AutoCloseable.class).addDeferred("boom", c -> {
+                    throw new IllegalStateException("composition boom");
+                });
+            }));
+        assertTrue(rootMessage(ex).contains("composition boom"), rootMessage(ex));
+        assertEquals(List.of(
+            "cleaner-construct", "cleaner-close",
+            "spawned-construct", "spawned-post", "spawned-pre", "spawned-close"), events,
+            "a service realized by a cleanup callback is drained in a later cleanup round");
+    }
+
+    @Test
+    void failedContributionInitializedEarlyIsNotRetriedOrDestroyedAgain() {
+        SharedContribution shared = new SharedContribution();
+        Container container = Freeway.create(binder -> {
+            binder.bind(SharedContribution.class).to(c -> shared);
+            binder.contribute(TriggerContribution.class).addDeferred("trigger",
+                c -> new TriggerContribution(c));
+            binder.contribute(SharedContribution.class).addDeferred("shared", c -> shared);
+        });
+        assertEquals(List.of(
+            "shared-post", "shared-pre", "shared-close", "trigger-caught"), events,
+            "an early-caught contribution failure is torn down once");
+
+        events.clear();
+        container.close();
+        assertEquals(List.of(), events,
+            "the failed contribution is neither initialized nor destroyed a second time");
+    }
+
+    @Test
     void middleInitializationFailureDuringOuterConstructorResolutionLeavesNoOuterInstance() {
         Container container = Freeway.create(binder -> {
             binder.bind(Leaf.class).to(Leaf.class);
@@ -842,6 +879,77 @@ class ConstructionFailureCleanupTest {
         @Override
         public void close() {
             events.add("bad-close");
+        }
+    }
+
+    static class CleanupSpawns implements AutoCloseable {
+        private final Container container;
+
+        CleanupSpawns(Container container) {
+            this.container = container;
+            events.add("cleaner-construct");
+        }
+
+        @Override
+        public void close() {
+            events.add("cleaner-close");
+            container.get(SpawnedOnCleanup.class);
+        }
+    }
+
+    static class SpawnedOnCleanup implements AutoCloseable {
+        SpawnedOnCleanup() {
+            events.add("spawned-construct");
+        }
+
+        @PostConstruct
+        void init() {
+            events.add("spawned-post");
+        }
+
+        @PreDestroy
+        void destroy() {
+            events.add("spawned-pre");
+        }
+
+        @Override
+        public void close() {
+            events.add("spawned-close");
+        }
+    }
+
+    static class SharedContribution implements AutoCloseable {
+        @PostConstruct
+        void init() {
+            events.add("shared-post");
+            throw new IllegalStateException("shared init boom");
+        }
+
+        @PreDestroy
+        void destroy() {
+            events.add("shared-pre");
+        }
+
+        @Override
+        public void close() {
+            events.add("shared-close");
+        }
+    }
+
+    static class TriggerContribution {
+        private final Container container;
+
+        TriggerContribution(Container container) {
+            this.container = container;
+        }
+
+        @PostConstruct
+        void init() {
+            try {
+                container.get(SharedContribution.class);
+            } catch (RuntimeException expected) {
+                events.add("trigger-caught");
+            }
         }
     }
 

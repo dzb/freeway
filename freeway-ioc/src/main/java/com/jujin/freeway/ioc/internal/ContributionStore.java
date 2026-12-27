@@ -287,13 +287,29 @@ final class ContributionStore {
             if (entry.initialize != null) {
                 entry.initialize.accept(entry.value);
             }
-            initialized.add(entry.value);
+            if (!initializationFailed.contains(entry.value)) {
+                initialized.add(entry.value);
+            }
         }
     }
 
     /** Whether this container already initialized {@code instance} as a contribution. */
     boolean ownsInitialized(Object instance) {
         return initialized.contains(instance);
+    }
+
+    /** Whether a contribution failed initialization and was torn down. */
+    boolean initializationFailed(Object instance) {
+        return initializationFailed.contains(instance);
+    }
+
+    /** Marks a contribution terminally failed so a later drain skips it. */
+    void markInitializationFailed(Object instance) {
+        initializationFailed.add(instance);
+        // The failed instance was torn down at the failure site. It must not be
+        // handed to Shutdown again at close(), where the constructed target
+        // list would otherwise run its lifecycle a second time.
+        constructed.removeIf(candidate -> candidate == instance);
     }
 
     /** Whether {@code instance} was published by a deferred contribution in this container. */
@@ -331,6 +347,9 @@ final class ContributionStore {
     /** Contribution values published before initialization (used to claim their turn). */
     private final Set<Object> contributionInstances =
         Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+    /** Contributions whose initialization failed and were torn down exactly once. */
+    private final Set<Object> initializationFailed =
+        Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
 
     /** Immutable snapshot for {@link Shutdown}; ownership stays with the container lifecycle. */
     List<Object> constructedTargets() {
@@ -342,6 +361,7 @@ final class ContributionStore {
         constructed.clear();
         contributionInstances.clear();
         initialized.clear();
+        initializationFailed.clear();
         extensions.clear();
         pending.clear();
         deferredConfig.clear();

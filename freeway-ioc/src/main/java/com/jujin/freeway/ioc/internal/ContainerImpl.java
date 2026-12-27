@@ -50,6 +50,14 @@ public final class ContainerImpl implements Container {
     /** Instances already torn down when their initialization failed. */
     private final Set<Object> destroyedOnFailure =
         Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+    /**
+     * False until the composition constructor returns. The failure-cleanup
+     * identity set is only needed while composition can still take a snapshot
+     * of constructed contributions and realized targets; after that, a failed
+     * lazy or prototype realization is not reachable by any collector and must
+     * not be retained until close().
+     */
+    private boolean compositionComplete;
     private final BindingIndex bindingIndex = new BindingIndex();
     private final MarkerIndex markerIndex = new MarkerIndex();
     private final CoercerDefault coercer;
@@ -187,6 +195,8 @@ public final class ContainerImpl implements Container {
             destroyCompositionFailure(ex);
             throw ex;
         }
+        compositionComplete = true;
+        destroyedOnFailure.clear();
         LOG.info("Loaded {} module(s):\n{}", moduleTree.bindOrder().size(), moduleTree.render());
     }
 
@@ -198,15 +208,30 @@ public final class ContainerImpl implements Container {
      */
     private void destroyCompositionFailure(Throwable primary) {
         Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        List<Object> candidates = new ArrayList<>(contributions.constructedTargets());
-        candidates.addAll(serviceRuntime.targets().values());
-        for (Object target : candidates) {
-            if (target == null || !seen.add(target) || destroyedOnFailure.contains(target)) {
-                continue;
+        int rounds = 0;
+        while (rounds++ < MAX_CLEANUP_ROUNDS) {
+            List<Object> candidates = new ArrayList<>(contributions.constructedTargets());
+            candidates.addAll(serviceRuntime.targets().values());
+            boolean drained = false;
+            for (Object target : candidates) {
+                if (target == null || seen.contains(target)
+                        || destroyedOnFailure.contains(target)) {
+                    continue;
+                }
+                seen.add(target);
+                drained = true;
+                Shutdown.destroyFailedInitialization(target, primary);
             }
-            Shutdown.destroyFailedInitialization(target, primary);
+            if (!drained) {
+                return;
+            }
         }
+        LOG.warn("Composition failure cleanup stopped after {} rounds; "
+            + "a cleanup callback kept constructing services", MAX_CLEANUP_ROUNDS);
     }
+
+    /** Upper bound for cleanup callbacks that keep realizing fresh services. */
+    private static final int MAX_CLEANUP_ROUNDS = 64;
 
     BindingIndex bindingIndex() {
         return bindingIndex;
@@ -501,7 +526,8 @@ public final class ContainerImpl implements Container {
         // That instance owns one lifecycle: re-running field injection and
         // @PostConstruct would double the callback while Shutdown still
         // destroys the identity once.
-        if (serviceRuntime.ownsTarget(instance) || contributions.ownsInitialized(instance)) {
+        if (serviceRuntime.ownsTarget(instance) || contributions.ownsInitialized(instance)
+                || contributions.initializationFailed(instance)) {
             return;
         }
         boolean contribution = contributions.ownsContribution(instance);
@@ -516,6 +542,13 @@ public final class ContainerImpl implements Container {
         } catch (RuntimeException | Error ex) {
             if (contribution) {
                 contributions.unclaimInitialized(instance);
+                // A contribution whose initialization was already claimed and
+                // failed must not be initialized (and destroyed) a second time
+                // when the deferred drain reaches its entry later.
+                if (!serviceRuntime.ownsTarget(instance)
+                        && !contributions.ownsInitialized(instance)) {
+                    contributions.markInitializationFailed(instance);
+                }
             }
             // The instance exists and came from construction, so the container
             // owns it from this point even though initialization did not finish
@@ -526,7 +559,9 @@ public final class ContainerImpl implements Container {
             // not close the object another binding is still serving.
             if (!serviceRuntime.ownsTarget(instance) && !contributions.ownsInitialized(instance)) {
                 Shutdown.destroyFailedInitialization(instance, ex);
-                destroyedOnFailure.add(instance);
+                if (!compositionComplete) {
+                    destroyedOnFailure.add(instance);
+                }
             }
             throw ex;
         }
