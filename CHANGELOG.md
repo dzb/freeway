@@ -17,11 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   caller-handled probes such as duplicate-column checks.
 - **Release version bookkeeping**: `ci/bump-version.sh` updates the exact POM
   project/parent versions, demo `freeway.version` properties, jeno.toml project
-  versions, internal cascade pins and README release markers; lockfiles remain
-  generated output and are checked by the gate. `ci/release-gate.sh` now
-  validates module POMs, pins, lockfiles, demo POMs, README markers and the IoC
-  SLF4J runtime declaration, and the CI ext alignment edits POM fields by tag
-  rather than by repository-wide string replacement.
+  versions, internal repository pins (any repository prefix or bare/single-quoted
+  key form) and README release markers without changing existing line endings;
+  lockfiles remain generated output. `ci/release-gate.sh` now validates every
+  module directory, lockfile headers/entries/hash format and required internal
+  artifacts, README badge and release-note links, snapshot-like versions, and
+  the IoC SLF4J runtime declaration. The CI ext alignment edits POM fields by
+  tag rather than by repository-wide string replacement and always runs its
+  idempotent alignment; workflow-dispatch release jobs remain dry runs without
+  tag-only publishing steps.
 - **H2 build alignment**: the Maven test and demo H2 declarations now use
   2.5.250, matching the Jeno manifest and lockfile.
 
@@ -44,43 +48,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inherit it and recursive `#graph` calls are rejected across parallel forks.
 - **HTTP/2 shutdown linger**: connection shutdown ends each unread stream's
   `DataIn` immediately instead of waiting through the per-stream 500ms linger
-  serially; normal completed responses keep the bounded linger. The wire test
-  helper now emits a standard 9-byte HTTP/2 frame header.
+  serially, including streams already removed from the open-stream map, while
+  normal completed responses keep the bounded linger. The wire test helper now
+  emits a standard 9-byte HTTP/2 frame header.
 - **HTTP/2 stream state and idle reads**: a HEADERS block on a skipped,
   never-opened lower stream id is a connection error (`PROTOCOL_ERROR`), while
   a previously opened closed stream still gets `RST_STREAM(STREAM_CLOSED)`.
-  Inbound activity is recorded as bytes arrive so the idle monitor cannot close
-  a connection while a frame is partially read.
+  Skipped id gaps are tracked as ranges instead of retaining every opened id;
+  inbound activity and the idle-close decision share the idle lock so a frame
+  in progress or a just-opened stream cannot be closed mid-read.
 - **HTTP error responses**: a response or error response that failed before
   commit is no longer replaced by an empty 200. The exchange remembers the
-  failed attempt; HTTP/1 closes and HTTP/2 resets an uncommitted stream, while
-  a handler that never attempted a response still gets the empty 200.
+  failed attempt and reports 500 rather than 200 until a replacement response
+  commits; HTTP/1 closes and HTTP/2 resets an uncommitted stream, while a
+  handler that never attempted a response still gets the empty 200.
 - **IoC failed-startup cleanup**: composition failure now drains services
   created by cleanup callbacks in bounded rounds, failed runtime realizations
   are not retained until close, and a contribution that failed initialization
-  is terminally marked so it is neither retried nor destroyed twice.
+  is terminally marked, evicted from its extension point and removed from the
+  constructed targets, so it is neither retried, re-resolved nor destroyed
+  twice.
 - **Cloud resilience and readiness**: admitted HALF_OPEN probes settle even on
   caller-bounded timeouts, MemberHook runs readiness health checks outside the
   registration lock and re-checks shutdown, `@Local Metrics` resolves the
   built-in registry again, and local uploads use same-directory temp files
-  whose reserved namespace is hidden from `list()` and `find()`.
+  whose reserved leaf namespace is refused by `put()` and hidden from
+  `find()`/`list()`/`delete()`, with crash-leftover behavior documented.
 - **Metrics admission and inbound mesh shutdown**: first-time meter admission
   and registration are serialized so a failed registration rolls back only its
-  own series-budget slot, and an inbound mesh keepalive is armed only while its
-  session is still wired and not shutting down.
+  own series-budget slot (including a null gauge supplier being rejected before
+  admission), and an inbound mesh keepalive is armed only while its session is
+  still wired, open and not shutting down.
 - **Object-storage bucket names**: buckets reject Windows device names and
   path characters that are invalid on common filesystems consistently on every
-  platform, in addition to traversal and reserved scratch names.
+  platform (including superscript/console device forms), in addition to
+  traversal and reserved scratch names.
 - **SQL quoting and CTE columns**: double-quoted runs follow a dialect
-  capability (MySQL double-quoted strings versus ANSI identifiers), and CTE
-  column lists split only on commas outside identifier quotes.
+  capability (MySQL double-quoted strings versus ANSI identifiers), and the
+  dialect-free `Sql` fragment profile keeps a MySQL double-quoted string when
+  it is the only balanced reading while preserving ANSI identifiers ending in
+  a backslash; CTE column lists split only on commas outside identifier quotes.
 - **Join domain validation scale**: each node's iterating-loop ancestor set is
   cached instead of being walked again for every ancestor pair, removing the
   cubic cost for deeply nested loops.
 - **JSON generic arrays and logging aliases**: a null generic-array target goes
   through the caller's `Coercer`, and JULEnhancer resolves the system-property
-  and environment band through `EnvKeys`, sharing F2 aliases and duplicate
-  detection with the config cascade.
+  and environment band through `EnvKeys`, honoring a custom
+  `freeway.env.prefix`, F2 aliases and duplicate detection with the config
+  cascade.
 
 ## [2.0.6] - 2026-12-19
 

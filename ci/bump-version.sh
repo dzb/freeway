@@ -9,4 +9,5 @@ if [ "$#" -ne 1 ] || [ -z "$1" ]; then
 fi
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-python3 "$root/ci/version_files.py" bump "$1" --root "$root"
+PYTHON="${PYTHON:-python3}"
+"$PYTHON" "$root/ci/version_files.py" bump "$1" --root "$root"

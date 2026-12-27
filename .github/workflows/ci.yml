@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to validate (for example 2.0.2); dispatch is a dry run'
+        description: 'Version to validate (for example 2.0.6); dispatch is a dry run'
         required: true
         type: string
 
@@ -111,8 +111,10 @@ jobs:
           echo "adapters on $EXT, this core is $CORE"
           if [ "$EXT" != "$CORE" ]; then
             echo "::warning::adapters are on $EXT while core is on $CORE — aligning the disposable checkout"
-            python3 ci/version_files.py align-ext "$CORE" --ext freeway-ext
           fi
+          # Always run: idempotent, and also catches a stale freeway.version
+          # property or child parent version when the root parent already matches.
+          python3 ci/version_files.py align-ext "$CORE" --ext freeway-ext
       - name: Build and test adapters
         run: mvn -B -ntp -f freeway-ext/pom.xml clean test
 
@@ -170,14 +172,20 @@ jobs:
         run: bash ci/install-jeno.sh
       - name: Resolve version
         id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ inputs.version }}"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            VERSION="$INPUT_VERSION"
           else
             VERSION="${GITHUB_REF_NAME#v}"
           fi
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release version: $VERSION" >&2
+            exit 1
+          fi
+          printf 'VERSION=%s\n' "$VERSION" >> "$GITHUB_ENV"
+          printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
       - name: Release gate
         run: ./ci/release-gate.sh "$VERSION"
       - name: Download the built Jeno repository
@@ -191,13 +199,13 @@ jobs:
           tar -czf "dist/freeway-repo-$VERSION.tar.gz" -C vendor .
           (cd dist && sha256sum "freeway-repo-$VERSION.tar.gz" > "freeway-repo-$VERSION.tar.gz.sha256")
       - name: Publish gh-pages (tag only)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: ./ci/publish-pages.sh "$VERSION"
       - name: Smoke-consume from Pages (tag only)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: ./ci/smoke-consume.sh "$VERSION"
       - name: Build release notes (tag only)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: |
           PAGES="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
           {
@@ -213,7 +221,7 @@ jobs:
             printf 'The Jeno repository is the primary release channel. Maven Central publishing is manual and is not part of CI; its bytes may differ from the Pages repository.\n'
           } > dist/release-notes.md
       - name: Create GitHub release (tag only)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
