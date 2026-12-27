@@ -5,17 +5,18 @@
 
 ## 1. The gap
 
-A managed binding currently owns an instance only after it is published into the
-container's caches. Construction can fail at three distinct points, and the
-framework has no cleanup contract for the first and third:
+A managed binding owns an instance only after construction has returned it.
+Construction can fail at the points below; the first three leave no
+container-visible instance, while the last two do and receive the teardown
+defined by this contract:
 
-| Failure point | Does an instance exist? | Container reference? | Current cleanup |
+| Failure point | Does an instance exist? | Container reference? | Cleanup contract |
 |---|---:|---:|---|
 | Constructor throws (`new`, `to(Class)`) | no | no | none — constructor's problem |
 | Provider throws before returning (`to(c -> ...)`) | depends on provider | no | none |
 | Provider returns null | no | no | none (fails with a clear error) |
-| Field injection (`@Inject`) throws after construction | yes (partially injected) | yes, locally | none — `materialize` does not destroy it |
-| `@PostConstruct` throws | yes (constructed and injected) | yes, locally | none — `materialize` does not destroy it |
+| Field injection (`@Inject`) throws after construction | yes (partially injected) | yes, locally | container runs `@PreDestroy` then `close` once; not published |
+| `@PostConstruct` throws | yes (constructed and injected) | yes, locally | container runs `@PreDestroy` then `close` once; not published |
 
 Dependencies realized during a failed attempt are **not** the failed instance's
 resources: they are cached singletons owned by their own bindings and receive
@@ -128,29 +129,32 @@ container can observe: **the instance returned by construction**.
 
 ## 4. Initialization-failure cleanup mechanics
 
-`BindingImpl.directInstance()` currently calls `materialize(created, this)`,
-which wraps `container.initialize(value, owner)`. The implementation change
-belongs here and is localized:
+Cleanup lives in `ContainerImpl.initialize(instance, owner)`, the shared path
+every realization and contribution factory already goes through.
+`BindingImpl.directInstance()` calls `container.initialize(...)`; there is no
+separate `materialize` / `destroyAfterFailedInitialize` wrapper.
 
-```java
-private T materialize(T value, BindingImpl<?> owner) {
-    try {
-        container.initialize(value, owner);
-        return value;
-    } catch (Exception ex) {
-        destroyAfterFailedInitialize(value, ex);
-        throw new RuntimeException("Unable to initialize " + type.getName(), ex);
-    }
-}
-```
+When field injection or `@PostConstruct` throws, `initialize`:
 
-`destroyAfterFailedInitialize` runs the lifecycle teardown once (identity-dedup
-against the realize scope's post-constructed record is not required for the
-instance itself, but the container must not publish it), invokes `@PreDestroy`
-then `AutoCloseable.close`, ignores nothing silently, and attaches cleanup
-exceptions suppressed to `ex`. Because the instance never enters `targetCache`,
-`Shutdown` will not see it later; a `Binder`/contribution factory path that uses
-`Container.initialize` directly gets the same wrapper through the shared helper.
+1. releases the contribution's initialization claim (if it was one) and marks
+   that contribution terminally failed, so a later deferred drain cannot
+   initialize or destroy it a second time;
+2. leaves an instance that is already a live singleton target alone — another
+   binding still owns it;
+3. otherwise calls `Shutdown.destroyFailedInitialization(instance, ex)` once,
+   which invokes `@PreDestroy` then `AutoCloseable.close` and attaches cleanup
+   failures as suppressed exceptions of `ex`;
+4. records the failed identity only while composition is still in progress.
+   `ContainerImpl.destroyCompositionFailure` re-snapshots constructed
+   contributions and realized singleton targets in bounded rounds, so a service
+   created by a cleanup callback is destroyed too. After successful composition
+   the identity set is cleared and a failed lazy or prototype realization is not
+   retained until `close()`.
+
+Because the failed instance never enters `targetCache`, `Shutdown` will not
+see it as a live target later. A contribution that failed initialization was
+also removed from the constructed-target list; its successful siblings remain
+owned normally.
 
 `Container.create(Class)` does not call `initialize`, so this path does not
 change its caller-owned contract.

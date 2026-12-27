@@ -29,8 +29,14 @@ Related record: [HTTP package boundaries audit](http-package-boundaries.md).
 
 ### 2.1 Parallel branch isolation and conflict timing
 
-**Status: pending verification.** Keep as a test-coverage item; no concrete
-defect has been confirmed in the current merge/conflict implementation.
+**Status: fixed for the fork-time snapshot.** Each branch now captures its
+write frame at fork time, so a sibling cannot observe a write committed later
+in another activation and a conflict is detected against that fork-time base.
+Regression test
+`inlineParallelSiblingConflictSeesForkTimeBaseAndIsolatedReads` in
+`FlowEngineTest`; a task that escapes its branch frame is refused by
+`FlowParallelContextTest`. Broader interleaving coverage remains useful as
+test coverage rather than an open defect.
 
 **Finding:** branch-local writes and conflict timing are the least obvious part
 of the PARALLEL model. The engine isolates branch writes through
@@ -57,7 +63,7 @@ fork/join, and an enclosing failure after a nested merge.
 **Status: fixed.** `FlowEngineDefault.loopRun` now reports every false outgoing
 link condition through `skipAhead`, matching `fanOut`, so a join downstream of a
 skipped loop link records the absent flow and can still activate; regression
-`flowLinkConditionReportsDeadPathToJoin` in `FlowEngineTest`.
+`loopLinkConditionReportsDeadPathToJoin` in `FlowEngineTest`.
 
 **Finding:** LOOP conditions can make a body path unreachable while the loop
 also resets join bookkeeping for its body. The audit flagged the interaction
@@ -105,7 +111,8 @@ loops sharing a branch); a nested loop repeating only one side is refused at
 graph construction. Regression tests
 `nestedLoopDeclarationOrderDoesNotChangeTheLoadVerdict` and
 `joinWhollyInsideInnerLoopRunsOncePerInnerIteration` in
-`JoinMarkerAtomicityTest`.
+`JoinMarkerAtomicityTest`. The ancestor-loop set is cached per node, guarded by
+`deeplyNestedLoopsDoNotMakeJoinDomainValidationCubic` in the same class.
 
 **Finding:** `JoinDomains` assigns join branches to an outermost loop domain,
 and LOOP execution tracks per-loop join stacks/resets. The audit flagged nested

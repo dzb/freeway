@@ -94,9 +94,10 @@ jobs:
       # reactor to this core's version before building: its project version,
       # parent version and freeway.version property all move together. This
       # keeps internal ext modules in the reactor while their core dependencies
-      # resolve to the build under review. What stays verified is the thing
-      # that matters — adapter sources against this core — without requiring
-      # both repositories to move in lockstep.
+      # resolve to the build under review. The version fields are rewritten by
+      # XML tag/property, never by a repository-wide string substitution. What
+      # stays verified is the thing that matters — adapter sources against
+      # this core — without requiring both repositories to move in lockstep.
       - name: Install core artifacts
         run: mvn -B -ntp -DskipTests -Dgpg.skip=true install
       - name: Check out adapters
@@ -110,8 +111,7 @@ jobs:
           echo "adapters on $EXT, this core is $CORE"
           if [ "$EXT" != "$CORE" ]; then
             echo "::warning::adapters are on $EXT while core is on $CORE — aligning the disposable checkout"
-            find freeway-ext -name pom.xml -print0 \
-              | xargs -0 sed -i "s|$EXT|$CORE|g"
+            python3 ci/version_files.py align-ext "$CORE" --ext freeway-ext
           fi
       - name: Build and test adapters
         run: mvn -B -ntp -f freeway-ext/pom.xml clean test

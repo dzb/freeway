@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and decides whether the failure is expected (a schema probe) or fatal; full
   SQL and stack remain available at DEBUG. This removes startup WARN noise from
   caller-handled probes such as duplicate-column checks.
+- **Release version bookkeeping**: `ci/bump-version.sh` updates the exact POM
+  project/parent versions, demo `freeway.version` properties, jeno.toml project
+  versions, internal cascade pins and README release markers; lockfiles remain
+  generated output and are checked by the gate. `ci/release-gate.sh` now
+  validates module POMs, pins, lockfiles, demo POMs, README markers and the IoC
+  SLF4J runtime declaration, and the CI ext alignment edits POM fields by tag
+  rather than by repository-wide string replacement.
+- **H2 build alignment**: the Maven test and demo H2 declarations now use
+  2.5.250, matching the Jeno manifest and lockfile.
 
 ### Fixed
 
@@ -37,6 +46,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DataIn` immediately instead of waiting through the per-stream 500ms linger
   serially; normal completed responses keep the bounded linger. The wire test
   helper now emits a standard 9-byte HTTP/2 frame header.
+- **HTTP/2 stream state and idle reads**: a HEADERS block on a skipped,
+  never-opened lower stream id is a connection error (`PROTOCOL_ERROR`), while
+  a previously opened closed stream still gets `RST_STREAM(STREAM_CLOSED)`.
+  Inbound activity is recorded as bytes arrive so the idle monitor cannot close
+  a connection while a frame is partially read.
+- **HTTP error responses**: a response or error response that failed before
+  commit is no longer replaced by an empty 200. The exchange remembers the
+  failed attempt; HTTP/1 closes and HTTP/2 resets an uncommitted stream, while
+  a handler that never attempted a response still gets the empty 200.
+- **IoC failed-startup cleanup**: composition failure now drains services
+  created by cleanup callbacks in bounded rounds, failed runtime realizations
+  are not retained until close, and a contribution that failed initialization
+  is terminally marked so it is neither retried nor destroyed twice.
+- **Cloud resilience and readiness**: admitted HALF_OPEN probes settle even on
+  caller-bounded timeouts, MemberHook runs readiness health checks outside the
+  registration lock and re-checks shutdown, `@Local Metrics` resolves the
+  built-in registry again, and local uploads use same-directory temp files
+  whose reserved namespace is hidden from `list()` and `find()`.
+- **SQL quoting and CTE columns**: double-quoted runs follow a dialect
+  capability (MySQL double-quoted strings versus ANSI identifiers), and CTE
+  column lists split only on commas outside identifier quotes.
+- **Join domain validation scale**: each node's iterating-loop ancestor set is
+  cached instead of being walked again for every ancestor pair, removing the
+  cubic cost for deeply nested loops.
+- **JSON generic arrays and logging aliases**: a null generic-array target goes
+  through the caller's `Coercer`, and JULEnhancer resolves the system-property
+  and environment band through `EnvKeys`, sharing F2 aliases and duplicate
+  detection with the config cascade.
 
 ## [2.0.6] - 2026-12-19
 

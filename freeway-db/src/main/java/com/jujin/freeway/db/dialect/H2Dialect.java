@@ -118,7 +118,7 @@ public final class H2Dialect implements Dialect {
     @Override
     public boolean supportsTransactionalDdl() {
         // H2 auto-commits DDL in every mode; a DDL statement cannot be rolled
-        // back with the surrounding transaction (verified on H2 2.4.240).
+        // back with the surrounding transaction (verified on H2 2.5.250).
         return false;
     }
 

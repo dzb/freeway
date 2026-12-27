@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Fail unless the POM, every module manifest and the release notes agree on one
-# non-snapshot version. Prints every mismatch instead of only the first.
+# Fail unless the POMs, module manifests, lockfiles, demos, README markers and
+# release notes agree on one non-snapshot version. Prints every mismatch
+# instead of only the first.
 set -euo pipefail
 
 if [ "$#" -ne 1 ] || [ -z "$1" ]; then
@@ -11,26 +12,33 @@ version=$1
 root=$(cd "$(dirname "$0")/.." && pwd)
 status=0
 
-pom_version=$(grep -m1 '<version>' "$root/pom.xml" \
-    | sed -E 's|.*<version>([^<]+)</version>.*|\1|')
-if [ "$pom_version" != "$version" ] || [[ "$pom_version" == *-SNAPSHOT ]]; then
-    echo "pom.xml: expected $version, found $pom_version" >&2
+if [[ "$version" == *-SNAPSHOT ]]; then
+    echo "release version must not be a snapshot: $version" >&2
+    status=1
+fi
+
+if ! python3 "$root/ci/version_files.py" check "$version" --root "$root"; then
     status=1
 fi
 
 for manifest in "$root"/*/jeno.toml; do
     module=$(basename "$(dirname "$manifest")")
-    module_version=$(grep -m1 '^version[[:space:]]*=' "$manifest" \
-        | sed -E 's|.*"([^"]+)".*|\1|')
-    if [ "$module_version" != "$version" ]; then
-        echo "$module/jeno.toml: expected $version, found $module_version" >&2
-        status=1
-    fi
     if grep -q '^\[deps\.cascade\]' "$manifest"; then
         echo "$module/jeno.toml: retired [deps.cascade] syntax; use [deps] with '<repo>:<version>'" >&2
         status=1
     fi
 done
+
+# The IoC module uses SLF4J directly; keep that runtime dependency declared in
+# both build manifests so the Maven compatibility build and Jeno cannot drift.
+if ! grep -q '"org.slf4j:slf4j-api"' "$root/freeway-ioc/jeno.toml"; then
+    echo "freeway-ioc/jeno.toml: missing direct org.slf4j:slf4j-api dependency" >&2
+    status=1
+fi
+if ! grep -q '<artifactId>slf4j-api</artifactId>' "$root/freeway-ioc/pom.xml"; then
+    echo "freeway-ioc/pom.xml: missing direct slf4j-api dependency" >&2
+    status=1
+fi
 
 notes="$root/docs/releases/release-notes-$version.md"
 if [ ! -f "$notes" ]; then
