@@ -126,6 +126,25 @@ class SqlTest {
     }
 
     @Test
+    void mysqlDoubleQuotedFragmentKeepsBackslashEscapesAndEmbeddedPlaceholders() {
+        Sql q = Sql.select("*").from("t")
+            .where("label = \"a?\\\":b\" and id = ?", 7);
+        assertEquals(
+            "SELECT * FROM t WHERE label = \"a?\\\":b\" and id = ?",
+            q.toSql(new MySqlDialect()));
+        assertArrayEquals(new Object[]{7}, q.args());
+    }
+
+    @Test
+    void ansiDoubleQuotedFragmentWithTrailingBackslashIsStillNormalized() {
+        Sql q = Sql.select("*").from("t").where("\"trailing\\\" = ?", 1);
+        assertEquals(
+            "SELECT * FROM t WHERE \"trailing\\\" = ?",
+            q.toSql(new PostgresDialect()));
+        assertArrayEquals(new Object[]{1}, q.args());
+    }
+
+    @Test
     void dialectRenderingAlsoRejectsUnfinishedJoin() {
         Sql q = Sql.select("a.id").from("accounts a").leftJoin("labels l");
         assertThrows(IllegalStateException.class, () -> q.toSql(new H2Dialect()));

@@ -9,6 +9,10 @@ import java.util.Optional;
  * Object storage (synchronous API, virtual-thread friendly — follows the
  * {@code Database}/{@code Pool} pattern). Optional capability, decoupled from
  * the discovery/rpc/config/observe/resilience chain.
+ *
+ * <p>Backends may reserve backend-private key names. The local filesystem
+ * backend documents its reserved upload leaf namespace in
+ * {@link ObjectStorageDefault}.
  */
 public interface ObjectStorage {
 

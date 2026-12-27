@@ -3,6 +3,8 @@ package com.jujin.freeway.commons.util;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.function.Function;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -72,5 +74,29 @@ class EnvKeysTest {
         System.setProperty("freeway.probe", "   ");
         assertNull(EnvKeys.bootstrap("freeway.probe"),
             "blank counts as unset");
+    }
+
+    @Test
+    void ordinaryLookupUsesConfiguredPrefixAndF2Aliases() {
+        Function<String, String> custom = name -> switch (name) {
+            case "APP_FREEWAY_LOG_LEVEL" -> " debug ";
+            case "APP_COM_MYAPP_LEVEL" -> "warn";
+            case "F2_LOG_FORMAT" -> "json";
+            default -> null;
+        };
+        assertEquals("debug", EnvKeys.lookup("freeway.log.level", "APP_", custom),
+            "a custom prefix wraps the full freeway key");
+        assertEquals("warn", EnvKeys.lookup("com.myapp.level", "APP_", custom),
+            "a per-logger key follows the same custom prefix");
+        assertEquals("json", EnvKeys.lookup("freeway.log.format", "APP_", custom),
+            "F2_ aliases remain available under a custom prefix");
+
+        Function<String, String> collision = name -> switch (name) {
+            case "APP_FREEWAY_LOG_LEVEL" -> "canonical";
+            case "F2_LOG_LEVEL" -> "alias";
+            default -> null;
+        };
+        assertThrows(IllegalArgumentException.class,
+            () -> EnvKeys.lookup("freeway.log.level", "APP_", collision));
     }
 }

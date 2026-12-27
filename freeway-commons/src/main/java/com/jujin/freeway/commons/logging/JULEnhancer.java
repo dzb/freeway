@@ -263,12 +263,10 @@ final class JULEnhancer {
      *  they share the env mapping with {@link #readProperty} but consult no
      *  {@link LogConfigSource}. */
     static String sysOrEnv(String key) {
-        // The same bootstrap band as the config cascade: canonical system
-        // property, then f2./F2. property aliases, then the canonical and
-        // F2_/f2_ environment aliases under the configured prefix. Reusing
-        // EnvKeys here keeps collision detection and alias support identical
-        // to every other reader of Freeway keys.
-        return EnvKeys.bootstrap(key);
+        // Ordinary config lookup: system properties keep their canonical and
+        // f2./F2. aliases, while the environment spelling follows the
+        // configured freeway.env.prefix (a bootstrap key cannot do that).
+        return EnvKeys.lookup(key);
     }
 
     /**
@@ -289,7 +287,7 @@ final class JULEnhancer {
         //      f2./F2. aliases, then canonical env plus F2_/f2_ aliases under
         //      the configured prefix (per-logger keys like com.myapp.level map
         //      to COM_MYAPP_LEVEL). Blank counts as unset.
-        String bandVal = EnvKeys.bootstrap(key);
+        String bandVal = EnvKeys.lookup(key);
         if (bandVal != null) {
             return bandVal;
         }

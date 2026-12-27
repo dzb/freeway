@@ -3,6 +3,7 @@ package com.jujin.freeway.commons.util;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Function;
 
 /**
  * The environment-variable spelling of config keys, and the resolution of the
@@ -155,6 +156,27 @@ public final class EnvKeys {
         return firstEnvironmentVariable(key);
     }
 
+    /**
+     * Resolves an ordinary configuration key: the canonical or {@code f2}
+     * system property first, then the environment variable under the
+     * configured {@link #prefix()}, including {@code F2_}/{@code f2_} aliases.
+     * Blank counts as unset and the value is stripped; a canonical/alias
+     * collision in one channel fails. Unlike {@link #bootstrap(String)}, the
+     * environment spelling honors {@code freeway.env.prefix}: bootstrap keys
+     * configure that prefix and therefore cannot read through it.
+     */
+    public static String lookup(String key) {
+        return lookup(key, prefix(), System::getenv);
+    }
+
+    static String lookup(String key, String prefix, Function<String, String> env) {
+        String property = firstSystemProperty(key);
+        if (property != null) {
+            return property;
+        }
+        return firstEnvironmentVariable(key, prefix, env);
+    }
+
     private static String firstSystemProperty(String key) {
         String selected = null;
         String selectedName = null;
@@ -173,10 +195,15 @@ public final class EnvKeys {
     }
 
     private static String firstEnvironmentVariable(String key) {
+        return firstEnvironmentVariable(key, DEFAULT_PREFIX, System::getenv);
+    }
+
+    private static String firstEnvironmentVariable(
+            String key, String prefix, Function<String, String> env) {
         String selected = null;
         String selectedName = null;
-        for (String name : environmentNames(key)) {
-            String value = System.getenv(name);
+        for (String name : environmentNames(key, prefix)) {
+            String value = env.apply(name);
             if (value == null || value.isBlank()) {
                 continue;
             }
@@ -201,8 +228,12 @@ public final class EnvKeys {
     }
 
     private static List<String> environmentNames(String key) {
+        return environmentNames(key, DEFAULT_PREFIX);
+    }
+
+    private static List<String> environmentNames(String key, String prefix) {
         List<String> names = new ArrayList<>();
-        names.add(name(key));
+        names.add(name(prefix, key));
         String suffix = frameworkSuffix(key);
         if (suffix != null) {
             String upper = suffix.toUpperCase(Locale.ROOT).replace('.', '_');

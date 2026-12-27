@@ -97,6 +97,35 @@ public final class SqlTextParser {
             40101
         );
 
+        /** MySQL's default double-quoted string form, used only by the
+         *  dialect-free fragment normalizer when ANSI double quotes do not
+         *  balance. */
+        private static final LexerConfig MYSQL_DOUBLE_QUOTES = new LexerConfig(
+            "\"`",
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            true,
+            40101
+        );
+
+        /**
+         * The dialect-free profile for a SQL builder fragment. ANSI identifier
+         * quoting is the default; when a fragment's double quotes balance only
+         * under MySQL's backslash-escaped string form, that form is used so a
+         * valid MySQL string like {@code "a\":b"} keeps its embedded
+         * colon/question mark instead of being split as SQL.
+         */
+        static LexerConfig forFragment(String sql) {
+            boolean ansiBalanced = doubleQuotesBalanced(sql, false);
+            boolean mysqlBalanced = doubleQuotesBalanced(sql, true);
+            return mysqlBalanced && !ansiBalanced ? MYSQL_DOUBLE_QUOTES : SUPERSET;
+        }
+
         /**
          * The character that closes the identifier quote {@code open} opened, or
          * {@code 0} when {@code open} opens none. The dialect-free answer
@@ -560,11 +589,10 @@ public final class SqlTextParser {
                     out.append(' ');
                 }
                 out.append(sql, contentStart, close);
-                boolean contentEndsNonSpace = contentStart < close
-                    && !Character.isWhitespace(sql.charAt(close - 1));
                 boolean nextStartsNonSpace = close + 2 < len
                     && !Character.isWhitespace(sql.charAt(close + 2));
-                if (contentEndsNonSpace && nextStartsNonSpace) {
+                if (nextStartsNonSpace && !out.isEmpty()
+                        && !Character.isWhitespace(out.charAt(out.length() - 1))) {
                     out.append(' ');
                 }
                 i = close < len ? close + 2 : len;
@@ -698,6 +726,21 @@ public final class SqlTextParser {
         char quote,
         boolean backslashEscapes
     ) {
+        int end = quotedEnd(sql, start, quote, backslashEscapes);
+        return end < 0 ? sql.length() : end;
+    }
+
+    /**
+     * End index just past the closing quote, or {@code -1} when the run is
+     * unterminated. Used by the fragment profile to choose between ANSI and
+     * MySQL double-quote semantics.
+     */
+    private static int quotedEnd(
+        String sql,
+        int start,
+        char quote,
+        boolean backslashEscapes
+    ) {
         int i = start + 1;
         int len = sql.length();
         while (i < len) {
@@ -711,11 +754,63 @@ public final class SqlTextParser {
                 if (i < len && sql.charAt(i) == quote) {
                     i++;
                 } else {
-                    break;
+                    return i;
                 }
             }
         }
-        return i;
+        return -1;
+    }
+
+    /**
+     * Whether every double-quoted run in the text closes under the chosen
+     * escape rule. Other quote forms and comments are skipped with SUPERSET so
+     * a double quote inside them is not counted.
+     */
+    private static boolean doubleQuotesBalanced(String sql, boolean backslashEscapes) {
+        int len = sql.length();
+        int i = 0;
+        while (i < len) {
+            char c = sql.charAt(i);
+            int after = skipCommentish(sql, i, LexerConfig.SUPERSET);
+            if (after > i) {
+                i = after;
+                continue;
+            }
+            if (c == '\'') {
+                i = skipQuoted(sql, i, '\'', true);
+                continue;
+            }
+            if (c == '`') {
+                i = skipQuoted(sql, i, '`', false);
+                continue;
+            }
+            if (c == '[') {
+                i = skipBracketQuote(sql, i);
+                continue;
+            }
+            if ((c == 'E' || c == 'e') && i + 1 < len
+                    && sql.charAt(i + 1) == '\'' && LexerConfig.SUPERSET.escapeStringPrefix()) {
+                i = skipEscapeString(sql, i);
+                continue;
+            }
+            if (c == '$' && LexerConfig.SUPERSET.dollarQuoting()) {
+                int afterDollar = skipDollarQuote(sql, i);
+                if (afterDollar > i) {
+                    i = afterDollar;
+                    continue;
+                }
+            }
+            if (c == '"') {
+                int end = quotedEnd(sql, i, '"', backslashEscapes);
+                if (end < 0) {
+                    return false;
+                }
+                i = end;
+                continue;
+            }
+            i++;
+        }
+        return true;
     }
 
     private static int skipLineComment(String sql, int start) {

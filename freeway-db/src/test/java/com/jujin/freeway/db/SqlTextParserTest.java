@@ -568,6 +568,14 @@ class SqlTextParserTest {
     }
 
     @Test
+    void mysqlEmptyExecutableCommentStillSeparatesTokens() {
+        assertEquals(List.of("SELECT FROM t"),
+            SqlTextParser.splitStatements("SELECT/*!40101*/FROM t", new MySqlDialect()));
+        assertEquals(List.of("SELECT FROM t"),
+            SqlTextParser.splitStatements("SELECT/*!40101 */FROM t", new MySqlDialect()));
+    }
+
+    @Test
     void mysqlExecutableCommentHonorsTheServerVersion() {
         String sql = "select/*!80000 1; */2";
         assertEquals(List.of("select 2"),

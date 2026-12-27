@@ -1364,7 +1364,7 @@ public final class Sql {
                         + "' in normalized SQL fragment: " + fragment);
             }
         }
-        SqlTextParser.scan(fragment, SqlTextParser.LexerConfig.SUPERSET, new Renderer());
+        SqlTextParser.scan(fragment, SqlTextParser.LexerConfig.forFragment(fragment), new Renderer());
         return out.toString();
     }
 
@@ -1410,8 +1410,10 @@ public final class Sql {
      * placeholders inside them are not mistaken for parameters. A named
      * parameter repeated within the same fragment reuses its first value.
      *
-     * <p>Fragments are normalized with the lenient {@link SqlTextParser.LexerConfig#SUPERSET}
-     * profile (no database is bound at build time); execution re-parses the
+     * <p>Fragments are normalized with the lenient fragment profile (no
+     * database is bound at build time): ANSI double-quote identifiers are the
+     * default, while a fragment whose double quotes close only under MySQL's
+     * backslash-escaped string form keeps that form. Execution re-parses the
      * result against the target database's dialect.
      *
      * <p>{@code #} is treated as a line comment (MySQL semantics, with the
@@ -1462,7 +1464,7 @@ public final class Sql {
             }
         }
         Normalizer normalizer = new Normalizer();
-        SqlTextParser.scan(fragment, SqlTextParser.LexerConfig.SUPERSET, normalizer);
+        SqlTextParser.scan(fragment, SqlTextParser.LexerConfig.forFragment(fragment), normalizer);
 
         if (normalizer.vi < values.length) {
             throw new SqlException(

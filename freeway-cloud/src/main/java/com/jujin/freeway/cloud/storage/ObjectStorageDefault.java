@@ -38,6 +38,12 @@ import org.slf4j.LoggerFactory;
  * {@link com.jujin.freeway.cloud.storage.ObjectDeletedEvent}) are emitted via
  * the optional {@code event} consumer — the deleted event only when an
  * object was actually removed.
+ *
+ * <p>Upload scratch files are named {@code .freeway-upload-*.tmp} in the
+ * target's own directory. That leaf namespace is reserved: {@link #put}
+ * refuses it and {@link #find}, {@link #list} and {@link #delete} ignore it.
+ * Crash-leftover scratch files are not reclaimed automatically; an operator
+ * can remove files matching that pattern from the bucket directory.
  */
 public final class ObjectStorageDefault implements ObjectStorage {
 
@@ -47,9 +53,10 @@ public final class ObjectStorageDefault implements ObjectStorage {
     private static final String UPLOAD_TEMP_SUFFIX = ".tmp";
     /** Windows device names that cannot be directory names on every platform. */
     private static final Set<String> WINDOWS_DEVICE_NAMES = Set.of(
-        "CON", "PRN", "AUX", "NUL",
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9");
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³");
 
     private final Path root;
     private final Consumer<Object> events;
@@ -103,6 +110,10 @@ public final class ObjectStorageDefault implements ObjectStorage {
         java.util.Objects.requireNonNull(data, "data");
         String safeBucket = requireBucket(bucket);
         Path relative = requireKey(key);
+        if (isUploadTemp(relative)) {
+            throw new StorageException(
+                "key uses the reserved upload temp namespace: " + bucket + "/" + key);
+        }
         try {
             Path bucketReal = ensureBucket(safeBucket);
             // Validate every existing ancestor before creating a missing one:
@@ -123,10 +134,6 @@ public final class ObjectStorageDefault implements ObjectStorage {
                     "Path escapes storage bucket: " + bucket + "/" + key);
             }
             Path target = parentReal.resolve(fileName).normalize();
-            if (isUploadTemp(target)) {
-                throw new StorageException(
-                    "key uses the reserved upload temp namespace: " + bucket + "/" + key);
-            }
             // Write-then-rename in the target's own directory: the temp file is
             // on the same filesystem as the target even when a bucket or a
             // nested directory is a mount point, so the final ATOMIC_MOVE is a

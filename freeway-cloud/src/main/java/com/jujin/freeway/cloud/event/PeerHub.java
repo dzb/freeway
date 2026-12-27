@@ -385,6 +385,10 @@ public final class PeerHub implements WebSocketEndpoint {
             if (shuttingDown || !wired) {
                 return;
             }
+            PeerConnection currentConnection = connection;
+            if (currentConnection == null || currentConnection.isClosed()) {
+                return;
+            }
             long interval = keepaliveMs;
             java.util.concurrent.ScheduledExecutorService current = scheduler;
             if (interval <= 0 || current == null) {
@@ -413,7 +417,8 @@ public final class PeerHub implements WebSocketEndpoint {
                 },
                 interval, MeshKeepalive.timeoutFor(interval), PING_PAYLOAD);
             synchronized (this) {
-                if (shuttingDown || !wired || scheduler == null) {
+                if (shuttingDown || !wired || scheduler == null
+                        || connection == null || connection.isClosed()) {
                     return;
                 }
                 keepalive = probe;
@@ -497,11 +502,6 @@ public final class PeerHub implements WebSocketEndpoint {
         @Override
         public void onClose(int code, String reason, boolean remote) throws java.io.IOException {
             serverSessions.remove(this);
-            MeshKeepalive probe = keepalive;
-            if (probe != null) {
-                probe.close();
-                keepalive = null;
-            }
             if (connection != null) {
                 unregister(connection);
                 // Closing is what stops the connection's sender thread and
@@ -510,6 +510,14 @@ public final class PeerHub implements WebSocketEndpoint {
                 connection.close();
                 LOG.info("Peer disconnected: {} (code={}, remote={})",
                     connection.remoteOrigin(), code, remote);
+            }
+            MeshKeepalive probe;
+            synchronized (this) {
+                probe = keepalive;
+                keepalive = null;
+            }
+            if (probe != null) {
+                probe.close();
             }
         }
 

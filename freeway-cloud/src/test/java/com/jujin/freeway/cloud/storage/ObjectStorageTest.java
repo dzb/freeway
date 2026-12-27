@@ -102,8 +102,8 @@ class ObjectStorageTest {
                 "a completed upload leaves no temp file beside the target");
         }
 
-        // A crash-leftover temp file is internal state: listing and lookup
-        // must not expose it, and the reserved leaf name cannot be written.
+        // A crash-leftover temp file is internal state: listing, lookup and
+        // deletion must not expose it, and the reserved leaf cannot be written.
         Path stale = bucket.resolve(".freeway-upload-leftover.tmp");
         Files.writeString(stale, "partial");
         assertFalse(storage.list("assets", "").stream()
@@ -114,7 +114,8 @@ class ObjectStorageTest {
         assertThrows(StorageException.class,
             () -> storage.put("assets", ".freeway-upload-new.tmp", new byte[]{1}, null),
             "the upload temp namespace is reserved");
-        assertTrue(Files.exists(stale), "the internal temp file is left for its own cleanup");
+        storage.delete("assets", ".freeway-upload-leftover.tmp");
+        assertTrue(Files.exists(stale), "delete() ignores the internal temp namespace");
         assertThrows(StorageException.class,
             () -> storage.put(".freeway-uploads", "x", new byte[]{1}, null));
     }
@@ -282,6 +283,7 @@ class ObjectStorageTest {
         ObjectStorageDefault storage = new ObjectStorageDefault(dir);
         for (String bucket : List.of(
                 "CON", "nul", "COM1", "lpt9", "CON.txt",
+                "COM¹", "LPT³", "CONIN$", "CONOUT$",
                 "bad:name", "bad?name", "bad*name", "bad|name", "bad<name", "bad>name",
                 "bad\"name", "bad\u0001name")) {
             assertThrows(StorageException.class,
