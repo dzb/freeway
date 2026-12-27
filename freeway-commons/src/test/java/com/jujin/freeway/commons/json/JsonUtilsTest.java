@@ -45,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -1124,6 +1125,24 @@ class JsonUtilsTest {
     void dateLeafRoundTrips() {
         Date date = Date.from(Instant.parse("2024-02-29T12:34:56.789Z"));
         assertEquals(date, JsonUtils.coerce(JsonUtils.parse(JsonUtils.toJson(date)), Date.class));
+    }
+
+    @Test
+    void nullGenericArrayUsesCallerSuppliedCoercer() {
+        Type type = new TypeRef<List<String>[]>() {}.type();
+        List<String>[] replacement = new List[]{List.of("fallback")};
+        Coercer custom = new Coercer() {
+            @Override
+            public <T> T coerce(Object input, Class<T> targetType) {
+                if (input == null && targetType == List[].class) {
+                    return targetType.cast(replacement);
+                }
+                return FALLBACK_COERCER.coerce(input, targetType);
+            }
+        };
+
+        assertSame(replacement, JsonUtils.coerce(null, type, custom),
+            "a null generic array must go through the caller's coercer like every other target type");
     }
 
     private abstract static class TypeRef<T> {

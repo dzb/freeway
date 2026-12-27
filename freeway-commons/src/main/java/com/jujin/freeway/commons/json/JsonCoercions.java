@@ -345,7 +345,7 @@ final class JsonCoercions {
     ) {
         Object plain = normalize(value);
         if (plain == null) {
-            return null;
+            return coercer.coerce(null, Types.rawClass(arrayType));
         }
         if (!(plain instanceof JsonArray array)) {
             throw new IllegalArgumentException(

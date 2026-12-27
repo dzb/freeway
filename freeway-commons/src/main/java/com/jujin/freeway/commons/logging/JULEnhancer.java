@@ -263,27 +263,12 @@ final class JULEnhancer {
      *  they share the env mapping with {@link #readProperty} but consult no
      *  {@link LogConfigSource}. */
     static String sysOrEnv(String key) {
-        String prop = System.getProperty(key);
-        return prop != null ? prop : envValue(key);
-    }
-
-    /** Canonical env spelling plus the DEFAULT-prefix F2_/f2_ aliases. */
-    private static String envValue(String key) {
-        String canonical = System.getenv(envKeyFor(key));
-        if (canonical != null) {
-            return canonical;
-        }
-        if (!EnvKeys.DEFAULT_PREFIX.equals(EnvKeys.prefix())
-                || !key.startsWith("freeway.")) {
-            return null;
-        }
-        String suffix = key.substring("freeway.".length())
-            .toUpperCase(Locale.ROOT).replace('.', '_');
-        String upper = System.getenv(EnvKeys.ALIAS_PREFIX + suffix);
-        if (upper != null) {
-            return upper;
-        }
-        return System.getenv(EnvKeys.LOWER_ALIAS_PREFIX + suffix);
+        // The same bootstrap band as the config cascade: canonical system
+        // property, then f2./F2. property aliases, then the canonical and
+        // F2_/f2_ environment aliases under the configured prefix. Reusing
+        // EnvKeys here keeps collision detection and alias support identical
+        // to every other reader of Freeway keys.
+        return EnvKeys.bootstrap(key);
     }
 
     /**
@@ -300,19 +285,13 @@ final class JULEnhancer {
     private static String readProperty(
         Properties fileConfig, String key, String defaultValue
     ) {
-        // 1. System property
-        String sysVal = System.getProperty(key);
-        if (sysVal != null) {
-            String stripped = sysVal.strip();
-            if (!stripped.isEmpty()) return stripped;
-        }
-        // 2. Environment variable (freeway.log.level → FREEWAY_LOG_LEVEL,
-        //    or APP_FREEWAY_LOG_LEVEL under a custom prefix; per-logger keys
-        //    like com.myapp.level → COM_MYAPP_LEVEL)
-        String envVal = envValue(key);
-        if (envVal != null) {
-            String stripped = envVal.strip();
-            if (!stripped.isEmpty()) return stripped;
+        // 1-2. The -D/env band, resolved by EnvKeys: canonical property plus
+        //      f2./F2. aliases, then canonical env plus F2_/f2_ aliases under
+        //      the configured prefix (per-logger keys like com.myapp.level map
+        //      to COM_MYAPP_LEVEL). Blank counts as unset.
+        String bandVal = EnvKeys.bootstrap(key);
+        if (bandVal != null) {
+            return bandVal;
         }
         // 3. File homes (dedicated file > app files) — one merged map; the
         //    put order in loadLogConfig ranks them.

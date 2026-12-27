@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JULEnhancerTest {
@@ -57,6 +58,41 @@ class JULEnhancerTest {
             } else {
                 System.setProperty("freeway.env.prefix", prev);
             }
+        }
+    }
+
+    @Test
+    void sysOrEnvUsesTheSharedF2PropertyAliases() {
+        String canonical = System.getProperty("freeway.log.color");
+        String lower = System.getProperty("f2.log.color");
+        String upper = System.getProperty("F2.log.color");
+        try {
+            System.clearProperty("freeway.log.color");
+            System.clearProperty("f2.log.color");
+            System.clearProperty("F2.log.color");
+
+            System.setProperty("f2.log.color", "always");
+            assertEquals("always", JULEnhancer.sysOrEnv("freeway.log.color"));
+            System.clearProperty("f2.log.color");
+            System.setProperty("F2.log.color", "never");
+            assertEquals("never", JULEnhancer.sysOrEnv("freeway.log.color"));
+
+            System.setProperty("freeway.log.color", "canonical");
+            assertThrows(IllegalArgumentException.class,
+                () -> JULEnhancer.sysOrEnv("freeway.log.color"),
+                "canonical and alias properties in one channel are a duplicate, as in EnvKeys");
+        } finally {
+            restore("freeway.log.color", canonical);
+            restore("f2.log.color", lower);
+            restore("F2.log.color", upper);
+        }
+    }
+
+    private static void restore(String key, String value) {
+        if (value == null) {
+            System.clearProperty(key);
+        } else {
+            System.setProperty(key, value);
         }
     }
 
