@@ -124,6 +124,7 @@ final class JoinDomains {
      * that graph, 38 ms on the 5 000-node one, and flat in the number of loops.
      */
     private static Domains domains(Graph graph) {
+        Map<String, List<Node>> loopCache = new HashMap<>();
         Set<String> branches = new HashSet<>();
         for (Node node : graph.nodes().values()) {
             if (node.type() != NodeType.INCLUSIVE && node.type() != NodeType.PARALLEL) continue;
@@ -135,7 +136,7 @@ final class JoinDomains {
 
         Map<String, List<String>> owners = new HashMap<>();
         for (String branch : branches) {
-            List<Node> loops = loopsReaching(graph, branch);
+            List<Node> loops = loopsReaching(graph, branch, loopCache);
             if (loops.isEmpty()) continue;
             // Deterministic, and deliberately not declaration order: the loop
             // id is what the message names, so ties cannot reach the verdict.
@@ -152,7 +153,8 @@ final class JoinDomains {
                     String right = owning.get(j);
                     // Nested either way is one chain; two independent loops
                     // repeating the same node have no single domain.
-                    if (!reachesLoop(graph, left, right) && !reachesLoop(graph, right, left)) {
+                    if (!reachesLoop(graph, left, right, loopCache)
+                            && !reachesLoop(graph, right, left, loopCache)) {
                         ambiguous.add(entry.getKey());
                     }
                 }
@@ -162,8 +164,9 @@ final class JoinDomains {
     }
 
     /** Whether {@code ancestor}'s body contains the loop {@code nodeId}. */
-    private static boolean reachesLoop(Graph graph, String ancestor, String nodeId) {
-        return loopsReaching(graph, nodeId).stream()
+    private static boolean reachesLoop(Graph graph, String ancestor, String nodeId,
+                                       Map<String, List<Node>> loopCache) {
+        return loopsReaching(graph, nodeId, loopCache).stream()
             .anyMatch(loop -> loop.id().equals(ancestor));
     }
 
@@ -173,7 +176,12 @@ final class JoinDomains {
      * <em>is</em> a loop, since {@code loopRun} walks a loop's successors once per
      * item and a join that branches straight off the loop node is inside it.
      */
-    private static List<Node> loopsReaching(Graph graph, String nodeId) {
+    private static List<Node> loopsReaching(Graph graph, String nodeId,
+                                             Map<String, List<Node>> loopCache) {
+        List<Node> cached = loopCache.get(nodeId);
+        if (cached != null) {
+            return cached;
+        }
         List<Node> loops = new ArrayList<>();
         Set<String> visited = new HashSet<>();
         Deque<Node> pending = new ArrayDeque<>();
@@ -193,6 +201,7 @@ final class JoinDomains {
                 pending.push(link.prevNode());
             }
         }
+        loopCache.put(nodeId, loops);
         return loops;
     }
 

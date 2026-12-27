@@ -1,6 +1,7 @@
 package com.jujin.freeway.flow;
 
 import java.util.ArrayList;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -167,6 +169,35 @@ class JoinMarkerAtomicityTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void deeplyNestedLoopsDoNotMakeJoinDomainValidationCubic() {
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> deepLoopChain(600),
+            "join domain validation must reuse each node's loop ancestors instead of "
+                + "walking them again for every ancestor pair");
+    }
+
+    /** A chain of nested iterating loops feeding two branches of one join. */
+    private static Graph deepLoopChain(int depth) {
+        return GraphSpec.create("nesteddomains", spec -> {
+            spec.entry("s");
+            spec.addStart("s").linkTo("l0");
+            for (int i = 0; i < depth; i++) {
+                var loop = spec.addLoop("l" + i)
+                    .putMetadata("$for", "i")
+                    .putMetadata("$in", List.of(1))
+                    .task("@dummy");
+                loop.linkTo(i + 1 < depth ? "l" + (i + 1) : "fork");
+            }
+            var fork = spec.addParallel("fork").task("@noop");
+            fork.linkTo("a");
+            fork.linkTo("b");
+            spec.addActivity("a").task("@dummy").linkTo("j");
+            spec.addActivity("b").task("@dummy").linkTo("j");
+            spec.addInclusive("j").task("@dummy").linkTo("e");
+            spec.addEnd("e");
+        }).create();
     }
 
     /**
