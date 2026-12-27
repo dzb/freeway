@@ -55,6 +55,12 @@ public final class HttpExchangeSupport implements HttpExchange {
 
     private volatile long maxBodySize;
     private int responseStatus = 200;
+    /**
+     * Set when a response write failed before the transport committed. A later
+     * error mapping may still commit a fresh response; if none does, the
+     * exchange must end as a failure rather than be replaced by an empty 200.
+     */
+    private boolean responseWriteFailed;
 
     private LimitedInputStream limitedBody;
     private byte[] cachedBody;
@@ -461,6 +467,7 @@ public final class HttpExchangeSupport implements HttpExchange {
     /** Drops a prepared response only when the transport has not written it. */
     private void resetIfUncommitted() {
         if (!transport.isCommitted()) {
+            responseWriteFailed = true;
             // Keep the tracing id: it belongs to the exchange, not to the
             // response that failed to materialize. Everything else on the
             // prepared head is the failed attempt's state.
@@ -471,6 +478,11 @@ public final class HttpExchangeSupport implements HttpExchange {
                 responseHeaders.set("X-Request-Id", requestId);
             }
         }
+    }
+
+    /** True when a response attempt failed before anything reached the wire. */
+    boolean responseWriteFailed() {
+        return responseWriteFailed;
     }
 
     @Override

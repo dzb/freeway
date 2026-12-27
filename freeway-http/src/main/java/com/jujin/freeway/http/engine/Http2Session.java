@@ -270,7 +270,15 @@ final class Http2Session {
             // stream-level catch below would otherwise reset it.
             HttpSession.echoRequestId(context);
             ctx.executeRequest(context);
-            stream.close();
+            if (context.isCommitted()) {
+                stream.close();
+            } else {
+                // No response reached the wire. HttpServer owns the explicit
+                // empty-200 fallback for a handler that never answered; if the
+                // stream is still uncommitted here, a response attempt failed.
+                // Resetting is honest; synthesizing :status 200 would not be.
+                stream.abortResponse(Http2ErrorCode.INTERNAL_ERROR);
+            }
         } catch (InvalidRequestException e) {
             LOG.debug("HTTP/2 malformed request: {}", e.getMessage());
             try {

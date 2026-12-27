@@ -1740,6 +1740,162 @@ class Http2ProtocolTest {
         }
     }
 
+    @Test
+    void h2cHeadersOnSkippedLowerStreamIdIsAConnectionError() throws Exception {
+        var server = HttpServer.create(TestHttp.engine(), TestServerConfig.loopback(),
+            HttpPipeline.of(Route.get("/", ctx -> ctx.sendText(200, "ok"))));
+        server.start();
+        try (var socket = new Socket("127.0.0.1", server.port())) {
+            socket.setSoTimeout(5000);
+            var out = socket.getOutputStream();
+            var in = socket.getInputStream();
+            out.write(PREFACE_BYTES);
+            out.flush();
+            consumeSettings(in);
+
+            byte[] getRoot = {
+                (byte) 0x82, (byte) 0x84, (byte) 0x86, 0x41, 0x09,
+                'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't'
+            };
+            // Opening stream 5 while 1 and 3 were never used implicitly closes
+            // both. Opening one of those skipped ids is a new stream with an
+            // unexpected identifier, which is a connection error.
+            writeFrame(out, getRoot.length, 0x1, 0x5, 5, getRoot);
+            assertTrue(waitForStatus200(in, 5, 5000), "stream 5 must respond");
+            writeFrame(out, getRoot.length, 0x1, 0x5, 1, getRoot);
+
+            int errorCode = -1;
+            byte[] header = new byte[9];
+            while (errorCode < 0) {
+                readFully(in, header);
+                int len = length(header);
+                int type = header[3] & 0xff;
+                byte[] payload = new byte[len];
+                readFully(in, payload);
+                if (type == 0x7) {
+                    errorCode = int32(payload, 4);
+                }
+            }
+            assertEquals(1, errorCode,
+                "a skipped lower stream id must fail the connection with PROTOCOL_ERROR");
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void h2cHeadersOnPreviouslyOpenedClosedStreamResetOnlyThatStream() throws Exception {
+        var server = HttpServer.create(TestHttp.engine(), TestServerConfig.loopback(),
+            HttpPipeline.of(Route.get("/", ctx -> ctx.sendText(200, "ok"))));
+        server.start();
+        try (var socket = new Socket("127.0.0.1", server.port())) {
+            socket.setSoTimeout(5000);
+            var out = socket.getOutputStream();
+            var in = socket.getInputStream();
+            out.write(PREFACE_BYTES);
+            out.flush();
+            consumeSettings(in);
+
+            byte[] getRoot = {
+                (byte) 0x82, (byte) 0x84, (byte) 0x86, 0x41, 0x09,
+                'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't'
+            };
+            writeFrame(out, getRoot.length, 0x1, 0x5, 1, getRoot);
+            assertTrue(waitForStatus200(in, 1, 5000), "stream 1 must respond");
+
+            // Stream 1 was opened and closed; a second HEADERS block targets
+            // that closed stream and is reset without killing the connection.
+            writeFrame(out, getRoot.length, 0x1, 0x5, 1, getRoot);
+            int errorCode = -1;
+            byte[] header = new byte[9];
+            while (errorCode < 0) {
+                readFully(in, header);
+                int len = length(header);
+                int type = header[3] & 0xff;
+                int sid = streamId(header);
+                byte[] payload = new byte[len];
+                readFully(in, payload);
+                if (type == 0x3 && sid == 1) {
+                    errorCode = int32(payload, 0);
+                }
+            }
+            assertEquals(5, errorCode,
+                "HEADERS on an already closed stream must reset it with STREAM_CLOSED");
+
+            writeFrame(out, getRoot.length, 0x1, 0x5, 3, getRoot);
+            assertTrue(waitForStatus200(in, 3, 5000),
+                "the connection must survive a HEADERS on a closed stream");
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void h2cIdleMonitorDoesNotCloseDuringPartiallyReadFrame() throws Exception {
+        var server = HttpServer.create(TestHttp.engine(),
+            TestServerConfig.loopback().withReadTimeout(Duration.ofSeconds(2)),
+            HttpPipeline.of(Route.get("/", ctx -> ctx.sendText(200, "ok"))));
+        server.start();
+        try (var socket = new Socket("127.0.0.1", server.port())) {
+            socket.setSoTimeout(5000);
+            var out = socket.getOutputStream();
+            var in = socket.getInputStream();
+            out.write(PREFACE_BYTES);
+            out.flush();
+            consumeSettings(in);
+
+            byte[] getRoot = {
+                (byte) 0x82, (byte) 0x84, (byte) 0x86, 0x41, 0x09,
+                'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't'
+            };
+            writeFrame(out, getRoot.length, 0x1, 0x5, 1, getRoot);
+
+            byte[] header = new byte[9];
+            boolean ended = false;
+            while (!ended) {
+                readFully(in, header);
+                int len = length(header);
+                int flags = header[4] & 0xff;
+                int sid = streamId(header);
+                readFully(in, new byte[len]);
+                if (sid == 1 && (flags & 0x1) != 0) {
+                    ended = true;
+                }
+            }
+
+            // Let the connection become idle with a 2s budget. Deliver only
+            // the first four bytes of a PING frame header before the original
+            // deadline, then finish it after that deadline: a frame already in
+            // progress is activity, not an idle connection.
+            Thread.sleep(1200);
+            out.write(new byte[]{0, 0, 8, 0x6});
+            out.flush();
+            Thread.sleep(1200);
+            out.write(new byte[]{0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8});
+            out.flush();
+
+            boolean ack = false;
+            while (!ack) {
+                readFully(in, header);
+                int len = length(header);
+                int type = header[3] & 0xff;
+                int flags = header[4] & 0xff;
+                int sid = streamId(header);
+                byte[] payload = new byte[len];
+                readFully(in, payload);
+                if (type == 0x6 && sid == 0 && (flags & 0x1) != 0) {
+                    ack = true;
+                }
+            }
+
+            writeFrame(out, getRoot.length, 0x1, 0x5, 3, getRoot);
+            assertTrue(waitForStatus200(in, 3, 5000),
+                "a partially read frame must not be mistaken for an idle connection");
+        } finally {
+            server.stop();
+        }
+    }
+
     private static void writeH2Frame(OutputStream out, int length, int type,
                                      int flags, int streamId) throws IOException {
         out.write(length >>> 16);

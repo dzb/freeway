@@ -7,6 +7,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -75,6 +76,14 @@ public final class Http2Connection {
     private final Socket socket;
     private final ExecutorService executor;
     private final StreamHandler handler;
+    /**
+     * Stream identifiers this connection has actually seen opened (accepted or
+     * refused with RST_STREAM). A lower identifier that is not in this set was
+     * skipped while idle and is already closed; a HEADERS frame on it would be
+     * a new stream with an unexpected identifier (RFC 9113 §5.1.1), not a
+     * frame for a stream that once existed. Reader-thread only.
+     */
+    private final Set<Integer> openedStreamIds = new HashSet<>();
     /** Socket read idle timeout in millis (0 = disabled). Only applied while
      *  the connection has no open streams — an active stream must never be
      *  killed by connection-level idle timeout (RFC 7540 multiplexing). */
@@ -180,7 +189,7 @@ public final class Http2Connection {
                 "resetWindow must be non-negative: " + resetWindow);
         }
         this.socket = socket;
-        this.inputStream = inputStream;
+        this.inputStream = new ActivityInputStream(inputStream);
         this.writer = new Http2FrameWriter(outputStream);
         this.executor = executor;
         this.handler = handler;
@@ -516,6 +525,7 @@ public final class Http2Connection {
                 target = new Http2Stream(streamId, this, requestHeaders, handler);
                 streams.put(streamId, target);
                 onStreamOpened();
+                openedStreamIds.add(streamId);
                 lastSeenStreamId = streamId;
                 lastHandledStreamId = streamId;
                 if (requestEndStream) {
@@ -574,6 +584,13 @@ public final class Http2Connection {
                 continue;
             } else if (target == null) {
                 if (streamId <= lastSeenStreamId) {
+                    if ((frame.header().type() == FrameType.HEADERS
+                            || frame.header().type() == FrameType.CONTINUATION)
+                            && !openedStreamIds.contains(streamId)) {
+                        // The lower identifier was skipped, never opened:
+                        // opening it now reuses an unexpected stream id.
+                        throw new Http2Exception(Http2ErrorCode.PROTOCOL_ERROR);
+                    }
                     if (frame.header().type() == FrameType.WINDOW_UPDATE) {
                         continue;
                     }
@@ -631,6 +648,7 @@ public final class Http2Connection {
         } finally {
             headerBlock.reset();
         }
+        openedStreamIds.add(streamId);
         sendResetStream(code, streamId);
     }
 
@@ -638,6 +656,7 @@ public final class Http2Connection {
     private void resetRefusedStream(Http2ErrorCode code, int streamId,
                                     HeaderBlockState headerBlock) throws IOException {
         lastSeenStreamId = streamId;
+        openedStreamIds.add(streamId);
         headerBlock.reset();
         sendResetStream(code, streamId);
     }
@@ -760,6 +779,37 @@ public final class Http2Connection {
         }
     }
 
+    /**
+     * Records inbound activity as bytes arrive rather than only when a whole
+     * frame has been deserialized. The idle monitor can then tell a connection
+     * blocked waiting for its next frame from one whose frame is already in
+     * progress: a slow HEADERS or DATA frame that crosses the idle deadline
+     * must not be killed halfway through the wire read.
+     */
+    private final class ActivityInputStream extends java.io.FilterInputStream {
+        ActivityInputStream(InputStream in) {
+            super(in);
+        }
+
+        @Override
+        public int read() throws IOException {
+            int value = super.read();
+            if (value >= 0) {
+                lastActivityNanos = System.nanoTime();
+            }
+            return value;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            int read = super.read(buffer, offset, length);
+            if (read > 0) {
+                lastActivityNanos = System.nanoTime();
+            }
+            return read;
+        }
+    }
+
     private void updateRemoteSettings(SettingsFrame settingsFrame) throws IOException {
         for (var parameter : settingsFrame.params) {
             long oldWindow = remoteSettings.getOrDefault(
@@ -824,6 +874,7 @@ public final class Http2Connection {
             throw new IllegalStateException("upgrade stream 1 already in use");
         var target = new Http2Stream(1, this, requestHeaders, handler);
         streams.put(1, target);
+        openedStreamIds.add(1);
         lastSeenStreamId = 1;
         lastHandledStreamId = 1;
         target.markHalfClosed();

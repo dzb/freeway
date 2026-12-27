@@ -10,7 +10,11 @@ import java.nio.file.Path;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import javax.net.ssl.SSLSession;
 
 import org.junit.jupiter.api.Test;
 
@@ -21,6 +25,7 @@ import com.jujin.freeway.http.filter.CorsFilter;
 import com.jujin.freeway.http.filter.HealthFilter;
 import com.jujin.freeway.http.filter.HttpFilter;
 import com.jujin.freeway.http.route.Route;
+import com.jujin.freeway.http.sse.SseEmitter;
 import com.jujin.freeway.http.staticfile.StaticResourceMount;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -186,6 +191,47 @@ class HttpServerStandaloneTest {
         }
     }
 
+    @Test
+    void handlerReturningWithoutResponseStillCommitsEmpty200() throws Exception {
+        var capturing = new CapturingEngine();
+        var server = HttpServer.create(capturing, loopback(),
+            HttpPipeline.of(Route.get("/empty", ctx -> { })));
+        server.start();
+        try {
+            var ctx = new TestExchange("GET", "/empty");
+            capturing.handler.handle(ctx);
+
+            assertEquals(200, ctx.status());
+            assertTrue(ctx.isCommitted(),
+                "a handler that never attempted a response still gets the empty 200 fallback");
+            assertEquals(0, ctx.responseBodyBytes().length);
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void failedResponseAttemptIsNotReplacedByEmpty200() throws Exception {
+        var capturing = new CapturingEngine();
+        var server = HttpServer.create(capturing, loopback(),
+            HttpPipeline.of(Route.get("/fail", ctx -> ctx.sendText(200, "ok"))));
+        server.start();
+        try {
+            var transport = new FailingTransport(2);
+            var ctx = new HttpExchangeSupport(transport,
+                new JsonCodecDefault(), new CoercerDefault(),
+                HttpServerConfig.DEFAULT_MAX_BODY_SIZE,
+                HttpServerConfig.CompressionConfig.DEFAULT, null);
+            capturing.handler.handle(ctx);
+
+            assertEquals(2, transport.writeAttempts,
+                "the handler response and its 500 fallback both failed; no third empty 200 may be attempted");
+            assertFalse(transport.isCommitted());
+        } finally {
+            server.stop();
+        }
+    }
+
     /** Captures the compiled exchange handler so dispatch can be driven without a socket. */
     private static final class CapturingEngine implements HttpEngine {
         ExchangeHandler handler;
@@ -203,6 +249,42 @@ class HttpServerStandaloneTest {
         @Override
         public boolean isSecure() {
             return false;
+        }
+    }
+
+    /** A transport whose first writes fail before commit, then accepts a head. */
+    private static final class FailingTransport implements HttpTransport {
+        private int failuresRemaining;
+        private boolean committed;
+        int writeAttempts;
+
+        FailingTransport(int failures) {
+            this.failuresRemaining = failures;
+        }
+
+        @Override public String method() { return "GET"; }
+        @Override public String path() { return "/fail"; }
+        @Override public Map<String, List<String>> queryParams() { return Map.of(); }
+        @Override public Map<String, List<String>> headers() { return Map.of(); }
+        @Override public InputStream framedBodyStream() { return InputStream.nullInputStream(); }
+        @Override public boolean isSecure() { return false; }
+        @Override public SSLSession sslSession() { return null; }
+        @Override public String remoteAddress() { return ""; }
+        @Override public boolean isCommitted() { return committed; }
+
+        @Override
+        public void writeResponse(ResponsePlan plan) throws java.io.IOException {
+            writeAttempts++;
+            if (failuresRemaining > 0) {
+                failuresRemaining--;
+                throw new java.io.IOException("simulated write failure");
+            }
+            committed = true;
+        }
+
+        @Override
+        public SseEmitter openSse(ResponseHead head) throws java.io.IOException {
+            throw new java.io.IOException("not used");
         }
     }
 

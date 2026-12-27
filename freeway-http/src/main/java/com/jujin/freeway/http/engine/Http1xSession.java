@@ -125,6 +125,13 @@ final class Http1xSession {
                     connection.requestFinished();
                 }
 
+                if (!context.isCommitted()) {
+                    // Nothing reached the wire: the handler's response (and any
+                    // error mapping) failed before commit. Reusing the connection
+                    // would leave the client waiting for a head that never comes.
+                    break;
+                }
+
                 boolean bodyDrained = transport.drainRequestBody(context.bodyLimit());
                 if (req.isChunked() && bodyDrained) {
                     parser.reclaimChunkedPrefix();

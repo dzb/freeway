@@ -163,7 +163,9 @@ public final class HttpServer implements AutoCloseable {
             // HTTP/1.1 waiting for a head that never comes (HTTP/2 used to
             // synthesize an empty 200 on stream close). Commit the same empty
             // response explicitly on every protocol.
-            if (!ctx.isCommitted()) {
+            // A response that was attempted and failed (including a failed
+            // error mapping) must not be replaced by a successful empty 200.
+            if (!ctx.isCommitted() && !responseWriteFailed(ctx)) {
                 ctx.body(new byte[0]);
             }
             boolean debug = LOG.isDebugEnabled();
@@ -500,6 +502,12 @@ public final class HttpServer implements AutoCloseable {
             LOG.debug("Event publish failed for {}: {}",
                 event.getClass().getSimpleName(), ex.getMessage());
         }
+    }
+
+    /** Whether the shared exchange implementation recorded a failed response attempt. */
+    private static boolean responseWriteFailed(HttpExchange ctx) {
+        return ctx instanceof HttpExchangeSupport support
+            && support.responseWriteFailed();
     }
 
 }
