@@ -64,6 +64,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   registration lock and re-checks shutdown, `@Local Metrics` resolves the
   built-in registry again, and local uploads use same-directory temp files
   whose reserved namespace is hidden from `list()` and `find()`.
+- **Metrics admission and inbound mesh shutdown**: first-time meter admission
+  and registration are serialized so a failed registration rolls back only its
+  own series-budget slot, and an inbound mesh keepalive is armed only while its
+  session is still wired and not shutting down.
+- **Object-storage bucket names**: buckets reject Windows device names and
+  path characters that are invalid on common filesystems consistently on every
+  platform, in addition to traversal and reserved scratch names.
 - **SQL quoting and CTE columns**: double-quoted runs follow a dialect
   capability (MySQL double-quoted strings versus ANSI identifiers), and CTE
   column lists split only on commas outside identifier quotes.

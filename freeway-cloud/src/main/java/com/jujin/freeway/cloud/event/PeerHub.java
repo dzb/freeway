@@ -382,6 +382,9 @@ public final class PeerHub implements WebSocketEndpoint {
          * {@link MeshKeepalive}).
          */
         private void armKeepalive() {
+            if (shuttingDown || !wired) {
+                return;
+            }
             long interval = keepaliveMs;
             java.util.concurrent.ScheduledExecutorService current = scheduler;
             if (interval <= 0 || current == null) {
@@ -409,8 +412,20 @@ public final class PeerHub implements WebSocketEndpoint {
                     }
                 },
                 interval, MeshKeepalive.timeoutFor(interval), PING_PAYLOAD);
-            keepalive = probe;
-            probe.start();
+            synchronized (this) {
+                if (shuttingDown || !wired || scheduler == null) {
+                    return;
+                }
+                keepalive = probe;
+                try {
+                    probe.start();
+                } catch (RuntimeException rejected) {
+                    // Hub shutdown can stop the scheduler between the checks
+                    // above; never leave a fresh probe armed after that.
+                    keepalive = null;
+                    probe.close();
+                }
+            }
         }
 
         @Override
@@ -505,11 +520,14 @@ public final class PeerHub implements WebSocketEndpoint {
 
         /** Hub shutdown: close the socket and release the registered connection. */
         void shutdown() {
-            shuttingDown = true;
-            MeshKeepalive probe = keepalive;
+            MeshKeepalive probe;
+            synchronized (this) {
+                shuttingDown = true;
+                probe = keepalive;
+                keepalive = null;
+            }
             if (probe != null) {
                 probe.close();
-                keepalive = null;
             }
             closeQuietly(1001, "shutdown");
             PeerConnection current = connection;

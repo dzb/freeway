@@ -36,6 +36,13 @@ public final class MetricsDefault implements Metrics, MetricsSnapshot {
     private final int maxSeries;
     /** Every admitted name+label set, across meter types. */
     private final java.util.Set<Key> admitted = ConcurrentHashMap.newKeySet();
+    /**
+     * Serializes first-time admission and meter registration. The admitted set
+     * itself is lock-free for existing meters; holding one lock across
+     * admission, collision checks and data-cache insertion makes a failed
+     * registration roll back only its own reservation.
+     */
+    private final Object registrationLock = new Object();
     private final Map<Key, LongAdder> counters = new ConcurrentHashMap<>();
     private final Map<Key, TimerData> timers = new ConcurrentHashMap<>();
     private final Map<Key, Supplier<Number>> gauges = new ConcurrentHashMap<>();
@@ -66,16 +73,26 @@ public final class MetricsDefault implements Metrics, MetricsSnapshot {
     @Override
     public Counter counter(String name, Map<String, String> labels) {
         Key key = key(name, labels);
-        boolean fresh = admit(key);
-        String base = prometheusName(key.name());
-        try {
-            registerMeter(key, "counter", new String[]{base},
-                new String[]{base + renderLabels(key.labels())});
-        } catch (RuntimeException failure) {
-            if (fresh) releaseAdmission(key);
-            throw failure;
+        LongAdder existing = counters.get(key);
+        if (existing != null) {
+            return new CounterImpl(existing);
         }
-        return new CounterImpl(counters.computeIfAbsent(key, k -> new LongAdder()));
+        String base = prometheusName(key.name());
+        synchronized (registrationLock) {
+            existing = counters.get(key);
+            if (existing != null) {
+                return new CounterImpl(existing);
+            }
+            boolean fresh = admitLocked(key);
+            try {
+                registerMeter(key, "counter", new String[]{base},
+                    new String[]{base + renderLabels(key.labels())});
+            } catch (RuntimeException failure) {
+                if (fresh) admitted.remove(key);
+                throw failure;
+            }
+            return new CounterImpl(counters.computeIfAbsent(key, k -> new LongAdder()));
+        }
     }
 
     @Override
@@ -86,18 +103,26 @@ public final class MetricsDefault implements Metrics, MetricsSnapshot {
     @Override
     public Timer timer(String name, Map<String, String> labels) {
         Key key = key(name, labels);
-        boolean fresh = admit(key);
+        if (timers.containsKey(key)) {
+            return new TimerImpl(timers.get(key));
+        }
         String base = prometheusName(key.name());
         String renderedLabels = renderLabels(key.labels());
-        try {
-            registerMeter(key, "timer",
-                new String[]{base + "_count", base + "_seconds_total"},
-                new String[]{base + "_count" + renderedLabels, base + "_seconds_total" + renderedLabels});
-        } catch (RuntimeException failure) {
-            if (fresh) releaseAdmission(key);
-            throw failure;
+        synchronized (registrationLock) {
+            if (timers.containsKey(key)) {
+                return new TimerImpl(timers.get(key));
+            }
+            boolean fresh = admitLocked(key);
+            try {
+                registerMeter(key, "timer",
+                    new String[]{base + "_count", base + "_seconds_total"},
+                    new String[]{base + "_count" + renderedLabels, base + "_seconds_total" + renderedLabels});
+            } catch (RuntimeException failure) {
+                if (fresh) admitted.remove(key);
+                throw failure;
+            }
+            return new TimerImpl(timers.computeIfAbsent(key, k -> new TimerData()));
         }
-        return new TimerImpl(timers.computeIfAbsent(key, k -> new TimerData()));
     }
 
     @Override
@@ -108,16 +133,18 @@ public final class MetricsDefault implements Metrics, MetricsSnapshot {
     @Override
     public void gauge(String name, Map<String, String> labels, Supplier<Number> supplier) {
         Key key = key(name, labels);
-        boolean fresh = admit(key);
         String base = prometheusName(key.name());
-        try {
-            registerMeter(key, "gauge", new String[]{base},
-                new String[]{base + renderLabels(key.labels())});
-        } catch (RuntimeException failure) {
-            if (fresh) releaseAdmission(key);
-            throw failure;
+        synchronized (registrationLock) {
+            boolean fresh = admitLocked(key);
+            try {
+                registerMeter(key, "gauge", new String[]{base},
+                    new String[]{base + renderLabels(key.labels())});
+            } catch (RuntimeException failure) {
+                if (fresh) admitted.remove(key);
+                throw failure;
+            }
+            gauges.put(key, supplier);
         }
-        gauges.put(key, supplier);
     }
 
     @Override
@@ -128,7 +155,9 @@ public final class MetricsDefault implements Metrics, MetricsSnapshot {
     @Override
     public Histogram histogram(String name, Map<String, String> labels) {
         Key key = key(name, labels);
-        boolean fresh = admit(key);
+        if (histograms.containsKey(key)) {
+            return new HistogramImpl(histograms.get(key));
+        }
         String base = prometheusName(key.name());
         String renderedLabels = renderLabels(key.labels());
         List<String> renderedNames = new ArrayList<>();
@@ -138,15 +167,21 @@ public final class MetricsDefault implements Metrics, MetricsSnapshot {
         }
         renderedNames.add(base + "_count" + renderedLabels);
         renderedNames.add(base + "_sum" + renderedLabels);
-        try {
-            registerMeter(key, "histogram",
-                new String[]{base, base + "_bucket", base + "_count", base + "_sum"},
-                renderedNames.toArray(String[]::new));
-        } catch (RuntimeException failure) {
-            if (fresh) releaseAdmission(key);
-            throw failure;
+        synchronized (registrationLock) {
+            if (histograms.containsKey(key)) {
+                return new HistogramImpl(histograms.get(key));
+            }
+            boolean fresh = admitLocked(key);
+            try {
+                registerMeter(key, "histogram",
+                    new String[]{base, base + "_bucket", base + "_count", base + "_sum"},
+                    renderedNames.toArray(String[]::new));
+            } catch (RuntimeException failure) {
+                if (fresh) admitted.remove(key);
+                throw failure;
+            }
+            return new HistogramImpl(histograms.computeIfAbsent(key, k -> new HistogramData()));
         }
-        return new HistogramImpl(histograms.computeIfAbsent(key, k -> new HistogramData()));
     }
 
     /**
@@ -405,31 +440,20 @@ public final class MetricsDefault implements Metrics, MetricsSnapshot {
             .replace("\"", "\\\"");
     }
 
-    /** Returns true only when this call reserved a new budget slot. */
-    private boolean admit(Key key) {
+    /** Returns true only when this call reserved a new budget slot; caller holds registrationLock. */
+    private boolean admitLocked(Key key) {
         if (admitted.contains(key)) {
             return false;
         }
-        synchronized (admitted) {
-            if (admitted.contains(key)) {
-                return false;
-            }
-            if (admitted.size() >= maxSeries) {
-                throw new IllegalArgumentException(
-                    "Metric series budget exceeded (" + maxSeries
-                        + " name+label sets): metric '" + key.name()
-                        + "' must use bounded label values; aggregate or drop the "
-                        + "dimension before recording");
-            }
-            admitted.add(key);
-            return true;
+        if (admitted.size() >= maxSeries) {
+            throw new IllegalArgumentException(
+                "Metric series budget exceeded (" + maxSeries
+                    + " name+label sets): metric '" + key.name()
+                    + "' must use bounded label values; aggregate or drop the "
+                    + "dimension before recording");
         }
-    }
-
-    private void releaseAdmission(Key key) {
-        synchronized (admitted) {
-            admitted.remove(key);
-        }
+        admitted.add(key);
+        return true;
     }
 
     private static Key key(String name, Map<String, String> labels) {

@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -44,6 +45,11 @@ public final class ObjectStorageDefault implements ObjectStorage {
     /** Prefix for in-bucket upload temp files; reserved and never listed. */
     static final String UPLOAD_TEMP_PREFIX = ".freeway-upload-";
     private static final String UPLOAD_TEMP_SUFFIX = ".tmp";
+    /** Windows device names that cannot be directory names on every platform. */
+    private static final Set<String> WINDOWS_DEVICE_NAMES = Set.of(
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9");
 
     private final Path root;
     private final Consumer<Object> events;
@@ -348,7 +354,10 @@ public final class ObjectStorageDefault implements ObjectStorage {
                 // onto it on Windows filesystems.
                 || bucket.equalsIgnoreCase(".freeway-uploads")
                 || bucket.endsWith(".")
-                || bucket.endsWith(" ")) {
+                || bucket.endsWith(" ")
+                || bucket.chars().anyMatch(c ->
+                    c < 0x20 || c == 0x7f || "<>:\"|?*".indexOf(c) >= 0)
+                || WINDOWS_DEVICE_NAMES.contains(windowsStem(bucket))) {
             throw new StorageException("invalid bucket name: " + bucket);
         }
         try {
@@ -360,6 +369,13 @@ public final class ObjectStorageDefault implements ObjectStorage {
             throw new StorageException("invalid bucket name: " + bucket, e);
         }
         return bucket;
+    }
+
+    /** The part of a bucket name Windows compares against its device names. */
+    private static String windowsStem(String bucket) {
+        int dot = bucket.indexOf('.');
+        String stem = dot >= 0 ? bucket.substring(0, dot) : bucket;
+        return stem.strip().toUpperCase(java.util.Locale.ROOT);
     }
 
     private void emit(Object event) {

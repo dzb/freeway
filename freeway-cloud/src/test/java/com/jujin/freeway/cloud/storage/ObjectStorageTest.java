@@ -276,4 +276,21 @@ class ObjectStorageTest {
         assertThrows(StorageException.class, () -> storage.delete(invalid, "k"));
         assertThrows(StorageException.class, () -> storage.list(invalid, ""));
     }
+
+    @Test
+    void bucketNamesAreRejectedConsistentlyAcrossPlatforms() {
+        ObjectStorageDefault storage = new ObjectStorageDefault(dir);
+        for (String bucket : List.of(
+                "CON", "nul", "COM1", "lpt9", "CON.txt",
+                "bad:name", "bad?name", "bad*name", "bad|name", "bad<name", "bad>name",
+                "bad\"name", "bad\u0001name")) {
+            assertThrows(StorageException.class,
+                () -> storage.put(bucket, "k", new byte[]{1}, null),
+                "must be rejected on every platform: " + bucket);
+            assertThrows(StorageException.class, () -> storage.find(bucket, "k"),
+                "find must reject: " + bucket);
+            assertThrows(StorageException.class, () -> storage.list(bucket, ""),
+                "list must reject: " + bucket);
+        }
+    }
 }
