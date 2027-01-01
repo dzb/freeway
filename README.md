@@ -1,6 +1,6 @@
 ## Freeway 2
 
-[![Version](https://img.shields.io/badge/version-2.0.7-blue)](docs/releases/release-notes-2.0.7.md) [![JDK](https://img.shields.io/badge/JDK-25%2B-orange)](https://jdk.java.net/25/) [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE) ![Runtime dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen)
+[![Version](https://img.shields.io/badge/version-2.0.8-blue)](docs/releases/release-notes-2.0.8.md) [![JDK](https://img.shields.io/badge/JDK-25%2B-orange)](https://jdk.java.net/25/) [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE) ![Runtime dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen)
 
 A modern, concise, compose-first Java application framework for JDK 25+.
 IoC, HTTP, DB, Flow and Cloud are one coherent stack: no classpath scanning, no
@@ -10,7 +10,7 @@ Freeway is built around one rule: **every shared fact has one owner**. APIs stat
 their intent, concepts pull their weight, and the framework stays predictable for
 both humans and coding agents.
 
-**Latest release: 2.0.7** — [release notes](docs/releases/release-notes-2.0.7.md) · [changelog](CHANGELOG.md)
+**Latest release: 2.0.8** — [release notes](docs/releases/release-notes-2.0.8.md) · [changelog](CHANGELOG.md)
 
 [Documentation](docs/README.md) · [Quick Start](#quick-start) · [Modules](#modules) · [Changelog](CHANGELOG.md) · [License](#license)
 
@@ -18,7 +18,7 @@ both humans and coding agents.
 
 ### Quick Start
 
-Add only the modules you need. The snippets use `${freeway.version}`; use `2.0.7`
+Add only the modules you need. The snippets use `${freeway.version}`; use `2.0.8`
 for the current release.
 
 ```xml
@@ -244,12 +244,12 @@ type = "jeno"
 url = "https://dzb.github.io/freeway/"
 
 [deps]
-"freeway-ioc" = "freeway:2.0.7"
+"freeway-ioc" = "freeway:2.0.8"
 ```
 
 Raise `max-depth` for the deepest module you consume (boot 4, http 5, cloud 6).
 
-For an offline mirror, download `freeway-repo-2.0.7.tar.gz` from the release,
+For an offline mirror, download `freeway-repo-2.0.8.tar.gz` from the release,
 extract it, and point the same repository at the directory:
 
 ```toml
@@ -285,6 +285,17 @@ see that repository for module coordinates and versions.
 The Maven group id keeps its original `com.jujin8` spelling while Java packages
 are `com.jujin.freeway`. Renaming either would break every consumer's build for
 no design gain.
+
+### 2.0.8
+
+`2.0.8` fixes PARALLEL fork/join context visibility in `freeway-flow`: a
+converging join gateway and everything after it now run only after every branch
+has merged, so downstream nodes observe all branch writes and post-join updates
+no longer conflict with the branch that wrote the key. The release also
+converges flow engine internals, keys dead-path accounting by link identity,
+and removes redundant model/context/expression code. The
+[release notes](docs/releases/release-notes-2.0.8.md) list the behavior changes
+and verification details.
 
 ### 2.0.7
 
