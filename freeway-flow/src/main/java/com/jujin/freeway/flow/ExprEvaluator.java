@@ -112,12 +112,16 @@ public final class ExprEvaluator {
     }
 
     private record Ident(String name, List<String> parts) implements AstNode {
+        Ident(String name) {
+            this(name, List.of(name.split("\\.")));
+        }
+
         private Ident {
             // List.copyOf: the compiled AST is shared via the expression
             // cache, so the split must not be externally mutable — a record
             // array component would expose the internal array through its
             // accessor and allow cache poisoning.
-            parts = parts == null ? List.of(name.split("\\.")) : List.copyOf(parts);
+            parts = List.copyOf(parts);
         }
         @Override public Object eval(Map<String, Object> ctx) {
             Object cur = ctx;
@@ -147,8 +151,8 @@ public final class ExprEvaluator {
                 // can affect the result — `false && (x - 1)` must yield false
                 // without evaluating (x - 1), matching conventional boolean
                 // semantics. All other operators stay eager.
-                case "||", "or" -> toBool(l) || toBool(right.eval(ctx));
-                case "&&", "and" -> toBool(l) && toBool(right.eval(ctx));
+                case "||" -> toBool(l) || toBool(right.eval(ctx));
+                case "&&" -> toBool(l) && toBool(right.eval(ctx));
                 case "==" -> eq(l, right.eval(ctx));
                 case "!=" -> !eq(l, right.eval(ctx));
                 case ">=" -> cmp(l, right.eval(ctx)) >= 0;
@@ -168,7 +172,7 @@ public final class ExprEvaluator {
     private record UnaryOp(String op, AstNode child) implements AstNode {
         @Override public Object eval(Map<String, Object> ctx) {
             return switch (op) {
-                case "!", "not" -> !toBool(child.eval(ctx));
+                case "!" -> !toBool(child.eval(ctx));
                 case "-" -> negate(child.eval(ctx));
                 case "+" -> child.eval(ctx);
                 default -> throw new FlowException("Unknown unary operator: " + op);
@@ -329,8 +333,8 @@ public final class ExprEvaluator {
                         case "true" -> new Literal(true);
                         case "false" -> new Literal(false);
                         case "null" -> new Literal(null);
-                        case "not" -> new UnaryOp("not", unaryExpr());
-                        default -> new Ident(id, null);
+                        case "not" -> new UnaryOp("!", unaryExpr());
+                        default -> new Ident(id);
                     };
                 }
                 throw new FlowException("Unexpected character '" + c + "' at position " + pos + " in '" + expr + "'");

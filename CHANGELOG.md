@@ -5,6 +5,19 @@ All notable changes to Freeway will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Flow fork/join merge visibility**: a PARALLEL fork's converging gateway
+  and every node after it now run in the fork's parent frame after all branch
+  scopes have committed, instead of inside the last arriving branch's frame.
+  The join task and downstream nodes see every branch's merged writes, and
+  post-join updates no longer conflict with the branch that wrote the key.
+- **Flow dead-path accounting**: skipped incoming flows are keyed by link
+  identity instead of the rendered `from->to` text, so multiple conditional
+  links between the same nodes count as distinct join inputs.
+
 ## [2.0.7] - 2026-12-28
 
 ### Changed

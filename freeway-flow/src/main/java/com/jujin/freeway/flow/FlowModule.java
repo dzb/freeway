@@ -2,7 +2,6 @@ package com.jujin.freeway.flow;
 
 import com.jujin.freeway.ioc.Binder;
 import com.jujin.freeway.commons.util.ContextCarrier;
-import com.jujin.freeway.ioc.Container;
 import com.jujin.freeway.ioc.MissingBindingException;
 import com.jujin.freeway.ioc.ModuleEx;
 import com.jujin.freeway.ioc.Scope;

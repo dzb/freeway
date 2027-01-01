@@ -2361,7 +2361,9 @@ it on failure — nesting no longer escapes to the root. Declare
 `{"type":"parallel","meta":{"join":"shared"}}` to opt the fork back into shared
 writes (single-writer discipline is then the graph's job); its writes land in
 the fork's enclosing branch scope, or the root at top level. The join counter
-re-arms each LOOP iteration for a fork-join inside a loop body. A write that
+re-arms each LOOP iteration for a fork-join inside a loop body. A converging
+join gateway and every node after it run in the fork's parent frame only after
+all branches have committed, so they observe the merged context. A write that
 carries no frame while a branch scope is open is refused with
 `IllegalStateException`: a task that starts its own thread or pool loses the
 frame, and its write would otherwise land in the root map with no buffer, no

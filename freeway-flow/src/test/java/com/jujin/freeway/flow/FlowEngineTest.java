@@ -1820,6 +1820,30 @@ class FlowEngineTest {
     }
 
     @Test
+    void distinctConditionalLinksToOneJoinCountAsSeparateSkippedInputs() {
+        // Two guarded links between the same pair of nodes are two incoming
+        // flows of the join, even though their endpoints match. Dead-path
+        // accounting keys on the link itself, not on "from->to".
+        var executed = new ArrayList<String>();
+        FlowEngine engine = newEngine(tasksRun(node -> executed.add(node.id())));
+        Graph g = GraphSpec.create("multi_edge_dead", spec -> {
+            spec.entry("s");
+            spec.addStart("s").linkTo("a");
+            spec.addActivity("a").task("@noop")
+                .linkTo("j", link -> link.when("false"))
+                .linkTo("j", link -> link.when("false"))
+                .linkTo("b");
+            spec.addActivity("b").task("@noop").linkTo("j");
+            spec.addInclusive("j").task("@noop").linkTo("e");
+            spec.addEnd("e");
+        }).create();
+        engine.load(g);
+        assertDoesNotThrow(() -> engine.run("multi_edge_dead", FlowContext.of()));
+        assertTrue(executed.contains("j"),
+            "the live input plus both skipped inputs must complete the join");
+    }
+
+    @Test
     void inclusiveJoinWithEveryBranchSkippedStopsTheRun() {
         // Both incoming flows are dead: absence is not a token, so the gateway
         // must not fire (and the run must fail loudly, not end early).
@@ -2347,6 +2371,120 @@ class FlowEngineTest {
                 assertEquals("x" + i, ctx.get("k_x" + i),
                     "every branch's distinct write must land after the join");
             }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void mergeJoinGatewayAndDownstreamRunOverAllMergedBranchWrites() throws Exception {
+        // The join used to run inside the last arriving branch's frame, reading
+        // its fork-time snapshot rather than the merged result. The gateway
+        // task and everything after it now run after every branch committed.
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        try {
+            FlowContext ctx = FlowContext.of();
+            FlowEngine engine = concurrentEngine(executor, node -> {
+                switch (node.id()) {
+                    case "a", "b", "c", "d" -> ctx.put("k_" + node.id(), node.id());
+                    case "j" -> {
+                        for (String id : List.of("a", "b", "c", "d")) {
+                            assertEquals(id, ctx.get("k_" + id),
+                                "join task must see branch '" + id + "'");
+                        }
+                        ctx.put("joinSawAll", true);
+                    }
+                    case "after" -> {
+                        for (String id : List.of("a", "b", "c", "d")) {
+                            assertEquals(id, ctx.get("k_" + id),
+                                "post-join node must see branch '" + id + "'");
+                        }
+                        // Updating a merged key must not conflict with the
+                        // branch that originally wrote it.
+                        ctx.put("k_a", "updated");
+                    }
+                    default -> { }
+                }
+            });
+            Graph g = GraphSpec.create("merge-visible", spec -> {
+                spec.entry("s");
+                spec.addStart("s").linkTo("p");
+                spec.addParallel("p").task("@noop")
+                    .linkTo("a").linkTo("b").linkTo("c").linkTo("d");
+                spec.addActivity("a").task("@dummy").linkTo("j");
+                spec.addActivity("b").task("@dummy").linkTo("j");
+                spec.addActivity("c").task("@dummy").linkTo("j");
+                spec.addActivity("d").task("@dummy").linkTo("j");
+                spec.addInclusive("j").task("@join").linkTo("after");
+                spec.addActivity("after").task("@after").linkTo("e");
+                spec.addEnd("e");
+            }).create();
+            engine.load(g);
+            engine.run("merge-visible", ctx);
+            assertEquals(Boolean.TRUE, ctx.get("joinSawAll"));
+            assertEquals("updated", ctx.get("k_a"));
+            for (String id : List.of("b", "c", "d")) {
+                assertEquals(id, ctx.get("k_" + id));
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void nestedMergeJoinsRunInTheirParentFramesOverMergedBranches() throws Exception {
+        // p1{a -> p2{x,y} -> j2 -> f, b} -> j1. j2/f belong to branch a and
+        // must see x and y (but not the outer sibling b); j1 belongs to p1 and
+        // must see a's and b's merged writes.
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        try {
+            FlowContext ctx = FlowContext.of();
+            FlowEngine engine = concurrentEngine(executor, node -> {
+                switch (node.id()) {
+                    case "x" -> ctx.put("x", "X");
+                    case "y" -> ctx.put("y", "Y");
+                    case "b" -> ctx.put("b", "B");
+                    case "j2" -> {
+                        assertEquals("X", ctx.get("x"));
+                        assertEquals("Y", ctx.get("y"));
+                        assertNull(ctx.get("b"),
+                            "inner join inside branch a must stay isolated from sibling b");
+                        ctx.put("j2", "seen");
+                    }
+                    case "f" -> {
+                        assertEquals("seen", ctx.get("j2"));
+                        assertEquals("X", ctx.get("x"));
+                        assertEquals("Y", ctx.get("y"));
+                        assertNull(ctx.get("b"));
+                        ctx.put("f", "seen");
+                    }
+                    case "j1" -> {
+                        assertEquals("X", ctx.get("x"));
+                        assertEquals("Y", ctx.get("y"));
+                        assertEquals("B", ctx.get("b"));
+                        assertEquals("seen", ctx.get("f"));
+                        ctx.put("j1", "seen");
+                    }
+                    default -> { }
+                }
+            });
+            Graph g = GraphSpec.create("nested-merge-visible", spec -> {
+                spec.entry("s");
+                spec.addStart("s").linkTo("p1");
+                spec.addParallel("p1").task("@noop").linkTo("a").linkTo("b");
+                spec.addActivity("a").task("@noop").linkTo("p2");
+                spec.addParallel("p2").task("@noop").linkTo("x").linkTo("y");
+                spec.addActivity("x").task("@x").linkTo("j2");
+                spec.addActivity("y").task("@y").linkTo("j2");
+                spec.addInclusive("j2").task("@j2").linkTo("f");
+                spec.addActivity("f").task("@f").linkTo("j1");
+                spec.addActivity("b").task("@b").linkTo("j1");
+                spec.addInclusive("j1").task("@j1").linkTo("e");
+                spec.addEnd("e");
+            }).create();
+            engine.load(g);
+            engine.run("nested-merge-visible", ctx);
+            assertEquals("seen", ctx.get("j1"));
         } finally {
             executor.shutdownNow();
         }

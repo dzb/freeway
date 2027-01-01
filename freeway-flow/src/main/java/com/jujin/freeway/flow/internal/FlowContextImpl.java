@@ -11,15 +11,14 @@ import com.jujin.freeway.flow.FlowException;
 
 import java.util.AbstractMap;
 import java.util.AbstractSet;
-import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Flow context: the data map, the run's event bus and the stop signal.
@@ -69,8 +68,7 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
         /** Set when the branch owning this layer committed or closed. */
         volatile boolean settled;
         /** Child frames not yet committed/closed; a parent cannot fold first. */
-        final java.util.concurrent.atomic.AtomicInteger openChildren =
-            new java.util.concurrent.atomic.AtomicInteger();
+        final AtomicInteger openChildren = new AtomicInteger();
 
         Layer(Map<String, Object> snapshot) {
             this.snapshot = Map.copyOf(snapshot);
@@ -92,8 +90,7 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
     private final Map<String, Object> root = new ConcurrentHashMap<>();
     private final Object mergeLock = new Object();
     /** Open branch layers; a frame-less write is only legal while this is 0. */
-    private final java.util.concurrent.atomic.AtomicInteger openLayers =
-        new java.util.concurrent.atomic.AtomicInteger();
+    private final AtomicInteger openLayers = new AtomicInteger();
 
     /**
      * Wraps an executor so each task runs with the submitting thread's branch
@@ -312,12 +309,10 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
                 Object v = layer.writes.get(key);
                 return v == REMOVED ? null : v;
             }
-            if (layer.snapshot != null) {
-                // The snapshot is the complete inherited view captured when
-                // this branch began; walking further would observe sibling
-                // commits that happened after the fork.
-                return layer.snapshot.get(key);
-            }
+            // The snapshot is the complete inherited view captured when
+            // this branch began; walking further would observe sibling
+            // commits that happened after the fork.
+            return layer.snapshot.get(key);
         }
         return root.get(key);
     }
@@ -394,18 +389,7 @@ public final class FlowContextImpl implements FlowContext, FlowBranching {
     }
 
     private Map<String, Object> effectiveSnapshot() {
-        BranchFrame frame = currentFrame();
-        if (frame == null) {
-            Map<String, Object> out = new LinkedHashMap<>(root);
-            out.values().removeIf(Objects::isNull);
-            return out;
-        }
-        Map<String, Object> out = new LinkedHashMap<>(frame.layer().snapshot);
-        frame.layer().writes.forEach((k, v) -> {
-            if (v == REMOVED) out.remove(k);
-            else out.put(k, v);
-        });
-        return out;
+        return effectiveAt(currentFrame());
     }
 
     /**

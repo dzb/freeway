@@ -9,10 +9,6 @@ package com.jujin.freeway.flow;
 public final class TaskDesc {
     private final Ref<Node, TaskHandler> ref;
 
-    TaskDesc(Node node, String description) {
-        this(node, description, null);
-    }
-
     TaskDesc(Node node, String description, TaskHandler handler) {
         this.ref = new Ref<>(node, description, handler);
     }

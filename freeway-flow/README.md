@@ -90,7 +90,8 @@ FlowEngine standalone = FlowEngine.create();
 ```
 
 Branch isolation: under `join: "merge"` (the default), each PARALLEL branch writes to a fork-time-snapshot branch layer and merges on clean completion;
-if two branches change the same key from the same base value → the merge reports a conflict rather than silently choosing one.
+if two branches change the same key from the same base value → the merge reports a conflict rather than silently choosing one. A converging join
+gateway and everything after it run only after every branch has committed, so they see the merged context.
 
 ## Module dependencies
 

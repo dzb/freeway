@@ -32,14 +32,10 @@ public final class Node {
     private volatile List<Link> prevLinks;
 
     Node(Graph graph, NodeSpec spec, List<Link> links) {
-        this(graph, spec, spec.type(), links);
-    }
-
-    Node(Graph graph, NodeSpec spec, NodeType type, List<Link> links) {
         this.graph = graph;
         this.id = spec.id();
         this.title = spec.title();
-        this.type = type;
+        this.type = spec.type();
         this.when = new ConditionDesc(graph, spec.when(), spec.whenHandler());
         this.task = new TaskDesc(this, spec.task(), spec.taskHandler());
         this.data = spec.data().isEmpty()
@@ -170,13 +166,13 @@ public final class Node {
         if (title != null && !title.isEmpty()) {
             buf.append(", title='").append(title).append('\'');
         }
-        if (when != null && !when.isEmpty()) {
+        if (!when.isEmpty()) {
             buf.append(", when='").append(when.description()).append('\'');
         }
         if (when.handler() != null) {
             buf.append(", whenHandler=").append(when.handler());
         }
-        if (task != null && !task.isEmpty()) {
+        if (!task.isEmpty()) {
             buf.append(", task='").append(task.description()).append('\'');
         }
         if (task.handler() != null) {

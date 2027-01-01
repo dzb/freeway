@@ -91,7 +91,7 @@ public final class Link implements Comparable<Link> {
         if (!metas.isEmpty()) {
             buf.append(", meta=").append(metas);
         }
-        if (when != null && !when.isEmpty()) {
+        if (!when.isEmpty()) {
             buf.append(", when=").append(when.description());
         }
         if (when.handler() != null) {

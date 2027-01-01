@@ -39,11 +39,6 @@ public final class FlowExecution {
         this(graph, engine, driver, context, new ExecState(), false, List.of());
     }
 
-    FlowExecution(Graph graph, FlowEngine engine, FlowDriver driver,
-            FlowContext context, ExecState execState) {
-        this(graph, engine, driver, context, execState, false, List.of());
-    }
-
     private FlowExecution(Graph graph, FlowEngine engine, FlowDriver driver,
             FlowContext context, ExecState execState, boolean subgraphExecution,
             List<String> subgraphChain) {

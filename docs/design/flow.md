@@ -425,11 +425,34 @@ list to copy and the accumulation bug class this worked around is structurally g
 
 ## Loop-Body Join Counter Reset
 
-**Decision:** At the start of every `$for` iteration, the engine resets the INCLUSIVE/PARALLEL join counters (and their provisional dead-ends) for every join node inside the loop body. The join set is computed once per (graph, loop node) per evaluation and cached in `ExecState.loopBodyJoins`.
+**Decision:** At the start of every `$for` iteration, the engine resets the INCLUSIVE/PARALLEL join counters (and their provisional dead-ends) for every join node inside the loop body, plus the claims of nested iterating LOOP nodes. Both sets are discovered in one traversal and cached per (graph, loop node) per evaluation in `ExecState.loopBody`.
 
 **Why:** Join counters are keyed per (graph, node) and only activation resets them. A fork-join inside a loop body that received fewer arrivals than expected in one iteration would carry that residue into the next — the next iteration could falsely activate early, or twice. Resetting per iteration makes each iteration start from a clean count and re-record a dead end only if the join is still short.
 
-**See also:** `FlowEngineDefault.java:resetLoopBodyJoins()` / `loopBodyJoins()` (`freeway-flow`)
+**See also:** `FlowEngineDefault.java:resetLoopBody()` / `loopBody()` / `ExecState.loopBody()` (`freeway-flow`)
+
+---
+
+## Parallel Join Runs After Branch Merge
+
+**Decision:** A PARALLEL fork's branch walks stop at a convergence gateway
+(an INCLUSIVE or PARALLEL join reachable from more than one of the fork's
+branch roots). The last arrival queues the gateway on the fork boundary;
+after every branch scope has committed, the fork coordinator runs the gateway
+and its downstream in the fork's parent frame. A join reachable from only one
+branch root is internal to that branch and keeps running inside its scope.
+Nested forks compose: an inner fork's continuation inherits the outer boundary,
+so a gateway shared with an enclosing fork stays deferred to that outer fork.
+
+**Why:** Executing the gateway inside the last arriving branch's frame hid
+every sibling's committed write behind that branch's fork-time snapshot; the
+join and its successors read stale data and post-join writes could falsely
+conflict with a sibling key. Stopping each branch at the convergence boundary
+lets every branch commit first, so the merged view is what the gateway and
+downstream observe.
+
+**See also:** `FlowEngineDefault.java:parallelOut()` / `runDeferredJoins()` /
+`parallelJoinBoundaries()` (`freeway-flow`)
 
 ---
 

@@ -1,7 +1,5 @@
 package com.jujin.freeway.flow;
 
-import java.util.ArrayDeque;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -37,13 +35,12 @@ final class ExecState {
      * because several skipped paths can converge on the same incoming flow —
      * that flow is absent once, no matter how many dead tokens reached it.
      */
-    private final Map<String, Set<String>> skips = new ConcurrentHashMap<>();
+    private final Map<String, Set<Link>> skips = new ConcurrentHashMap<>();
     /** Joins whose real arrival was completed by a skip, awaiting their run. */
     private final Set<String> awakened = ConcurrentHashMap.newKeySet();
     private final Map<String, Object> loopLocks = new ConcurrentHashMap<>();
     private final Set<String> claimedLoops = ConcurrentHashMap.newKeySet();
-    private final Map<String, List<String>> loopBodyJoins = new ConcurrentHashMap<>();
-    private final Map<String, List<String>> loopBodyLoops = new ConcurrentHashMap<>();
+    private final Map<String, LoopBody> loopBodies = new ConcurrentHashMap<>();
 
     // --- dead-end tracking ---
 
@@ -97,7 +94,7 @@ final class ExecState {
      *         fork-join inside a LOOP body works again on the next iteration.
      */
     boolean join(Graph graph, String nodeId, int expected) {
-        String key = graph.id() + "/" + nodeId;
+        String key = joinKey(graph, nodeId);
         AtomicInteger counter = counter(key);
         synchronized (counter) {
             if (awakened.remove(key)) {
@@ -130,11 +127,11 @@ final class ExecState {
      * @return true when this skip completed a join whose real token had already
      *         arrived; the caller runs the gateway
      */
-    boolean joinSkipped(Graph graph, String nodeId, int expected, String incoming) {
-        String key = graph.id() + "/" + nodeId;
+    boolean joinSkipped(Graph graph, String nodeId, int expected, Link incoming) {
+        String key = joinKey(graph, nodeId);
         AtomicInteger counter = counter(key);
         synchronized (counter) {
-            Set<String> dead = skips.computeIfAbsent(key, k -> ConcurrentHashMap.newKeySet());
+            Set<Link> dead = skips.computeIfAbsent(key, k -> ConcurrentHashMap.newKeySet());
             if (!dead.add(incoming)) {
                 return false; // this incoming flow was already accounted as absent
             }
@@ -149,7 +146,7 @@ final class ExecState {
             if (arrived > 0 && arrived + skipped >= expected) {
                 awakened.add(key);
                 counter.set(0);
-                dead.removeAll(dead);
+                skips.remove(key);
                 deadEnds.remove(new DeadEnd(graph.id(), nodeId));
                 return true;
             }
@@ -162,7 +159,7 @@ final class ExecState {
     }
 
     private int skipped(String key) {
-        Set<String> dead = skips.get(key);
+        Set<Link> dead = skips.get(key);
         return dead == null ? 0 : dead.size();
     }
 
@@ -172,7 +169,7 @@ final class ExecState {
      * a join that a nested parallel inside the body is still feeding.
      */
     void joinReset(Graph graph, String nodeId) {
-        String key = graph.id() + "/" + nodeId;
+        String key = joinKey(graph, nodeId);
         AtomicInteger counter = counter(key);
         synchronized (counter) {
             counter.set(0);
@@ -180,6 +177,10 @@ final class ExecState {
             awakened.remove(key);
             deadEnds.remove(new DeadEnd(graph.id(), nodeId));
         }
+    }
+
+    private static String joinKey(Graph graph, String nodeId) {
+        return loopKey(graph, nodeId);
     }
 
     private AtomicInteger counter(String fullKey) {
@@ -231,20 +232,13 @@ final class ExecState {
     }
 
     /**
-     * Cached join-node ids inside a LOOP's body, used by the engine to reset
-     * join counters at each iteration start. Computed once per
-     * (graph, loop node) per evaluation.
+     * Graph nodes inside a LOOP body that need per-iteration re-arming:
+     * multi-input joins (their counters) and nested iterating LOOPs (their
+     * claims). Computed once per (graph, loop node) per evaluation.
      */
-    List<String> loopBodyJoins(Graph graph, String nodeId,
-            Supplier<List<String>> compute) {
-        return loopBodyJoins.computeIfAbsent(loopKey(graph, nodeId),
-            k -> compute.get());
-    }
+    record LoopBody(List<String> joins, List<String> loops) {}
 
-    /** Cached nested LOOP ids inside a LOOP's body, reset per outer iteration. */
-    List<String> loopBodyLoops(Graph graph, String nodeId,
-            Supplier<List<String>> compute) {
-        return loopBodyLoops.computeIfAbsent(loopKey(graph, nodeId),
-            k -> compute.get());
+    LoopBody loopBody(Graph graph, String nodeId, Supplier<LoopBody> compute) {
+        return loopBodies.computeIfAbsent(loopKey(graph, nodeId), k -> compute.get());
     }
 }

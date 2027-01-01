@@ -113,6 +113,7 @@ The body iterates sequentially (no back links; the graph must be a DAG); each ro
   A `PARALLEL` join cannot reach that state through a skipped branch: that shape is refused at build time (see §1, principle 2).
 - **Pairing invariant**: every `onNodeStart` has exactly one `onNodeEnd` (including failure paths).
 - **Branch isolation**: `merge` branch write buffering + clean merge + a conflict is an error; `shared` is an explicit opt-out.
+  A join gateway closing a fork and every node after it run in the fork's parent frame after all branches have merged.
 - **Failure classification**: configuration errors (`IllegalArgumentException`/`IllegalStateException`) are rethrown as-is;
   execution failures are wrapped as `FlowException` (with the `TASK_FAILED` prefix).
 

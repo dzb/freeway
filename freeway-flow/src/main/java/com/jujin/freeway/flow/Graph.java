@@ -20,7 +20,7 @@ public final class Graph {
     private final Map<String, Object> metas;
     private final Map<String, Node> nodes;
     private final List<Link> links;
-    private Node start;
+    private final Node start;
 
     Graph(GraphSpec blueprint) {
         // This is where the blueprint is brought to the form read below:
@@ -49,11 +49,12 @@ public final class Graph {
         }
 
         for (Map.Entry<String, NodeSpec> kv : blueprint.nodes().entrySet()) {
-            doAddNode(kv.getValue(), entryId, outgoing, nodeMap, linkAry);
+            doAddNode(kv.getValue(), outgoing, nodeMap, linkAry);
         }
 
         this.nodes = Collections.unmodifiableMap(nodeMap);
         this.links = List.copyOf(linkAry);
+        this.start = entryId == null ? null : nodeMap.get(entryId);
 
         // The reverse index, built in the same pass that walked the links to
         // build the nodes: Node.prevLinks() reads it instead of scanning the
@@ -342,7 +343,7 @@ public final class Graph {
         return spec.create();
     }
 
-    private void doAddNode(NodeSpec nodeSpec, String entryId,
+    private void doAddNode(NodeSpec nodeSpec,
                            Map<String, List<LinkSpec>> outgoing,
                            Map<String, Node> nodeMap, List<Link> linkAry) {
         List<LinkSpec> nodeLinks = outgoing.getOrDefault(nodeSpec.id(), Collections.emptyList());
@@ -352,11 +353,8 @@ public final class Graph {
         }
         linkAry.addAll(tmp);
 
-        Node node = new Node(this, nodeSpec, nodeSpec.type(), tmp);
+        Node node = new Node(this, nodeSpec, tmp);
         nodeMap.put(node.id(), node);
-        if (entryId != null && entryId.equals(nodeSpec.id())) {
-            start = node;
-        }
     }
 
     @Override

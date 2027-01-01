@@ -6,10 +6,6 @@ package com.jujin.freeway.flow;
 public final class ConditionDesc {
     private final Ref<Graph, ConditionHandler> ref;
 
-    ConditionDesc(Graph graph, String description) {
-        this(graph, description, null);
-    }
-
     ConditionDesc(Graph graph, String description, ConditionHandler handler) {
         this.ref = new Ref<>(graph, description, handler);
     }

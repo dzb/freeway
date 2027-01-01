@@ -505,21 +505,20 @@ public final class GraphSpec {
         //     collides — one hash-set touch per edge, so a 20k-link chain
         //     validates in linear time.
         Set<String> unconditionalPairs = new HashSet<>();
-        Set<String> anyPairs = new HashSet<>();
+        Set<String> conditionalPairs = new HashSet<>();
         for (LinkSpec link : links) {
             String pair = link.from + '\u0000' + link.to;
             boolean unconditional = link.whenHandler == null && (link.when == null || link.when.isBlank());
             if (unconditional) {
-                if (!unconditionalPairs.add(pair)) {
+                if (!unconditionalPairs.add(pair) || conditionalPairs.contains(pair)) {
                     throw duplicateUnconditional(link);
                 }
-                if (anyPairs.contains(pair)) {
+            } else {
+                if (unconditionalPairs.contains(pair)) {
                     throw duplicateUnconditional(link);
                 }
-            } else if (unconditionalPairs.contains(pair)) {
-                throw duplicateUnconditional(link);
+                conditionalPairs.add(pair);
             }
-            anyPairs.add(pair);
         }
 
         // 1.7 Closed vocabulary, expressions, join declaration and data keys —
@@ -569,29 +568,20 @@ public final class GraphSpec {
         //    The entry node keeps its original type in the runtime graph;
         //    execution starts from that node regardless of type.
         String resolvedEntry = resolveEntry();
-        List<String> starts = nodes.values().stream()
-            // When entry is explicit, it is the ONLY start candidate: a
-            // stray START node must not reject the graph (the old check
-            // counted every START, making the error's own remedy — "use
-            // 'entry'" — impossible).
-            .filter(n -> entry != null && !entry.isEmpty()
-                ? n.id.equals(resolvedEntry)
-                : n.type == NodeType.START)
-            .map(n -> n.id)
-            .distinct()
-            .toList();
-        if (starts.isEmpty()) {
+        if (resolvedEntry == null) {
+            List<String> starts = nodes.values().stream()
+                .filter(n -> n.type == NodeType.START)
+                .map(n -> n.id)
+                .toList();
+            if (starts.isEmpty()) {
+                throw new IllegalStateException(
+                    "No entry node found in graph: " + id
+                    + ". Set 'entry' or add a START node."
+                );
+            }
             throw new IllegalStateException(
-                "No entry node found in graph: " + id
-                + ". Set 'entry' or add a START node."
-            );
-        }
-        if (starts.size() > 1) {
-            String detail = entry != null
-                ? "Explicit entry is '" + entry + "', but multiple START nodes exist: " + starts
-                : "Multiple START nodes (" + starts + ") without explicit 'entry'";
-            throw new IllegalStateException(
-                detail + " in graph: " + id
+                "Multiple START nodes (" + starts + ") without explicit 'entry'"
+                + " in graph: " + id
                 + ". Use 'entry' to specify which START is the graph entry point."
             );
         }
