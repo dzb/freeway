@@ -278,4 +278,21 @@ class OverrideFileTierTest {
             warnings.stream().anyMatch(w -> w.contains("declared-but-absent.properties")),
             "a file named by freeway.config.file that is not there must be named: " + warnings);
     }
+    @Test
+    void absentDeclaredFileIsWarnedOnceAcrossReloads(@TempDir Path dir) {
+        Path missing = dir.resolve("declared-missing-reload.properties");
+        ConfigFilePlan plan = new ConfigFilePlan(List.of(
+            new ConfigFilePlan.File(missing, ConfigFilePlan.Role.DECLARED)));
+        List<String> warnings = captureWarnings(() -> {
+            plan.read();
+            plan.read();
+            plan.read();
+        });
+        long matching = warnings.stream()
+            .filter(w -> w.contains("declared-missing-reload.properties"))
+            .count();
+        assertEquals(1, matching,
+            "a missing declared file must be warned once, not on every hot reload: " + warnings);
+    }
+
 }

@@ -5,6 +5,38 @@ All notable changes to Freeway will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Commons numeric coercion and scoped cleanup**: integral conversions bound
+  the decimal magnitude before materializing a `BigInteger` (short exponent
+  spellings such as `1e999999999` fail fast); a failed `ScopedCache` factory
+  keeps its per-key guard so queued waiters stay serialized; cached null values
+  still run entry/global cleanups; `JsonWriter` optionals no longer shift
+  pretty indentation or consume JSON depth; assignable leaf values keep their
+  concrete identity during JSON coercion; console color detection uses
+  `Console.isTerminal()`.
+- **Boot config and startup cleanup**: `freeway.config.file` entries resolve
+  against the configured work directory, missing declared files warn once
+  across hot reloads, watcher startup failures cannot leak a `WatchService` or
+  fail startup, and config/app close errors are suppressed on the primary
+  startup failure.
+- **DB query and dialect consistency**: `Query.execute()` on INSERT returns
+  generated keys; re-binding a reused `Query` invalidates cached expansion;
+  PostgreSQL index introspection matches mixed-case table names; SQLite
+  declares bracket identifier quoting to the SQL scanner.
+- **HTTP request body and CORS**: closing an unread fixed/chunked request body
+  no longer closes the transport socket before the handler can write its
+  response; an explicit CORS origin allow-list always emits `Vary: Origin`.
+- **Cloud RPC and mesh lifecycle**: async RPC with a null/zero deadline uses
+  the configured request timeout as its end-to-end bound; a malformed
+  discovered-peer snapshot keeps the previous roster; a failed mesh keepalive
+  probe cancels its scheduler task.
+- **IoC nested realization**: nested realize frames share the one-shot
+  `@PostConstruct` claim so a provider returning a nested prototype does not
+  run its callback twice.
+
 ## [2.0.8] - 2027-01-01
 
 ### Fixed

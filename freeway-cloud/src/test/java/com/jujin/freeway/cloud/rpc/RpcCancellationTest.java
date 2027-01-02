@@ -73,4 +73,43 @@ class RpcCancellationTest {
             server.stop(0);
         }
     }
+    @Test
+    void nullDeadlineCapsAsyncRetriesAtConfiguredRequestTimeout() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/fail", exchange -> {
+            requests.incrementAndGet();
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+        });
+        server.start();
+        RpcHttpClientDefault client = new RpcHttpClientDefault(
+            serviceId -> List.of(ServiceInstance.of("svc", "i1",
+                ServiceEndpoint.of("http", "127.0.0.1", server.getAddress().getPort()),
+                Map.of())),
+            new LoadBalancerDefault(),
+            new RpcHttpClientDefault.Deps(
+                List.of(), new RetryerDefault(5, 600, 600), null, null,
+                TransportSecurity.NONE, null, null),
+            new RpcHttpClientDefault.Options(
+                Duration.ofMillis(300), Duration.ofSeconds(2), Duration.ofMillis(200)));
+        try {
+            var future = client.callAsync("svc", RpcRequest.get("/fail"), null);
+            Throwable failure = null;
+            try {
+                future.get(3, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.ExecutionException e) {
+                failure = e.getCause();
+            }
+            assertTrue(failure instanceof RpcException,
+                "expected an RpcException timeout, got: " + failure);
+            assertEquals(1, requests.get(),
+                "null deadline must use the configured request timeout, not retry unbounded");
+            assertTrue(((RpcException) failure).retryable());
+        } finally {
+            client.close();
+            server.stop(0);
+        }
+    }
+
 }

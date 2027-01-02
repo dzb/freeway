@@ -69,6 +69,12 @@ final class QueryImpl implements Query {
             );
         }
         namedParams.put(name, value);
+        // The expanded form is derived from the current bindings: invalidate
+        // it so a reused Query re-expands with the new value, and a failed
+        // expansion does not leave a stale checked flag behind.
+        expandedChecked = false;
+        expandedSql = null;
+        expandedFlatParams = null;
         return this;
     }
 
@@ -330,7 +336,6 @@ final class QueryImpl implements Query {
         if (expandedChecked) {
             return;
         }
-        expandedChecked = true;
         if (!namedParams.isEmpty()) {
             rejectMixedPlaceholderStyles();
             expandNamed();
@@ -339,6 +344,7 @@ final class QueryImpl implements Query {
         } else {
             expandPositional();
         }
+        expandedChecked = true;
     }
 
     private void autoBindNamed() {

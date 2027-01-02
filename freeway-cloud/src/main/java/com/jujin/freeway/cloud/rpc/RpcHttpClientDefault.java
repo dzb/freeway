@@ -334,7 +334,7 @@ public final class RpcHttpClientDefault implements RpcHttpClient {
         int maxAttempts) {
         requireUsable(serviceId);
         long deadlineNanos = deadline == null || deadline.isZero() || deadline.isNegative()
-            ? 0L
+            ? requestTimeout.toNanos()
             : deadline.toNanos();
         // Capture the caller's invocation context before handing the work to
         // another thread: ScopedValue/ThreadLocal do not propagate implicitly.

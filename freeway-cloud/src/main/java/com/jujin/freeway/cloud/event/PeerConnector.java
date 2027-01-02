@@ -277,8 +277,11 @@ final class PeerConnector implements AutoCloseable {
      * is how a peer used to be lost by neither side dialing it.</p>
      */
     public synchronized void replaceDiscoveredPeers(List<String> peers) {
+        // Parse first: a malformed snapshot must leave the previous roster
+        // and its dialers untouched rather than clearing before it throws.
+        List<PeerAddress> parsed = parse(peers);
         discovered.clear();
-        discovered.addAll(parse(peers));
+        discovered.addAll(parsed);
         sync();
     }
 

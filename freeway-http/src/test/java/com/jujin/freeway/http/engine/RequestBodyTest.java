@@ -111,4 +111,46 @@ class RequestBodyTest {
         var body = new RequestBody(new ByteArrayInputStream(new byte[0]), 0, false);
         assertTrue(body.drain(1024));
     }
+    @Test
+    void closingUnreadFixedBodyDoesNotCloseTransportStream() throws Exception {
+        byte[] data = new byte[70_000];
+        TrackingInputStream raw = new TrackingInputStream(data);
+        RequestBody body = new RequestBody(raw, data.length, false);
+        body.stream().close();
+        assertFalse(raw.closed,
+            "closing the request body must leave the connection open for the response");
+        assertFalse(body.drain(200_000),
+            "an abandoned unread body must refuse keep-alive reuse");
+    }
+
+    @Test
+    void closingUnreadChunkedBodyDoesNotCloseTransportStream() throws Exception {
+        byte[] data = new byte[70_000];
+        java.io.ByteArrayOutputStream rawBytes = new java.io.ByteArrayOutputStream();
+        rawBytes.write((Integer.toHexString(data.length) + "\r\n")
+            .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        rawBytes.write(data);
+        rawBytes.write("\r\n0\r\n\r\n"
+            .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        TrackingInputStream raw = new TrackingInputStream(rawBytes.toByteArray());
+        RequestBody body = new RequestBody(raw, -1, true);
+        body.stream().close();
+        assertFalse(raw.closed,
+            "closing a chunked request body must not kill the socket before the response");
+        assertFalse(body.drain(200_000));
+    }
+
+    private static final class TrackingInputStream extends ByteArrayInputStream {
+        boolean closed;
+
+        TrackingInputStream(byte[] data) {
+            super(data);
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+    }
+
 }

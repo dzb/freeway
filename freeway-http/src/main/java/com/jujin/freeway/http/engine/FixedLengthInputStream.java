@@ -67,12 +67,11 @@ final class FixedLengthInputStream extends InputStream {
             long bounded = Math.min(remaining, MAX_CLOSE_DRAIN);
             long drained = drain(bounded);
             remaining -= drained;
-            if (remaining > 0) {
-                // A body past the close-path bound is abandoned: closing the
-                // transport stream stops the unbounded drain and prevents the
-                // next request from consuming leftover body bytes as a request.
-                in.close();
-            }
+            // A body past the close-path bound is abandoned rather than drained
+            // further: mark it closed so the transport refuses keep-alive reuse
+            // and closes the socket after the response is written. Never close
+            // the underlying transport stream here — closing the request body
+            // must not kill the socket before the handler can send its reply.
             eof = true;
         }
     }

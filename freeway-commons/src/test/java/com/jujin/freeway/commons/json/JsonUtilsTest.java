@@ -358,6 +358,27 @@ class JsonUtilsTest {
     }
 
     @Test
+    void optionalDoesNotShiftPrettyIndentationOrNestingDepth() {
+        assertEquals("{\n  \"a\": {\n    \"b\": 1\n  }\n}",
+            JsonUtils.toPrettyJson(java.util.Map.of(
+                "a", Optional.of(java.util.Map.of("b", 1)))));
+
+        Object scalar = Optional.of("x");
+        for (int i = 0; i < JsonParser.MAX_DEPTH + 20; i++) {
+            scalar = Optional.of(scalar);
+        }
+        assertEquals("\"x\"", JsonUtils.toJson(scalar),
+            "Optional wrappers emit no JSON nesting and must not consume the depth budget");
+    }
+
+    @Test
+    void alreadyAssignableLeafKeepsItsConcreteIdentity() {
+        StringBuilder value = new StringBuilder("hello");
+        assertSame(value, JsonUtils.coerce(value, StringBuilder.class),
+            "normalization must not turn a StringBuilder into a String before coercion");
+    }
+
+    @Test
     void coercesJsonToRecord() {
         JsonObject data = JsonUtils.object();
         data.put("name", "test");

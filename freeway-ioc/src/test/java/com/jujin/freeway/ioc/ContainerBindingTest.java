@@ -330,6 +330,26 @@ class ContainerBindingTest {
             missing.getMessage());
     }
 
+    @Test
+    void providerReturningNestedPrototypePostConstructsItOnce() {
+        NestedInitProbe.inits.set(0);
+        Container container = Freeway.create(binder -> {
+            binder.bind(NestedInitProbe.class).to(NestedInitProbe.class)
+                .scope(Scope.PROTOTYPE);
+            binder.bind(NestedInitHolder.class)
+                .to(c -> new NestedInitHolder(c.get(NestedInitProbe.class)));
+        });
+        try {
+            NestedInitHolder holder = container.get(NestedInitHolder.class);
+            assertEquals(1, NestedInitProbe.inits.get(),
+                "the prototype initialized inside the provider must not run @PostConstruct again"
+                    + " when the enclosing realization finishes");
+            assertEquals(holder.probe.getClass(), NestedInitProbe.class);
+        } finally {
+            container.close();
+        }
+    }
+
     private static <T extends Throwable> T findCause(Throwable ex, Class<T> type) {
         Throwable t = ex;
         while (t != null) {
@@ -341,4 +361,22 @@ class ContainerBindingTest {
         throw new AssertionError(
             "expected " + type.getSimpleName() + " in cause chain, got: " + ex, ex);
     }
+
+    static final class NestedInitProbe {
+        static final AtomicInteger inits = new AtomicInteger();
+
+        @PostConstruct
+        void init() {
+            inits.incrementAndGet();
+        }
+    }
+
+    static final class NestedInitHolder {
+        final NestedInitProbe probe;
+
+        NestedInitHolder(NestedInitProbe probe) {
+            this.probe = probe;
+        }
+    }
+
 }

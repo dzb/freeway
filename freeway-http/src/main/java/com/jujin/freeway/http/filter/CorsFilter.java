@@ -207,13 +207,16 @@ public final class CorsFilter implements HttpFilter {
             return;
         }
 
+        // An explicit origin allow-list makes the response representation
+        // origin-dependent even when the request has no Origin or is rejected;
+        // shared caches need Vary on every such response, not only allowed ones.
+        if (!allowAll) {
+            ctx.addVary("Origin");
+        }
         String requestOrigin = ctx.header("Origin").orElse(null);
         String acao = resolveAllowedOrigin(requestOrigin);
         if (acao != null) {
             ctx.setHeader("Access-Control-Allow-Origin", acao);
-            if (!"*".equals(acao)) {
-                ctx.addVary("Origin");
-            }
             if (allowCredentials) {
                 ctx.setHeader(
                     "Access-Control-Allow-Credentials", "true");

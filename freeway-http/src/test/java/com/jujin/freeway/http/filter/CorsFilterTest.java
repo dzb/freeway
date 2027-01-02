@@ -62,4 +62,21 @@ class CorsFilterTest {
         filter.doFilter(ctx, e -> e.sendText(200, "ok"));
         assertEquals("Accept, Origin", ctx.responseHeader("Vary"));
     }
+    @Test
+    void explicitAllowListAddsVaryEvenWhenOriginIsAbsentOrRejected() throws Exception {
+        CorsFilter filter = new CorsFilter(true, List.of("https://allowed.example"),
+            List.of("GET"), List.of(), List.of(), null, false);
+
+        TestExchange noOrigin = new TestExchange("GET", "/api");
+        filter.doFilter(noOrigin, e -> e.sendText(200, "ok"));
+        assertEquals("Origin", noOrigin.responseHeader("Vary"));
+
+        TestExchange rejected = new TestExchange("OPTIONS", "/api")
+            .requestHeader("Origin", "https://denied.example")
+            .requestHeader("Access-Control-Request-Method", "GET");
+        filter.doFilter(rejected, e -> e.sendText(200, "ok"));
+        assertEquals(403, rejected.status());
+        assertEquals("Origin", rejected.responseHeader("Vary"));
+    }
+
 }

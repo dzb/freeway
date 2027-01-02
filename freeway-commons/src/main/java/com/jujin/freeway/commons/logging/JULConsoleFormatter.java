@@ -58,7 +58,10 @@ public final class JULConsoleFormatter extends Formatter {
         if ("never".equalsIgnoreCase(override) || "false".equalsIgnoreCase(override)) {
             return false;
         }
-        return System.console() != null;
+        // JDK 22+ can return a Console even when stdin/stdout are redirected;
+        // isTerminal() is the real TTY fact we want to gate ANSI colors on.
+        java.io.Console console = System.console();
+        return console != null && console.isTerminal();
     }
 
 }

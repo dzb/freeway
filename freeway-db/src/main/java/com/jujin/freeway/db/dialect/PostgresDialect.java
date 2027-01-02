@@ -95,8 +95,8 @@ public final class PostgresDialect implements Dialect {
     @Override
     public Set<String> existingIndexes(Database db, String tableName) {
         return querySet(db,
-            "SELECT indexname FROM pg_indexes WHERE schemaname = ? AND tablename = ?",
-            effectiveSchema(), tableName.toLowerCase(Locale.ROOT));
+            "SELECT indexname FROM pg_indexes WHERE schemaname = ? AND LOWER(tablename) = LOWER(?)",
+            effectiveSchema(), tableName);
     }
 
     @Override

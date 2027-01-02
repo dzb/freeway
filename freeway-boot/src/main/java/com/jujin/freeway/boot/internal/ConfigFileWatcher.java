@@ -73,7 +73,7 @@ final class ConfigFileWatcher implements AutoCloseable {
         WatchService watchService;
         try {
             watchService = FileSystems.getDefault().newWatchService();
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             LOG.warn("Config watch disabled: {}", e.getMessage());
             return null;
         }
@@ -82,7 +82,7 @@ final class ConfigFileWatcher implements AutoCloseable {
                 watchService.close(); // nothing to watch — do not hold the handle
                 return null;
             }
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             LOG.warn("Config watch disabled: {}", e.getMessage());
             closeQuietly(watchService);
             return null;

@@ -586,9 +586,11 @@ public final class ContainerImpl implements Container {
      * </p>
      *
      * <p>Thread-local by design. Two threads realizing different bindings must
-     * not see each other's records, and no lock is held here: a nested realize
-     * on the same thread pushes its own scope, and a different thread never
-     * shares this.
+     * not see each other's records, and no lock is held here. Nested realizes
+     * on the same thread share the outermost scope's set: a provider that
+     * resolves a prototype and returns that same instance for its own binding
+     * must not post-construct it a second time when the outer realization
+     * finishes. A different thread never shares this.
      * </p>
      */
     private boolean claimPostConstruct(Object instance) {
@@ -597,14 +599,16 @@ public final class ContainerImpl implements Container {
     }
 
     /**
-     * Opens a realize scope, returning the previous one for
+     * Opens (or joins) a realize scope, returning the previous one for
      * {@link #exitRealize} — or {@code null} at the outermost level. The
-     * returned value is the caller's to restore, which is what makes nesting
-     * work: a provider that resolves services re-enters here.
+     * returned value is the caller's to restore; nested realizations join the
+     * existing set so the one-shot claim spans the whole outer realization.
      */
     Set<Object> enterRealize() {
         Set<Object> previous = realizing.get();
-        realizing.set(Collections.newSetFromMap(new IdentityHashMap<>()));
+        if (previous == null) {
+            realizing.set(Collections.newSetFromMap(new IdentityHashMap<>()));
+        }
         return previous;
     }
 

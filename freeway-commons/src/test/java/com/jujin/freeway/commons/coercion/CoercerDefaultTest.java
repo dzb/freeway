@@ -754,6 +754,20 @@ class CoercerDefaultTest {
     }
 
     @Test
+    void shortExponentHugeMagnitudeFailsFastWithoutMaterializing() {
+        // Length limits alone do not catch 1e999999999: BigDecimal stores it
+        // compactly and toBigInteger() would allocate a billion digits.
+        assertThrows(IllegalArgumentException.class,
+            () -> coercer.coerce("1e999999999", Integer.class));
+        assertThrows(IllegalArgumentException.class,
+            () -> coercer.coerce("1e999999999", Long.class));
+        assertThrows(IllegalArgumentException.class,
+            () -> coercer.coerce("1e999999999", BigInteger.class));
+        assertThrows(IllegalArgumentException.class,
+            () -> coercer.coerce(new BigDecimal("1e999999999"), Character.class));
+    }
+
+    @Test
     void exactVoidRuleDoesNotInterceptNull() {
         coercer.register(new CoerceRule<>(Void.class, String.class, ignored -> "not null"));
         assertNull(coercer.coerce(null, String.class));

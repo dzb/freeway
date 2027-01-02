@@ -345,11 +345,15 @@ public final class CoercerDefault implements Coercer {
             rejectNonFinite(n, "Character");
             // longValue() narrows BigInteger/BigDecimal to the low 64 bits,
             // so the range check must run on the exact value first.
-            BigInteger bi = n instanceof BigDecimal bd
-                ? bd.toBigInteger() // truncate the fraction, like (char)
-                : n instanceof BigInteger i
-                    ? i
-                    : BigInteger.valueOf(n.longValue());
+            BigInteger bi;
+            if (n instanceof BigDecimal bd) {
+                requireIntegralMagnitude(bd, "Character");
+                bi = bd.toBigInteger(); // truncate the fraction, like (char)
+            } else if (n instanceof BigInteger i) {
+                bi = i;
+            } else {
+                bi = BigInteger.valueOf(n.longValue());
+            }
             if (
                 bi.compareTo(BigInteger.ZERO) < 0 ||
                 bi.compareTo(BigInteger.valueOf(Character.MAX_VALUE)) > 0
@@ -376,12 +380,17 @@ public final class CoercerDefault implements Coercer {
 
     private static BigInteger coerceToBigInteger(Object value) {
         if (value instanceof BigInteger i) return i;
-        if (value instanceof BigDecimal d) return d.toBigInteger();
+        if (value instanceof BigDecimal d) {
+            requireIntegralMagnitude(d, "BigInteger");
+            return d.toBigInteger();
+        }
         if (value instanceof Number n) {
             rejectNonFinite(n, "BigInteger");
             // Route through the decimal representation: longValue() would
             // silently saturate out-of-range floats (1e30 → Long.MAX_VALUE).
-            return new BigDecimal(String.valueOf(n)).toBigInteger();
+            BigDecimal decimal = new BigDecimal(String.valueOf(n));
+            requireIntegralMagnitude(decimal, "BigInteger");
+            return decimal.toBigInteger();
         }
         String text = String.valueOf(value).strip();
         requireExactNumberLength(text, "BigInteger");
@@ -391,7 +400,25 @@ public final class CoercerDefault implements Coercer {
             // Decimal or exponent notation ("1e30", "5.5") — the BigInteger
             // constructor rejects it; route through BigDecimal like the
             // Number path so the magnitudes match.
-            return new BigDecimal(text).toBigInteger();
+            BigDecimal decimal = new BigDecimal(text);
+            requireIntegralMagnitude(decimal, "BigInteger");
+            return decimal.toBigInteger();
+        }
+    }
+
+    /**
+     * Bounds the integral magnitude before {@code BigDecimal.toBigInteger()}
+     * materializes it: a short exponent spelling such as {@code 1e999999999}
+     * is cheap to parse and store but allocates a billion-digit BigInteger.
+     * Integral digits are {@code precision - scale} (a negative scale makes a
+     * huge exponent show up here), compared in long space so the arithmetic
+     * itself cannot overflow.
+     */
+    private static void requireIntegralMagnitude(BigDecimal value, String target) {
+        long integralDigits = (long) value.precision() - value.scale();
+        if (integralDigits > MAX_EXACT_NUMBER_LENGTH) {
+            throw new IllegalArgumentException(
+                "Cannot coerce to " + target + ": integral magnitude has too many digits");
         }
     }
 
@@ -493,13 +520,17 @@ public final class CoercerDefault implements Coercer {
     /** Truncated integer magnitude, before narrowing can wrap or saturate it. */
     private static BigInteger exactIntegerValue(Number n) {
         if (n instanceof BigInteger i) return i;
-        if (n instanceof BigDecimal d) return d.toBigInteger();
+        if (n instanceof BigDecimal d) {
+            requireIntegralMagnitude(d, "integral");
+            return d.toBigInteger();
+        }
         // A floating-point value can be exactly representable even when its
         // shortest decimal spelling rounds beyond an integral boundary.
-        if (n instanceof Float || n instanceof Double) {
-            return new BigDecimal(n.doubleValue()).toBigInteger();
-        }
-        return new BigDecimal(String.valueOf(n)).toBigInteger();
+        BigDecimal decimal = n instanceof Float || n instanceof Double
+            ? new BigDecimal(n.doubleValue())
+            : new BigDecimal(String.valueOf(n));
+        requireIntegralMagnitude(decimal, "integral");
+        return decimal.toBigInteger();
     }
 
     /**
@@ -579,8 +610,8 @@ public final class CoercerDefault implements Coercer {
     }
 
     private static void checkRange(BigDecimal bd, Class<?> targetType) {
-        BigInteger bi = bd.toBigInteger();
-        checkRange(bi, targetType);
+        requireIntegralMagnitude(bd, targetType.getSimpleName());
+        checkRange(bd.toBigInteger(), targetType);
     }
 
     private static Number coerceNumberFromString(

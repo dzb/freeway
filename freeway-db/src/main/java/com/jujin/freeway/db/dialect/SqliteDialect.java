@@ -34,6 +34,12 @@ public final class SqliteDialect implements Dialect {
     }
 
     @Override
+    public boolean bracketQuoting() {
+        // SQLite also accepts [identifier] quoting (a compatibility form).
+        return true;
+    }
+
+    @Override
     public boolean generatedPrimaryKeyInline() {
         // SQLite requires the generated PK declared on the column itself:
         // "id" INTEGER PRIMARY KEY AUTOINCREMENT

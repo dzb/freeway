@@ -331,6 +331,23 @@ class ScopedCacheTest {
         // should not throw NPE
     }
 
+    @Test
+    void nullCacheValueStillRunsEntryAndGlobalCleanups() {
+        AtomicInteger entryCleanups = new AtomicInteger();
+        AtomicInteger globalNulls = new AtomicInteger();
+        ScopedCache.onClose(v -> {
+            if (v == null) globalNulls.incrementAndGet();
+        });
+        ScopedCache.within(() -> {
+            ScopedCache.computeIfAbsent("nullVal", () -> null,
+                v -> entryCleanups.incrementAndGet());
+        });
+        assertEquals(1, entryCleanups.get(),
+            "a cached null entry is still an entry whose cleanup runs on scope exit");
+        assertEquals(1, globalNulls.get(),
+            "global onClose handlers observe cached null values too");
+    }
+
     // ==================== entry cleanup ====================
 
     @Test
@@ -458,4 +475,78 @@ class ScopedCacheTest {
             pool.shutdownNow();
         }
     }
+    @Test
+    void failedFactoryKeepsTheKeyGuardUntilQueuedWaitersFinish() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        Executor wrapped = ScopeSession.wrap(pool);
+        java.util.concurrent.CountDownLatch aStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseA = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch bStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseB = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch cStarted = new java.util.concurrent.CountDownLatch(1);
+        try {
+            ScopedCache.within(() -> {
+                FutureTask<String> a = new FutureTask<>(() -> ScopedCache.computeIfAbsent("k", () -> {
+                    aStarted.countDown();
+                    try {
+                        releaseA.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    throw new IllegalStateException("first factory failed");
+                }));
+                wrapped.execute(a);
+                try {
+                    assertTrue(aStarted.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                FutureTask<String> b = new FutureTask<>(() -> ScopedCache.computeIfAbsent("k", () -> {
+                    bStarted.countDown();
+                    try {
+                        releaseB.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return "B";
+                }));
+                wrapped.execute(b);
+                try {
+                    Thread.sleep(100); // let B block on A's guard
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                releaseA.countDown();
+                try {
+                    assertTrue(bStarted.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                FutureTask<String> c = new FutureTask<>(() -> ScopedCache.computeIfAbsent("k", () -> {
+                    cStarted.countDown();
+                    return "C";
+                }));
+                wrapped.execute(c);
+                try {
+                    assertFalse(cStarted.await(200, TimeUnit.MILLISECONDS),
+                        "a third caller must wait on the same guard, not race B's factory");
+                    releaseB.countDown();
+                    assertEquals("B", c.get(5, TimeUnit.SECONDS));
+                    assertFalse(cStarted.getCount() == 0,
+                        "C must reuse B's cached value instead of running its factory");
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                } catch (java.util.concurrent.ExecutionException e) {
+                    throw new AssertionError(e);
+                } catch (java.util.concurrent.TimeoutException e) {
+                    throw new AssertionError(e);
+                }
+            });
+        } finally {
+            releaseA.countDown();
+            releaseB.countDown();
+            pool.shutdownNow();
+        }
+    }
+
 }

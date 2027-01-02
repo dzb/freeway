@@ -117,7 +117,7 @@ public final class DatabaseImpl implements Database {
             currentTx(),
             sql,
             params,
-            false
+            SqlTextParser.hasTopLevelInsert(sql, dialect)
         );
     }
 

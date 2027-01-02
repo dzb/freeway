@@ -143,6 +143,10 @@ public final class MeshKeepalive implements AutoCloseable {
 
     private void fail() {
         if (closed.compareAndSet(false, true)) {
+            ScheduledFuture<?> current = ticker;
+            if (current != null) {
+                current.cancel(false);
+            }
             onTimeout.run();
         }
     }

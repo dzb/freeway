@@ -92,13 +92,10 @@ final class ChunkedInputStream extends InputStream {
                 // best-effort drain; the stream is going away either way
             }
             if (!eof) {
-                // Past the bound the body is abandoned and the transport stream
-                // is closed, so the connection is not reused with unread bytes.
-                try {
-                    in.close();
-                } catch (IOException ignored) {
-                    // already unusable
-                }
+                // Past the bound the body is abandoned; the wrapper stays
+                // closed so the transport refuses keep-alive reuse and closes
+                // the socket after the response. Do not close the underlying
+                // transport stream: the handler still needs to write the reply.
                 eof = true;
             }
         }

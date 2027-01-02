@@ -166,6 +166,13 @@ final class JsonCoercions {
         Coercer coercer,
         TypeContext context
     ) {
+        // A value already assignable to a concrete target keeps its identity:
+        // normalization would turn a CharSequence/Date/Path/File subclass into
+        // a different leaf before the assignability check below. Object.class
+        // still normalizes first so raw trees keep their established shape.
+        if (rawType != Object.class && rawType.isInstance(value)) {
+            return rawType.cast(value);
+        }
         Object plain = normalize(value);
         if (plain == null) {
             return coercer.coerce(null, rawType);

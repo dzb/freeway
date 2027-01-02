@@ -225,9 +225,10 @@ public final class ScopeSession {
             try {
                 created = factory.get();
             } catch (Throwable failure) {
-                synchronized (lock) {
-                    keyLocks.remove(key, guard);
-                }
+                // Keep the per-key guard: waiters already blocked on it must
+                // stay serialized with new callers until closeValues removes
+                // it with the session. Removing it here lets a third caller
+                // create a fresh guard and race a waiter into the factory.
                 throw failure;
             }
             boolean cached;
@@ -259,8 +260,7 @@ public final class ScopeSession {
                 return;
             }
             closed = true;
-            snapshot = cache.entrySet().stream()
-                    .filter(e -> e.getValue() != null).toList();
+            snapshot = new ArrayList<>(cache.entrySet());
             pendingCleanups = new LinkedHashMap<>(cleanups);
             cache.clear();
             cleanups.clear();

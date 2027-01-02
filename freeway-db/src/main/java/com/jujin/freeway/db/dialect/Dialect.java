@@ -250,8 +250,8 @@ public interface Dialect {
     }
 
     /**
-     * Whether {@code [bracket]} identifier quoting is supported (SQL Server).
-     * No built-in dialect uses it; kept for custom dialects.
+     * Whether {@code [bracket]} identifier quoting is supported (SQL Server,
+     * SQLite). Custom dialects may opt in as well.
      */
     default boolean bracketQuoting() {
         return false;

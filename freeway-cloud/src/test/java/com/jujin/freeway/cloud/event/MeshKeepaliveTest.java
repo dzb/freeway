@@ -175,4 +175,20 @@ class MeshKeepaliveTest {
                 "a transport lock that never clears must still hit the liveness budget");
         }
     }
+    @Test
+    void failedProbeCancelsItsScheduledTask() throws Exception {
+        CountDownLatch fired = new CountDownLatch(1);
+        try (MeshKeepalive keepalive = probe(
+                payload -> PingResult.FAILED, fired::countDown, 20, 20)) {
+            keepalive.start();
+            assertTrue(fired.await(2, TimeUnit.SECONDS));
+            java.lang.reflect.Field field = MeshKeepalive.class.getDeclaredField("ticker");
+            field.setAccessible(true);
+            java.util.concurrent.ScheduledFuture<?> future =
+                (java.util.concurrent.ScheduledFuture<?>) field.get(keepalive);
+            assertTrue(future.isCancelled(),
+                "a failed probe must cancel its scheduler task instead of leaving a no-op ticker behind");
+        }
+    }
+
 }

@@ -367,6 +367,14 @@ class SqlTextParserTest {
     }
 
     @Test
+    void sqliteBracketIdentifierHidesNamedParameter() {
+        var r = SqlTextParser.parseNamed(
+            "select [a:b] from t where id = :id", new SqliteDialect());
+        assertEquals(List.of("id"), r.names());
+        assertEquals("select [a:b] from t where id = ?", r.sql());
+    }
+
+    @Test
     void hashCommentIsSkipped() {
         var r = SqlTextParser.parseNamed("select 1 # :x\nfrom t");
         assertEquals(List.of(), r.names());

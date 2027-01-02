@@ -267,7 +267,7 @@ public final class FreewayApp {
             // open (e.g. the hot-reload watcher).
             try {
                 config.close();
-            } catch (RuntimeException closeFailure) {
+            } catch (Throwable closeFailure) {
                 ex.addSuppressed(closeFailure);
             }
             throw ex;
@@ -291,7 +291,7 @@ public final class FreewayApp {
                     }
                     try {
                         target.close();
-                    } catch (Exception ex) {
+                    } catch (Throwable ex) {
                         LOG.warn("Error during shutdown", ex);
                     }
                 });
@@ -307,10 +307,10 @@ public final class FreewayApp {
             });
             try {
                 Runtime.getRuntime().addShutdownHook(shutdownThread);
-            } catch (RuntimeException ex) {
+            } catch (Throwable ex) {
                 try {
                     app.close();
-                } catch (RuntimeException closeFailure) {
+                } catch (Throwable closeFailure) {
                     ex.addSuppressed(closeFailure);
                 }
                 throw ex;

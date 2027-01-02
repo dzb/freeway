@@ -85,4 +85,21 @@ class PeerConnectorOptionsTest {
         assertThrows(IllegalArgumentException.class,
             () -> PeerConnector.Options.defaults().withKeepalive(-1));
     }
+    @Test
+    void malformedDiscoveredSnapshotKeepsPreviousRoster() throws Exception {
+        PeerConnector connector = new PeerConnector(new PeerHub(),
+            PeerConnector.Options.defaults().withBackoff(20, 50));
+        try {
+            connector.replaceDiscoveredPeers(java.util.List.of("10.0.0.1:8080"));
+            assertThrows(IllegalArgumentException.class,
+                () -> connector.replaceDiscoveredPeers(java.util.List.of("10.0.0.1:bad")));
+            java.lang.reflect.Field field = PeerConnector.class.getDeclaredField("discovered");
+            field.setAccessible(true);
+            assertEquals(1, ((java.util.Set<?>) field.get(connector)).size(),
+                "a malformed snapshot must not clear the previous discovered roster");
+        } finally {
+            connector.close();
+        }
+    }
+
 }

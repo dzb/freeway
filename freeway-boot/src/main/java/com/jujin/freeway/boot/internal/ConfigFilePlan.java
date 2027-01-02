@@ -20,6 +20,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -65,6 +67,8 @@ final class ConfigFilePlan {
     }
 
     private final List<File> files;
+    /** Declared paths whose absence was already reported; reloads stay quiet. */
+    private final Set<Path> warnedMissingDeclared = ConcurrentHashMap.newKeySet();
 
     ConfigFilePlan(List<File> files) {
         this.files = List.copyOf(Objects.requireNonNull(files, "files"));
@@ -110,7 +114,7 @@ final class ConfigFilePlan {
         String configFiles = EnvKeys.bootstrap(ConfigKeys.CONFIG_FILE);
         for (String extra : (configFiles == null ? "" : configFiles).split(",")) {
             if (!extra.isBlank()) {
-                files.add(new File(Path.of(extra.trim()), Role.DECLARED));
+                files.add(new File(workDir.resolve(extra.trim()), Role.DECLARED));
             }
         }
         return new ConfigFilePlan(files);
@@ -147,13 +151,14 @@ final class ConfigFilePlan {
         return new Snapshot(loaded);
     }
 
-    private static Map<String, String> load(File file) {
+    private Map<String, String> load(File file) {
         Path path = file.path();
         if (!Files.isRegularFile(path)) {
             // An absent working-directory file is the normal case. A path the
             // user named explicitly is not: staying silent there is how a typo
-            // in freeway.config.file becomes "my overrides do nothing".
-            if (file.role() == Role.DECLARED) {
+            // in freeway.config.file becomes "my overrides do nothing". Warn
+            // once per path, not once per hot-reload pass.
+            if (file.role() == Role.DECLARED && warnedMissingDeclared.add(path)) {
                 LOG.warn(
                     "Config file {} is named by freeway.config.file but does not exist"
                         + " — fix the path or drop it from that list",
