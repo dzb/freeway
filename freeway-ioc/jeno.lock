@@ -2,11 +2,11 @@
 # jeno-lockfile-version: 4
 [[artifacts]]
 id = "freeway-commons"
-version = "2.0.8"
+version = "2.0.9"
 source = "local:../vendor"
-url = "file:../vendor/freeway-commons/2.0.8/freeway-commons-2.0.8.jar"
-sha256 = "77d6cc3606da7523cce7d2f09fec2c1f65ad81ed9eef2faf53d5f807426ce668"
-meta-sha256 = "5e69c2f93bdf8a283c61a7cae096602c92621f23047fa8abf2cbb52f894d0144"
+url = "file:../vendor/freeway-commons/2.0.9/freeway-commons-2.0.9.jar"
+sha256 = "b4e6ddb77cb80aa042cd789c6232f9f7cb617d256780b615a715a8a42ab81a94"
+meta-sha256 = "bdc01047c0b1101d809f4afd0bee8b2fbccd36dfec83391dc48cea3c342be1ac"
 depth = 1
 [[artifacts]]
 id = "org.slf4j:slf4j-api"
