@@ -1180,6 +1180,18 @@ class JsonUtilsTest {
     }
 
     @Test
+    void stringGetterRejectsObjectAndArrayShapes() {
+        JsonObject root = JsonUtils.object()
+            .put("obj", JsonUtils.object().put("a", 1))
+            .put("arr", JsonUtils.array().add(1))
+            .put("num", 42);
+        assertThrows(IllegalArgumentException.class, () -> root.getString("obj"));
+        assertThrows(IllegalArgumentException.class, () -> root.getString("arr"));
+        assertEquals("42", root.getString("num"),
+            "scalar values still stringify through the typed getter");
+    }
+
+    @Test
     void absentKeyReadsAsNullButAWrongTypeThrows() {
         // Every getX in this family answers a missing key with null; a value that
         // IS there but is not the requested shape must not be mistaken for it —

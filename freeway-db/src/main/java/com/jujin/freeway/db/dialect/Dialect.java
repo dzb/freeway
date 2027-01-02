@@ -171,12 +171,36 @@ public interface Dialect {
      * Subclasses may override {@link #quoteChar()} instead of this method.
      */
     default String quoteName(String name) {
-        if (needsQuoting(name)) {
-            char q = quoteChar();
-            String doubled = String.valueOf(q) + q;
-            return q + name.replace(String.valueOf(q), doubled) + q;
+        if (name == null) {
+            return null;
         }
-        return name;
+        // A dotted name is schema/table qualification, not one identifier:
+        // quote each part independently so public.Users becomes public."Users"
+        // instead of the invalid "public.Users".
+        if (name.indexOf('.') < 0) {
+            return quotePart(name);
+        }
+        StringBuilder out = new StringBuilder(name.length() + 4);
+        int start = 0;
+        for (int i = 0; i <= name.length(); i++) {
+            if (i == name.length() || name.charAt(i) == '.') {
+                if (start > 0) {
+                    out.append('.');
+                }
+                out.append(quotePart(name.substring(start, i)));
+                start = i + 1;
+            }
+        }
+        return out.toString();
+    }
+
+    private String quotePart(String part) {
+        if (!needsQuoting(part)) {
+            return part;
+        }
+        char q = quoteChar();
+        String doubled = String.valueOf(q) + q;
+        return q + part.replace(String.valueOf(q), doubled) + q;
     }
 
     /** Returns the set of reserved words for this dialect. */

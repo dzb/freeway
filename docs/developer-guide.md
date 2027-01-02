@@ -2301,7 +2301,7 @@ build error, never a runtime guess:
 | Syntax | Resolves to |
 |--------|-------------|
 | `@name` | `TaskHandler` (or `ConditionHandler`, in a `when`) bound in the container with id `name` |
-| `#graphId` | Another loaded graph, run as a sub-graph sharing the evaluation's join state; a child that never reaches its END fails at the calling node |
+| `#graphId` | Another loaded graph, run as a sub-graph under its own invocation scope in the shared execution state; a child that never reaches its END fails at the calling node |
 | (inline) | A `TaskHandler`/`ConditionHandler` supplied programmatically |
 | `data` field | Static values written into the context before the task runs — the replacement for v2's `$meta` task |
 

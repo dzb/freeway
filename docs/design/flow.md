@@ -339,7 +339,7 @@ or `add(MyDriver.class)` (auto-instantiated via `container.create()`).
 
 **Decision:** `FlowExecution.runGraph()` calls `engine.driver(graph)` to resolve the subgraph's own driver, rather than reusing the parent's.
 
-**Why:** Subgraphs define their own `"driver"` field. Blindly propagating the parent's driver meant subgraphs with custom drivers would silently use the wrong one. The fix creates a new `FlowExecution` with the correctly resolved driver. The same `ExecState` instance is shared between parent and subgraph for parallel/inclusive node state tracking.
+**Why:** Subgraphs define their own `"driver"` field. Blindly propagating the parent's driver meant subgraphs with custom drivers would silently use the wrong one. The fix creates a new `FlowExecution` with the correctly resolved driver. The same `ExecState` instance is shared between parent and subgraph, while the subgraph invocation gets its own scope token for join/loop/dead-end bookkeeping.
 
 **See also:** `FlowExecution.java:runGraph()` (`freeway-flow`)
 
@@ -377,7 +377,7 @@ list to copy and the accumulation bug class this worked around is structurally g
 
 - `ExecState` keeps a concurrent `Set<DeadEnd>` keyed per `(graphId, nodeId)`. An EXCLUSIVE node records a dead end when it matches no condition and has no default link (still logged as a warning). Joins record a *provisional* dead end each time they are entered but cannot activate; the final branch clears it. In 1.5.6 that increment → decide → mark/clear transition was collapsed into one step under the join node's own monitor (`ExecState.join`, with `joinReset` for a LOOP re-arm): the count and the marker used to live in two structures, so a branch preempted between them could re-mark a join that had already activated and report a dead end for a graph that ran to completion.
 - The completion check in `run()` throws `FlowException("Graph '...' did not complete: dead end at node '...'")`, naming the stuck node and graph. **Exemption:** a run ended via `stop()` is not a dead end (stopping is intentional); an interceptor veto that never proceeds simply records nothing. v1/v2-era `interrupt()` and resume-replay exemptions retired with those mechanisms.
-- Sub-graph evals share the parent's `ExecState` (passed through `FlowExecution.runGraph()`), so a dead end recorded inside a sub-graph propagates to the caller's completion check. No reset is needed at eval start — a fresh `ExecState` is created per top-level evaluation.
+- Sub-graph evals share the parent's `ExecState` (passed through `FlowExecution.runGraph()`), but each invocation carries its own scope token. Join counters, loop claims and dead-end markers are keyed by `(scope, graph, node)`, so concurrent or repeated subgraph calls are isolated; a child dead end fails its own `engine.run` and propagates as an exception to the caller.
 
 **See also:** `ExecState.java:DeadEnd` / `ExecState.join` / `ExecState.joinReset`, `FlowEngineDefault.java:run()` / `exclusiveOut()` / `joinArrived()` (`freeway-flow`)
 
@@ -415,7 +415,7 @@ list to copy and the accumulation bug class this worked around is structurally g
 
 ## Atomic $for LOOP Claim
 
-**Decision:** A `$for` LOOP node is claimed atomically per `(graph, node)` under a per-loop monitor; the claim is held for the whole evaluation, including after an empty or completed iteration. The LOOP node's data/task runs before `$in` is resolved, and two PARALLEL branches reaching the same loop — before, during, or after the first branch completes — cannot both run it: only the claiming branch runs the task and body, later arrivals skip the whole node. Re-entry that is legitimate is explicit: nested LOOP claims are reset at each enclosing iteration start, and a new sub-graph invocation resets the child graph's claims.
+**Decision:** A `$for` LOOP node is claimed atomically per `(graph, node)` under a per-loop monitor; the claim is held for the whole evaluation, including after an empty or completed iteration. The LOOP node's data/task runs before `$in` is resolved, and two PARALLEL branches reaching the same loop — before, during, or after the first branch completes — cannot both run it: only the claiming branch runs the task and body, later arrivals skip the whole node. Re-entry that is legitimate is explicit: nested LOOP claims are reset at each enclosing iteration start, and a new sub-graph invocation gets a fresh scope token (and therefore fresh claims).
 
 **Why:** Popping an exhausted iterator made a completed run look unclaimed, so a sibling branch arriving later (or any second arrival when `$in` was empty) re-ran the loop and duplicated its side effects. Keeping the claim until an explicit scope reset preserves one activation per loop entry while still letting an outer loop iteration or repeated sub-graph call run the inner loop again.
 

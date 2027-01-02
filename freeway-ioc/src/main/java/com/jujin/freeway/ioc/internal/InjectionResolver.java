@@ -639,9 +639,10 @@ final class InjectionResolver {
         if (injected != null) {
             return injected;
         }
-        Object configured = resolveSymbolValue(lookup, targetType);
-        if (configured != null) {
-            return configured;
+        if (hasSymbolAnnotation(lookup)) {
+            // A configured value coerced to null is still the resolved value;
+            // do not fall through to service lookup for a constructor parameter.
+            return resolveSymbolValue(lookup, targetType);
         }
         if (!parameterMode) {
             return null;

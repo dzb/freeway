@@ -6,6 +6,7 @@ import com.jujin.freeway.commons.coercion.Coercer;
 import com.jujin.freeway.ioc.annotation.*;
 import com.jujin.freeway.ioc.symbol.SymbolProvider;
 import com.jujin.freeway.ioc.symbol.SymbolSource;
+import com.jujin.freeway.ioc.symbol.SymbolSpec;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +27,57 @@ class InjectionCoercionTest {
 
     @AfterEach
     void restoreSystemProperties() { FreewayTestSupport.restore(); }
+
+    @Test
+    void primaryCoercerGovernsBuiltInSymbolSourceResolution() {
+        System.setProperty("custom.symbol.key", "raw-value");
+        Coercer custom = new Coercer() {
+            @Override
+            public <T> T coerce(Object value, Class<T> targetType) {
+                if (targetType == CustomSymbolValue.class) {
+                    return targetType.cast(new CustomSymbolValue(String.valueOf(value)));
+                }
+                throw new IllegalArgumentException("unexpected target " + targetType);
+            }
+        };
+        try (Container container = Freeway.create(binder ->
+                binder.bind(Coercer.class).to(c -> custom).primary())) {
+            CustomSymbolValue value = container.get(SymbolSource.class)
+                .resolve(SymbolSpec.of("custom.symbol.key", CustomSymbolValue.class, null));
+            assertEquals("raw-value", value.value,
+                "built-in SymbolSource.resolve(spec) must use the effective primary Coercer");
+        } finally {
+            System.clearProperty("custom.symbol.key");
+        }
+    }
+
+    @Test
+    void configuredNullFromSymbolCoercionDoesNotFallThroughToServiceLookup() {
+        System.setProperty("custom.null.key", "x");
+        Coercer nulling = new Coercer() {
+            @Override
+            public <T> T coerce(Object value, Class<T> targetType) {
+                return targetType == String.class ? null : targetType.cast(value);
+            }
+        };
+        try (Container container = Freeway.create(binder ->
+                binder.bind(Coercer.class).to(c -> nulling).primary())) {
+            NullSymbolConsumer consumer = container.create(NullSymbolConsumer.class);
+            assertEquals(null, consumer.value);
+        } finally {
+            System.clearProperty("custom.null.key");
+        }
+    }
+
+    static final class CustomSymbolValue {
+        final String value;
+        CustomSymbolValue(String value) { this.value = value; }
+    }
+
+    static final class NullSymbolConsumer {
+        final String value;
+        NullSymbolConsumer(@Symbol("custom.null.key") String value) { this.value = value; }
+    }
 
     @Test
     void primarySymbolSourceOverrideIsHonoredEverywhere() {

@@ -335,6 +335,25 @@ class AppConfigDefaultTest {
     }
 
     @Test
+    void extraFileProfileKeyIsAnOrdinaryHotReloadableValue() throws Exception {
+        Path file = Files.writeString(dir.resolve("extra-profile.properties"),
+            "freeway.profile=prod\n" + HOT_KEY + "=v1\n");
+        AppConfig config = load(file);
+        try {
+            assertEquals("prod", value(config, "freeway.profile"),
+                "an extra file sets the key without activating a profile");
+            assertTrue(config.profiles().isEmpty(),
+                "a freeway.config.file extra must not activate profile variants");
+            replaceAtomically(file, HOT_KEY + "=v2\n");
+            await(() -> "v2".equals(value(config, HOT_KEY))
+                    && value(config, "freeway.profile") == null,
+                "removing freeway.profile from an extra must clear the tier value");
+        } finally {
+            config.close();
+        }
+    }
+
+    @Test
     void baseFileActivationKeyStaysStartupStaticAcrossReload() throws Exception {
         Path base = dir.resolve("application.properties");
         Files.writeString(base, "freeway.profile=dev\n" + HOT_KEY + "=v1\n");

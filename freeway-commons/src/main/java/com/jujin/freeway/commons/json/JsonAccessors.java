@@ -10,7 +10,14 @@ final class JsonAccessors {
     private JsonAccessors() {}
 
     static String string(Object value) {
-        return value == null ? null : String.valueOf(value);
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof JsonObject || value instanceof JsonArray) {
+            throw new IllegalArgumentException(
+                "Expected a string, found " + JsonUtils.typeName(value));
+        }
+        return String.valueOf(value);
     }
 
     /**

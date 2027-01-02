@@ -324,7 +324,7 @@ public final class ExprEvaluator {
                 skipSpaces();
                 if (pos >= len) throw new FlowException("Unexpected end of expression: '" + expr + "'");
                 char c = expr.charAt(pos);
-                if (c == '-' || c == '+' || (c >= '0' && c <= '9')) return new Literal(number());
+                if (c >= '0' && c <= '9') return new Literal(number());
                 if (c == '\'' || c == '"') return new Literal(string());
                 if (c == '(') { pos++; var val = orExpr(); skipSpaces(); require(')'); return val; }
                 if (isIdentStart(c)) {
@@ -351,7 +351,6 @@ public final class ExprEvaluator {
 
         private Number number() {
             int start = pos;
-            if (pos < len && (expr.charAt(pos) == '-' || expr.charAt(pos) == '+')) pos++;
             boolean isDecimal = false;
             while (pos < len) {
                 char c = expr.charAt(pos);

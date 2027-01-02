@@ -261,6 +261,19 @@ class CachingDiscoveryTest {
     }
 
     @Test
+    void coldStartFailuresAreThrottledByTheRetryGate() {
+        Backend backend = new Backend();
+        RuntimeException failure = new IllegalStateException("registry down");
+        backend.failure = failure;
+        CachingDiscovery cache = caching(backend, Duration.ofSeconds(5));
+
+        assertThrows(IllegalStateException.class, () -> cache.instances("svc"));
+        assertThrows(IllegalStateException.class, () -> cache.instances("svc"));
+        assertEquals(1, backend.calls.get(),
+            "a failing cold start must retry after the backoff, not once per caller");
+    }
+
+    @Test
     void theServiceCacheIsBoundedAndFailedLookupsRetainNoState() throws Exception {
         Backend backend = new Backend();
         CachingDiscovery cache = caching(backend, Duration.ofSeconds(5));

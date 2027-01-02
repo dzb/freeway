@@ -67,10 +67,7 @@ public final class Graph {
             List<Link> prev = node.type() == NodeType.START
                 ? List.of()
                 : incoming.getOrDefault(node.id(), List.of());
-            // Declaration order of the sources, as the lazy scan produced.
-            List<Link> ordered = new ArrayList<>(prev);
-            Collections.reverse(ordered);
-            node.attachIncoming(ordered);
+            node.attachIncoming(prev);
         }
 
         // Shape check at the one place every graph goes through: a join fed

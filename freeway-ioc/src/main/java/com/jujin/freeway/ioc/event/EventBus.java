@@ -8,6 +8,7 @@ import com.jujin.freeway.ioc.Container;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -295,11 +296,22 @@ public final class EventBus implements AutoCloseable {
                 if (closed.get()) {
                     return;
                 }
-                exec.get().execute(guarded);
+                submit(exec, guarded);
             });
             return;
         }
-        exec.get().execute(guarded);
+        submit(exec, guarded);
+    }
+
+    /** Submits an async dispatch, treating a close-race rejection as a no-op. */
+    private void submit(Supplier<Executor> exec, Runnable guarded) {
+        try {
+            exec.get().execute(guarded);
+        } catch (RejectedExecutionException rejected) {
+            if (!closed.get()) {
+                throw rejected;
+            }
+        }
     }
 
     // ==================== reactive streams (JDK Flow) ====================

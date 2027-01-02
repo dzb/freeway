@@ -34,7 +34,7 @@ public final class NodeSpec {
     NodeSpec(GraphSpec owner, String id, NodeType type) {
         this.owner = owner;
         this.id = id;
-        this.type = type == null ? NodeType.ACTIVITY : type;
+        this.type = Objects.requireNonNull(type, "type");
     }
 
     private void touch() {

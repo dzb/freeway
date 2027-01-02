@@ -13,8 +13,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * everything on it is the current run, never the definition.
  *
  * <p>A {@link #copy(Graph)} switches the graph (and optionally the context)
- * while keeping the execution alive — that is how a sub-graph call joins
- * the parent's counters and dead-end reporting.</p>
+ * while keeping the execution alive and its invocation scope intact. Each
+ * sub-graph call gets its own invocation scope inside the shared
+ * {@link ExecState}, so concurrent calls of the same child graph cannot share
+ * join counts, loop claims or dead-end markers.</p>
  */
 public final class FlowExecution {
     private final Graph graph;
@@ -22,6 +24,8 @@ public final class FlowExecution {
     private final FlowDriver driver;
     private final FlowContext context;
     final ExecState execState;
+    /** Identity token for this graph activation's join/loop/dead-end state. */
+    private final Object scope;
     /** True when this execution runs a sub-graph (created by {@link #runGraph}). */
     private final boolean subgraphExecution;
     /** Graphs whose END node was reached in this execution. */
@@ -36,12 +40,13 @@ public final class FlowExecution {
 
     public FlowExecution(Graph graph, FlowEngine engine, FlowDriver driver,
             FlowContext context) {
-        this(graph, engine, driver, context, new ExecState(), false, List.of());
+        this(graph, engine, driver, context, new ExecState(), false,
+            List.of(Objects.requireNonNull(graph, "graph").id()), new Object());
     }
 
     private FlowExecution(Graph graph, FlowEngine engine, FlowDriver driver,
             FlowContext context, ExecState execState, boolean subgraphExecution,
-            List<String> subgraphChain) {
+            List<String> subgraphChain, Object scope) {
         this.graph = Objects.requireNonNull(graph, "graph");
         this.engine = Objects.requireNonNull(engine, "engine");
         this.driver = Objects.requireNonNull(driver, "driver");
@@ -49,19 +54,20 @@ public final class FlowExecution {
         this.execState = Objects.requireNonNull(execState, "execState");
         this.subgraphExecution = subgraphExecution;
         this.subgraphChain = List.copyOf(subgraphChain);
+        this.scope = Objects.requireNonNull(scope, "scope");
     }
 
     /** The same evaluation continued on another graph, sharing the run state. */
     public FlowExecution copy(Graph graphNew) {
         return new FlowExecution(graphNew, engine, driver, context, execState,
-            subgraphExecution, subgraphChain);
+            subgraphExecution, subgraphChain, scope);
     }
 
     /** The same evaluation continued on another graph and context (e.g. a
      *  sub-graph run with isolated variables). */
     public FlowExecution copy(Graph graphNew, FlowContext contextNew) {
         return new FlowExecution(graphNew, engine, driver, contextNew, execState,
-            subgraphExecution, subgraphChain);
+            subgraphExecution, subgraphChain, scope);
     }
 
     public Graph graph() { return graph; }
@@ -73,9 +79,9 @@ public final class FlowExecution {
 
     /**
      * Runs a sub-graph as part of this execution: the sub-graph resolves
-     * its own driver, shares this run's join counters and dead-end
-     * reporting, and must reach its END — a sub-graph that stops early is a
-     * {@link FlowException} at the calling node, not a silent success.
+     * its own driver, shares this run's execution state under a fresh
+     * invocation scope, and must reach its END — a sub-graph that stops early
+     * is a {@link FlowException} at the calling node, not a silent success.
      */
     public void runGraph(Graph graph) {
         Objects.requireNonNull(graph, "graph");
@@ -86,20 +92,19 @@ public final class FlowExecution {
                 "Recursive #graph call cycle detected for graph '" + graph.id()
                     + "': " + String.join(" -> ", cycle));
         }
-        if (subgraphChain.size() >= MAX_SUBGRAPH_DEPTH) {
+        if (subgraphChain.size() - 1 >= MAX_SUBGRAPH_DEPTH) {
             throw new FlowException(
                 "Sub-graph call depth limit exceeded (" + MAX_SUBGRAPH_DEPTH
                     + ") while calling graph '" + graph.id() + "'");
         }
         List<String> childChain = new ArrayList<>(subgraphChain);
         childChain.add(graph.id());
-        // A new invocation of the child graph gets fresh LOOP claims: a
-        // repeated #graph call must run its loops again, while parallel
-        // branches inside this one invocation still share one claim each.
-        execState.resetLoops(graph);
+        // A new invocation gets its own scope, so repeated/concurrent calls
+        // start with fresh loop claims and join counters, while parallel
+        // branches inside this invocation still share one scope each.
         FlowExecution subExecution = new FlowExecution(
             graph, engine, engine.driver(graph), context, execState, true,
-            childChain);
+            childChain, new Object());
         engine.run(graph, subExecution);
         if (!isStopped() && !subExecution.isGraphEnded(graph.id())) {
             throw new FlowException(
@@ -109,11 +114,6 @@ public final class FlowExecution {
         }
     }
 
-    /**
-     * Runs the given node's task through its graph's driver, wrapping any
-     * non-{@link FlowException} failure as {@code TASK_FAILED}. Entry point
-     * for custom drivers that execute tasks outside the normal dispatch.
-     */
     // --- run control ---
 
     /** Ends the run at the next node boundary (intentional early completion). */
@@ -128,6 +128,9 @@ public final class FlowExecution {
     // --- engine-internal ---
 
     ExecState execState() { return execState; }
+
+    /** Identity token scoping this invocation's join/loop/dead-end state. */
+    Object scope() { return scope; }
 
     /** True when this execution runs a sub-graph (created by {@link #runGraph}). */
     boolean isSubgraphExecution() { return subgraphExecution; }

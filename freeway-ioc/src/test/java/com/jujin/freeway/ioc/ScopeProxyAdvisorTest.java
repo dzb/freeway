@@ -709,6 +709,21 @@ class ScopeProxyAdvisorTest {
     }
 
     @Test
+    void singletonRejectsNotThreadSafeConcreteBoundByProvider() {
+        Container container = Freeway.create(binder -> {
+            binder.bind(UnsafeShared.class).to(c -> new UnsafeShared());
+            binder.bind(SingletonHoldingUnsafe.class).to(SingletonHoldingUnsafe.class);
+        });
+
+        RuntimeException ex = assertThrows(RuntimeException.class,
+            () -> container.get(SingletonHoldingUnsafe.class));
+        assertInstanceOf(IllegalStateException.class, ex.getCause());
+        assertTrue(ex.getCause().getMessage().contains("@NotThreadSafe"),
+            "bind(Concrete).to(provider) must carry the class-declared marker too, got: "
+                + ex.getCause().getMessage());
+    }
+
+    @Test
     void singletonRejectsNotThreadSafeImplementationBehindInterface() {
         // Regression: validateScopeBeforeResolution returned early for
         // interface targets, so an interface bound to a @NotThreadSafe impl

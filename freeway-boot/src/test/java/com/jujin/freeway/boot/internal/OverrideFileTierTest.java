@@ -75,6 +75,24 @@ class OverrideFileTierTest {
     }
 
     @Test
+    void documentedBaseFormatAndProfileLadderDoesNotWarnAsDuplicate(
+            @TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("application.properties"), "app.port=8080\n");
+        Files.writeString(dir.resolve("application.json"), "{\"app.port\": 9090}");
+        Files.writeString(dir.resolve("application-dev.properties"), "app.name=dev\n");
+        Files.writeString(dir.resolve("application-prod.properties"), "app.name=prod\n");
+        List<String> warnings = captureWarnings(() -> {
+            AppConfigDefault config = new AppConfigDefault(
+                new ConfigCascade.Sources(Map.of(), Map.of(), Map.of(), List.of("dev", "prod")),
+                ConfigFilePlan.full(dir, List.of("dev", "prod")));
+            config.close();
+        });
+        assertTrue(warnings.stream().noneMatch(w -> w.contains("app.port") || w.contains("app.name")),
+            "documented format/profile precedence must not be reported as opaque duplicates: "
+                + warnings);
+    }
+
+    @Test
     void profileVariantOverrideIsNotANamedDuplicate(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("application.properties"), "app.name=base\n");
         Files.writeString(dir.resolve("application-dev.properties"), "app.name=variant\n");

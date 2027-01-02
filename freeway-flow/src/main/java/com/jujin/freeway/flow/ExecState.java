@@ -13,10 +13,12 @@ import java.util.function.Supplier;
  * top-level evaluation; sub-graph calls share it so a stuck sub-graph
  * propagates to its caller.
  *
- * <p>Everything here is keyed by (graph, node) and owned by the engine:
- * custom drivers and handlers observe the flow through
- * {@link FlowContext}, not by writing into this state — there is no
- * shared string-keyed bag for a key collision to corrupt.</p>
+ * <p>Everything here is keyed by (invocation scope, graph, node) and owned by
+ * the engine: each top-level run and each sub-graph invocation gets its own
+ * scope, so concurrent invocations of the same graph cannot share join counts,
+ * loop claims or dead-end markers. Custom drivers and handlers observe the
+ * flow through {@link FlowContext}, not by writing into this state — there is
+ * no shared string-keyed bag for a key collision to corrupt.</p>
  */
 final class ExecState {
     /**
@@ -28,19 +30,25 @@ final class ExecState {
      */
     public record DeadEnd(String graphId, String nodeId) {}
 
-    private final Set<DeadEnd> deadEnds = ConcurrentHashMap.newKeySet();
-    private final Map<String, AtomicInteger> counts = new ConcurrentHashMap<>();
+    /** Identity key for one graph activation's join/loop bookkeeping. */
+    private record StateKey(Object scope, Graph graph, String nodeId) {}
+
+    /** Dead-end marker including the invocation scope that recorded it. */
+    private record DeadEndKey(Object scope, String graphId, String nodeId) {}
+
+    private final Set<DeadEndKey> deadEnds = ConcurrentHashMap.newKeySet();
+    private final Map<StateKey, AtomicInteger> counts = new ConcurrentHashMap<>();
     /**
      * Dead-path skips per join: the incoming links reported dead so far. A set,
      * because several skipped paths can converge on the same incoming flow —
      * that flow is absent once, no matter how many dead tokens reached it.
      */
-    private final Map<String, Set<Link>> skips = new ConcurrentHashMap<>();
+    private final Map<StateKey, Set<Link>> skips = new ConcurrentHashMap<>();
     /** Joins whose real arrival was completed by a skip, awaiting their run. */
-    private final Set<String> awakened = ConcurrentHashMap.newKeySet();
-    private final Map<String, Object> loopLocks = new ConcurrentHashMap<>();
-    private final Set<String> claimedLoops = ConcurrentHashMap.newKeySet();
-    private final Map<String, LoopBody> loopBodies = new ConcurrentHashMap<>();
+    private final Set<StateKey> awakened = ConcurrentHashMap.newKeySet();
+    private final Map<StateKey, Object> loopLocks = new ConcurrentHashMap<>();
+    private final Set<StateKey> claimedLoops = ConcurrentHashMap.newKeySet();
+    private final Map<StateKey, LoopBody> loopBodies = new ConcurrentHashMap<>();
 
     // --- dead-end tracking ---
 
@@ -53,8 +61,8 @@ final class ExecState {
      * it is deliberately not offered as a separate operation: the marker and
      * the arrival counter have to move together, so both live in {@link #join}.
      */
-    public void deadEnd(Graph graph, String nodeId) {
-        deadEnds.add(new DeadEnd(graph.id(), nodeId));
+    void deadEnd(Object scope, Graph graph, String nodeId) {
+        deadEnds.add(new DeadEndKey(scope, graph.id(), nodeId));
     }
 
     /**
@@ -63,10 +71,10 @@ final class ExecState {
      * parent's provisional join marker out of a sub-graph's completion check
      * (and vice versa) while both share the execution state.
      */
-    public DeadEnd deadEnd(String graphId) {
-        for (DeadEnd deadEnd : deadEnds) {
-            if (deadEnd.graphId().equals(graphId)) {
-                return deadEnd;
+    DeadEnd deadEnd(Object scope, String graphId) {
+        for (DeadEndKey deadEnd : deadEnds) {
+            if (deadEnd.scope() == scope && deadEnd.graphId().equals(graphId)) {
+                return new DeadEnd(deadEnd.graphId(), deadEnd.nodeId());
             }
         }
         return null;
@@ -93,8 +101,9 @@ final class ExecState {
      *         runs the gateway exactly once. The counter re-arms here so a
      *         fork-join inside a LOOP body works again on the next iteration.
      */
-    boolean join(Graph graph, String nodeId, int expected) {
-        String key = joinKey(graph, nodeId);
+    boolean join(Object scope, Graph graph, String nodeId, int expected) {
+        StateKey key = new StateKey(scope, graph, nodeId);
+        DeadEndKey deadEnd = new DeadEndKey(scope, graph.id(), nodeId);
         AtomicInteger counter = counter(key);
         synchronized (counter) {
             if (awakened.remove(key)) {
@@ -102,7 +111,7 @@ final class ExecState {
                 // already arrived: consume that completion and run the gateway.
                 counter.set(0);
                 skips.remove(key);
-                deadEnds.remove(new DeadEnd(graph.id(), nodeId));
+                deadEnds.remove(deadEnd);
                 return true;
             }
             int skipped = skipped(key);
@@ -110,10 +119,10 @@ final class ExecState {
             if (arrived + skipped >= expected) {
                 counter.set(0);
                 skips.remove(key);
-                deadEnds.remove(new DeadEnd(graph.id(), nodeId));
+                deadEnds.remove(deadEnd);
                 return true;
             }
-            deadEnds.add(new DeadEnd(graph.id(), nodeId));
+            deadEnds.add(deadEnd);
             return false;
         }
     }
@@ -127,8 +136,9 @@ final class ExecState {
      * @return true when this skip completed a join whose real token had already
      *         arrived; the caller runs the gateway
      */
-    boolean joinSkipped(Graph graph, String nodeId, int expected, Link incoming) {
-        String key = joinKey(graph, nodeId);
+    boolean joinSkipped(Object scope, Graph graph, String nodeId, int expected, Link incoming) {
+        StateKey key = new StateKey(scope, graph, nodeId);
+        DeadEndKey deadEnd = new DeadEndKey(scope, graph.id(), nodeId);
         AtomicInteger counter = counter(key);
         synchronized (counter) {
             Set<Link> dead = skips.computeIfAbsent(key, k -> ConcurrentHashMap.newKeySet());
@@ -138,7 +148,8 @@ final class ExecState {
             int skipped = dead.size();
             if (skipped > expected) {
                 throw new IllegalStateException(
-                    "Dead-path accounting over-counted join '" + key + "': " + skipped
+                    "Dead-path accounting over-counted join '" + graph.id() + "/" + nodeId
+                        + "': " + skipped
                         + " skipped incoming flows for " + expected + " branches — a skipped"
                         + " conditional path reached a join outside its own scope");
             }
@@ -147,18 +158,18 @@ final class ExecState {
                 awakened.add(key);
                 counter.set(0);
                 skips.remove(key);
-                deadEnds.remove(new DeadEnd(graph.id(), nodeId));
+                deadEnds.remove(deadEnd);
                 return true;
             }
             if (skipped >= expected) {
                 // Every incoming flow is dead: no token can reach the gateway.
-                deadEnds.add(new DeadEnd(graph.id(), nodeId));
+                deadEnds.add(deadEnd);
             }
             return false;
         }
     }
 
-    private int skipped(String key) {
+    private int skipped(StateKey key) {
         Set<Link> dead = skips.get(key);
         return dead == null ? 0 : dead.size();
     }
@@ -168,30 +179,22 @@ final class ExecState {
      * as {@link #join} so a reset cannot interleave with a branch arriving at
      * a join that a nested parallel inside the body is still feeding.
      */
-    void joinReset(Graph graph, String nodeId) {
-        String key = joinKey(graph, nodeId);
+    void joinReset(Object scope, Graph graph, String nodeId) {
+        StateKey key = new StateKey(scope, graph, nodeId);
         AtomicInteger counter = counter(key);
         synchronized (counter) {
             counter.set(0);
             skips.remove(key);
             awakened.remove(key);
-            deadEnds.remove(new DeadEnd(graph.id(), nodeId));
+            deadEnds.remove(new DeadEndKey(scope, graph.id(), nodeId));
         }
     }
 
-    private static String joinKey(Graph graph, String nodeId) {
-        return loopKey(graph, nodeId);
-    }
-
-    private AtomicInteger counter(String fullKey) {
-        return counts.computeIfAbsent(fullKey, k -> new AtomicInteger(0));
+    private AtomicInteger counter(StateKey key) {
+        return counts.computeIfAbsent(key, k -> new AtomicInteger(0));
     }
 
     // --- loop bookkeeping ---
-
-    private static String loopKey(Graph graph, String nodeId) {
-        return graph.id() + "/" + nodeId;
-    }
 
     /**
      * Atomically claims a {@code $for} LOOP node for this activation. The
@@ -201,33 +204,22 @@ final class ExecState {
      * invocation is re-armed explicitly via {@link #resetLoop} /
      * {@link #resetLoops}.
      */
-    boolean claimLoop(Graph graph, String nodeId) {
-        String key = loopKey(graph, nodeId);
+    boolean claimLoop(Object scope, Graph graph, String nodeId) {
+        StateKey key = new StateKey(scope, graph, nodeId);
         Object lock = loopLocks.computeIfAbsent(key, k -> new Object());
         synchronized (lock) {
             return claimedLoops.add(key);
         }
     }
 
-    void resetLoop(Graph graph, String nodeId) {
-        String key = loopKey(graph, nodeId);
+    void resetLoop(Object scope, Graph graph, String nodeId) {
+        StateKey key = new StateKey(scope, graph, nodeId);
         Object lock = loopLocks.get(key);
         if (lock == null) {
             return;
         }
         synchronized (lock) {
             claimedLoops.remove(key);
-        }
-    }
-
-    void resetLoops(Graph graph) {
-        String prefix = graph.id() + "/";
-        for (Map.Entry<String, Object> entry : loopLocks.entrySet()) {
-            if (entry.getKey().startsWith(prefix)) {
-                synchronized (entry.getValue()) {
-                    claimedLoops.remove(entry.getKey());
-                }
-            }
         }
     }
 
@@ -238,7 +230,7 @@ final class ExecState {
      */
     record LoopBody(List<String> joins, List<String> loops) {}
 
-    LoopBody loopBody(Graph graph, String nodeId, Supplier<LoopBody> compute) {
-        return loopBodies.computeIfAbsent(loopKey(graph, nodeId), k -> compute.get());
+    LoopBody loopBody(Object scope, Graph graph, String nodeId, Supplier<LoopBody> compute) {
+        return loopBodies.computeIfAbsent(new StateKey(scope, graph, nodeId), k -> compute.get());
     }
 }

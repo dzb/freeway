@@ -660,4 +660,19 @@ class GraphSpecTest {
         }).create();
     }
 
+    @Test
+    void programmaticNodeAndLinkIdsRejectBlankAndNullTypes() {
+        GraphSpec spec = GraphSpec.create("validation", s -> { });
+        assertThrows(IllegalArgumentException.class,
+            () -> spec.addNode("", NodeType.ACTIVITY));
+        assertThrows(IllegalArgumentException.class,
+            () -> spec.addNode("  ", NodeType.ACTIVITY));
+        assertThrows(IllegalArgumentException.class,
+            () -> spec.addNode("x", null));
+        assertThrows(IllegalArgumentException.class,
+            () -> spec.link(" ", "x"));
+        assertThrows(NullPointerException.class,
+            () -> spec.link(null, "x"));
+    }
+
 }

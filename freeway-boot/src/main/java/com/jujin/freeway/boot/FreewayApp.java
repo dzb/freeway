@@ -164,7 +164,7 @@ public final class FreewayApp {
 
     /** Set command-line arguments (used to override config values). */
     public FreewayApp args(String... args) {
-        this.args = Objects.requireNonNull(args, "args");
+        this.args = Objects.requireNonNull(args, "args").clone();
         return this;
     }
 
@@ -174,7 +174,11 @@ public final class FreewayApp {
      * the name is presentation only and must not be blank.
      */
     public FreewayApp name(String name) {
-        this.name = Objects.requireNonNull(name, "name");
+        String value = Objects.requireNonNull(name, "name").trim();
+        if (value.isEmpty()) {
+            throw new IllegalArgumentException("Application root name must not be blank");
+        }
+        this.name = value;
         return this;
     }
 

@@ -142,6 +142,19 @@ final class ServiceRuntime {
                 Object cached = targetCache.get(key);
                 if (cached == null) {
                     cached = binding.directInstance();
+                    // A provider or lifecycle callback may have re-entrantly
+                    // called close() on this thread (the lock is reentrant).
+                    // seal() already drained and cleared the caches, so
+                    // publishing now would orphan the instance; tear down the
+                    // fresh unowned target and refuse the resolution.
+                    if (container.isClosed()) {
+                        if (cached != null && !ownsTarget(cached)) {
+                            IllegalStateException closed =
+                                new IllegalStateException("Container is closed");
+                            Shutdown.destroyFailedInitialization(cached, closed);
+                        }
+                        throw new IllegalStateException("Container is closed");
+                    }
                     targetCache.put(key, cached);
                     if (cached != null) {
                         targetIdentities.add(cached);

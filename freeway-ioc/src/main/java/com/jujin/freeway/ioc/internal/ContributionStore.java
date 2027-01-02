@@ -277,7 +277,9 @@ final class ContributionStore {
             entry.publish.accept(entry.value);
             if (entry.value != null) {
                 contributionInstances.add(entry.value);
-                contributionTypes.put(entry.value, entry.entryType);
+                contributionTypes
+                    .computeIfAbsent(entry.value, k -> new java.util.LinkedHashSet<>())
+                    .add(entry.entryType);
             }
             pending.get(entry.entryType).decrementAndGet();
         }
@@ -315,11 +317,13 @@ final class ContributionStore {
         // list would otherwise run its lifecycle a second time.
         constructed.removeIf(candidate -> candidate == instance);
         contributionInstances.remove(instance);
-        Class<?> entryType = contributionTypes.remove(instance);
-        if (entryType != null) {
-            ExtensionStore<?> ext = extensions.get(entryType);
-            if (ext != null) {
-                ext.removeValue(instance);
+        Set<Class<?>> entryTypes = contributionTypes.remove(instance);
+        if (entryTypes != null) {
+            for (Class<?> entryType : entryTypes) {
+                ExtensionStore<?> ext = extensions.get(entryType);
+                if (ext != null) {
+                    ext.removeValue(instance);
+                }
             }
         }
     }
@@ -359,8 +363,8 @@ final class ContributionStore {
     /** Contribution values published before initialization (used to claim their turn). */
     private final Set<Object> contributionInstances =
         Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
-    /** Published contribution → extension point, so a failed one can be evicted. */
-    private final Map<Object, Class<?>> contributionTypes =
+    /** Published contribution → every extension point it was published under. */
+    private final Map<Object, Set<Class<?>>> contributionTypes =
         Collections.synchronizedMap(new IdentityHashMap<>());
     /** Contributions whose initialization failed and were torn down exactly once. */
     private final Set<Object> initializationFailed =

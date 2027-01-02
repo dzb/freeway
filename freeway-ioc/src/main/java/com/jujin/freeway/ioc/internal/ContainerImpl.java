@@ -148,19 +148,18 @@ public final class ContainerImpl implements Container {
         this.injectResolver = new InjectionResolver(this);
         this.serviceRuntime = new ServiceRuntime(this);
         this.shutdown = new Shutdown(serviceRuntime.targets(), contributions::constructedTargets);
-        // The chain's coercer lets one-step resolve(spec) parse coercer-backed
-        // types (Duration, user rules) — no two-step idiom anywhere. It is the
-        // container's own instance, so a contributed CoerceRule reaches the
-        // source's resolve(SymbolSpec) as well. Contributed tiers flow into
-        // the chain live through the extension store — no install/replay step,
-        // and a module that replaces the source hands the same view to its
-        // replacement (see SymbolSource.of).
-        SymbolSource symbolSource = SymbolSource.of(
-            coercer,
-            () -> contributions.extension(SymbolProvider.class).all(),
-            SymbolProvider.systemProperties()
-        );
-        registerBuiltin(SymbolSource.class, c -> symbolSource, "SymbolSource");
+        // Lazy like JsonCodec: the chain reads the effective Coercer binding so
+        // a module-supplied primary Coercer also governs resolve(SymbolSpec).
+        // Contributed tiers flow into the chain live through the extension
+        // store — no install/replay step, and a module that replaces the source
+        // hands the same view to its replacement (see SymbolSource.of).
+        registerBuiltin(SymbolSource.class,
+            c -> SymbolSource.of(
+                c.get(Coercer.class),
+                () -> contributions.extension(SymbolProvider.class).all(),
+                SymbolProvider.systemProperties()
+            ),
+            "SymbolSource");
         registerBuiltin(Metrics.class, c -> NoopMetrics.INSTANCE, "Metrics");
         registerBuiltin(Coercer.class, c -> coercer, "Coercer");
         // JSON is a base capability, not an HTTP feature: cloud RPC/events and
@@ -466,7 +465,7 @@ public final class ContainerImpl implements Container {
         // this, the two spellings of one binding disagreed about @Primary and
         // about the @NotThreadSafe rejection (bind(Concrete) silently kept
         // neither).
-        if (binding.isSelfBound()) {
+        if (!binding.type().isInterface()) {
             binding.addMarkers(MarkerIndex.extractClassMarkers(binding.type()));
         }
         bindingIndex.register(binding);

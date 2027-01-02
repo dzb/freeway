@@ -41,6 +41,28 @@ except for the behavior corrections below.
   its end-to-end bound; malformed discovered-peer snapshots keep the previous
   roster; a failed mesh keepalive probe cancels its scheduler task.
 
+### Follow-up audit fixes
+
+- **Flow**: recursive subgraph calls are rejected before re-entering the root
+  graph; each subgraph invocation has an isolated join/loop/dead-end scope so
+  concurrent `#child` calls cannot collide; top-level EventBus subscriptions
+  clear on failed/stopped runs; async parallel submission failures close branch
+  scopes and drain workers; node-cleanup `Error`s do not mask primary failures;
+  programmatic graph authoring validates blank/null ids and node types.
+- **IoC**: re-entrant `close()` from a provider does not publish or orphan a
+  fresh singleton; built-in `SymbolSource` uses the effective primary `Coercer`;
+  concrete provider bindings keep class-declared markers; `@Symbol` values
+  coerced to null no longer fall through to service lookup; shared failed
+  contributions are evicted from every extension point; async EventBus
+  submission racing close is a silent no-op.
+- **Boot**: `freeway.config.file` extra `freeway.profile` values are ordinary
+  hot-reloadable values without activating profiles; documented base/profile
+  precedence no longer warns as duplicate keys; launcher args/name validation
+  is immediate.
+- **Commons/DB/Cloud**: `getString` rejects object/array shapes; qualified
+  identifiers quote schema and table parts independently; cold-start discovery
+  failures share the retry throttle.
+
 ## Compatibility
 
 - JDK 25+.
@@ -53,9 +75,10 @@ except for the behavior corrections below.
 ## Verification
 
 - `jeno build`: all 7 modules compile against sibling classes.
-- Module tests: Commons 552, IoC 389, Boot 166, DB 593, HTTP 612, Cloud 477
-  (one local port-8080 environment conflict; all new regression tests pass),
-  Flow 177.
+- Module tests: Commons 553, IoC 393, Flow 184, DB 593, Cloud 478 (one local
+  port-8080 environment conflict; all new regression tests pass), HTTP 612;
+  Boot config/app targeted tests and documentation consistency checks pass
+  (full Boot suite is limited by the local pagefile environment).
 - `ci/release-gate.sh 2.0.9` passes after version bump and lockfile refresh.
 - Tagged release workflow builds the Jeno repository, publishes gh-pages,
   smoke-consumes it from Pages, and creates the GitHub release.

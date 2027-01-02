@@ -75,7 +75,7 @@ public final class CachingDiscovery implements ServiceDiscovery {
     /** Per-service retry gate after a failed refresh; bounded with the cache. */
     private final ConcurrentHashMap<String, Failure> failures = new ConcurrentHashMap<>();
 
-    private record Failure(long retryAtNanos) {}
+    private record Failure(long retryAtNanos, RuntimeException error) {}
     /** Monitors a TTL expiry so one refresh serves every waiting caller (the
      *  thundering herd a shared cache is supposed to prevent). Striped so the
      *  lock set is fixed rather than growing with the service-id space. */
@@ -120,10 +120,14 @@ public final class CachingDiscovery implements ServiceDiscovery {
             return cached.instances;
         }
         Failure recent = failures.get(serviceId);
-        if (cached != null && recent != null && System.nanoTime() < recent.retryAtNanos()
-                && ageMillis(cached) < graceMillis(freshness)) {
-            count("cloud.registry.cache.stale");
-            return cached.instances;
+        if (recent != null && System.nanoTime() < recent.retryAtNanos()) {
+            if (cached != null && ageMillis(cached) < graceMillis(freshness)) {
+                count("cloud.registry.cache.stale");
+                return cached.instances;
+            }
+            if (cached == null) {
+                throw recent.error();
+            }
         }
 
         Object lock = refreshLocks[Math.floorMod(serviceId.hashCode(), refreshLocks.length)];
@@ -135,11 +139,14 @@ public final class CachingDiscovery implements ServiceDiscovery {
                 return current.instances;
             }
             Failure throttled = failures.get(serviceId);
-            if (current != null && throttled != null
-                    && System.nanoTime() < throttled.retryAtNanos()
-                    && ageMillis(current) < graceMillis(freshness)) {
-                count("cloud.registry.cache.stale");
-                return current.instances;
+            if (throttled != null && System.nanoTime() < throttled.retryAtNanos()) {
+                if (current != null && ageMillis(current) < graceMillis(freshness)) {
+                    count("cloud.registry.cache.stale");
+                    return current.instances;
+                }
+                if (current == null) {
+                    throw throttled.error();
+                }
             }
             count("cloud.registry.cache.refreshes");
             try {
@@ -148,22 +155,25 @@ public final class CachingDiscovery implements ServiceDiscovery {
                 store(serviceId, new Snapshot(fresh, System.nanoTime()));
                 return fresh;
             } catch (RuntimeException failed) {
+                // Record the failure for every service, not only one with a
+                // stale answer: a cold-start outage otherwise makes every
+                // caller queue for its own synchronous backend timeout.
+                long backoffMillis = Math.max(50L, Math.min(freshness.toMillis(), 1_000L));
+                if (failures.size() >= MAX_CACHED_SERVICES
+                        && !failures.containsKey(serviceId)) {
+                    var iterator = failures.keySet().iterator();
+                    if (iterator.hasNext()) {
+                        failures.remove(iterator.next());
+                    }
+                }
+                failures.put(serviceId, new Failure(
+                    System.nanoTime() + backoffMillis * 1_000_000L, failed));
                 Snapshot previous = byService.get(serviceId);
                 if (previous != null && ageMillis(previous) < graceMillis(freshness)) {
                     // The last answer is worth most exactly when the backend
                     // cannot answer. One warn per retry window, not per call: the
                     // retry gate keeps a sustained outage from turning every
                     // request into another synchronous backend wait.
-                    long backoffMillis = Math.max(50L, Math.min(freshness.toMillis(), 1_000L));
-                    if (failures.size() >= MAX_CACHED_SERVICES
-                            && !failures.containsKey(serviceId)) {
-                        var iterator = failures.keySet().iterator();
-                        if (iterator.hasNext()) {
-                            failures.remove(iterator.next());
-                        }
-                    }
-                    failures.put(serviceId, new Failure(
-                        System.nanoTime() + backoffMillis * 1_000_000L));
                     count("cloud.registry.cache.stale");
                     LOG.warn("Discovery for '{}' failed — serving the {}ms-old answer: {}",
                         serviceId, ageMillis(previous), failed.getMessage());

@@ -4,6 +4,7 @@ import com.jujin.freeway.boot.AppConfig;
 import com.jujin.freeway.ioc.symbol.SymbolProvider;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -53,8 +54,8 @@ public final class AppConfigDefault implements AppConfig {
 
     /** Current file tier: the classpath baseline overlaid with the overrides. */
     private volatile Map<String, String> fileTier;
-    /** Startup-static activation value in the file tier; a reloaded file must
-     *  not change which profiles are active. */
+    /** Startup-static activation value from the base layers only; a reloaded
+     *  base file must not change which profiles are active. */
     private final String activation;
     /** Hot-reload watcher; null when there is nothing to watch. */
     private final ConfigFileWatcher watcher;
@@ -95,9 +96,7 @@ public final class AppConfigDefault implements AppConfig {
         this.sources = Objects.requireNonNull(sources, "sources");
         this.filePlan = Objects.requireNonNull(filePlan, "filePlan");
         ConfigFilePlan.Snapshot initial = initialFiles != null ? initialFiles : filePlan.read();
-        Map<String, String> initialTier =
-            ConfigCascade.overlay(List.of(sources.files(), initial.values()));
-        this.activation = initialTier.get(BootModule.ConfigKeys.PROFILE);
+        this.activation = initialActivation(sources, initial);
         apply(initial);
         this.watcher = ConfigFileWatcher.start(filePlan.paths(), this::reload);
     }
@@ -157,6 +156,25 @@ public final class AppConfigDefault implements AppConfig {
     }
 
     /**
+     * Startup activation comes only from the base layers: the classpath
+     * baseline plus filesystem BASE-role files. A {@code freeway.config.file}
+     * extra sets the key without activating a profile, so its value stays an
+     * ordinary hot-reloadable file value rather than freezing or stripping it.
+     */
+    private static String initialActivation(
+        ConfigCascade.Sources sources, ConfigFilePlan.Snapshot snapshot
+    ) {
+        List<Map<String, String>> baseLayers = new ArrayList<>();
+        baseLayers.add(sources.files());
+        for (ConfigFilePlan.Loaded loaded : snapshot.files()) {
+            if (loaded.file().role() == ConfigFilePlan.Role.BASE) {
+                baseLayers.add(loaded.values());
+            }
+        }
+        return ConfigCascade.overlay(baseLayers).get(BootModule.ConfigKeys.PROFILE);
+    }
+
+    /**
      * Applies one already-read snapshot. The snapshot is the only input: a
      * caller that selected profiles from the base files can hand the same
      * parsed maps back, so startup never reads a file twice and hot reload
@@ -169,6 +187,9 @@ public final class AppConfigDefault implements AppConfig {
         // the file that lost, so both are named (once per pair, so a hot
         // reload does not repeat it).
         Map<String, Path> declaredBy = new HashMap<>();
+        List<Map<String, String>> baseLayers = new ArrayList<>();
+        baseLayers.add(sources.files());
+        List<Map<String, String>> declaredLayers = new ArrayList<>();
         for (ConfigFilePlan.Loaded loaded : snapshot.files()) {
             ConfigFilePlan.File file = loaded.file();
             Path path = file.path();
@@ -179,18 +200,28 @@ public final class AppConfigDefault implements AppConfig {
             LogKeyNotices.unread(path.toString(), values, warnedUnreadLogKeys);
             ConfigCascade.warnAboutBootstrapKeys(
                 path.toString(), values, warnedBootstrapKeys);
-            warnAboutDuplicateKeys(file, values, declaredBy);
-            values.keySet().forEach(key ->
-                declaredBy.putIfAbsent(file.role() + "\u0000" + key, path));
+            String peerGroup = duplicatePeerGroup(file);
+            if (peerGroup != null) {
+                warnAboutDuplicateKeys(peerGroup, file, values, declaredBy);
+            }
+            if (file.role() == ConfigFilePlan.Role.DECLARED) {
+                declaredLayers.add(values);
+            } else {
+                baseLayers.add(values);
+            }
         }
-        Map<String, String> tier = new LinkedHashMap<>(
-            ConfigCascade.overlay(List.of(sources.files(), snapshot.values())));
-        // Profile activation is startup-static: the selected profile set and the
-        // resolved value of freeway.profile must not disagree after a reload.
+        Map<String, String> tier = new LinkedHashMap<>(ConfigCascade.overlay(baseLayers));
+        // Base-layer profile activation is startup-static: the selected profile
+        // set and the resolved base value of freeway.profile must not disagree
+        // after a reload. Extras named by freeway.config.file overlay last and
+        // remain ordinary hot-reloadable values.
         if (activation == null) {
             tier.remove(BootModule.ConfigKeys.PROFILE);
         } else {
             tier.put(BootModule.ConfigKeys.PROFILE, activation);
+        }
+        for (Map<String, String> declared : declaredLayers) {
+            tier.putAll(declared);
         }
         fileTier = Map.copyOf(tier);
     }
@@ -203,18 +234,31 @@ public final class AppConfigDefault implements AppConfig {
      * is dead — and which one depends on a list order that is not visible in
      * either file.
      */
+    /**
+     * Files whose relative order is fixed by the documented format/profile
+     * ladder do not warn as duplicates. Only an explicit override list (paths
+     * handed to the constructor) and {@code freeway.config.file} extras are
+     * peers whose ordering is a caller choice.
+     */
+    private static String duplicatePeerGroup(ConfigFilePlan.File file) {
+        return switch (file.role()) {
+            case DECLARED -> "declared";
+            case PROFILE_VARIANT -> null;
+            case BASE -> ConfigFilePlan.APPLICATION_FILES.contains(
+                file.path().getFileName().toString()) ? null : "explicit";
+        };
+    }
+
     private void warnAboutDuplicateKeys(
+        String peerGroup,
         ConfigFilePlan.File loadedFile,
         Map<String, String> values,
         Map<String, Path> declaredBy
     ) {
         Path file = loadedFile.path();
         for (String key : values.keySet()) {
-            // Files with different roles have a precedence defined by the plan
-            // (base → profile variant → freeway.config.file); only peers can
-            // silently shadow each other.
-            String peerKey = loadedFile.role() + "\u0000" + key;
-            Path earlier = declaredBy.get(peerKey);
+            String peerKey = peerGroup + "\u0000" + key;
+            Path earlier = declaredBy.putIfAbsent(peerKey, file);
             if (earlier == null || earlier.equals(file)) {
                 continue;
             }

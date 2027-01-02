@@ -43,6 +43,9 @@ class DialectSyntaxTest {
         assertEquals("plain_name", postgres.quoteName("plain_name"));
         // Uppercase forces quoting (case preservation).
         assertEquals("\"FirstName\"", postgres.quoteName("FirstName"));
+        assertEquals("public.users", postgres.quoteName("public.users"));
+        assertEquals("public.\"Users\"", postgres.quoteName("public.Users"));
+        assertEquals("`order`.`Users`", mysql.quoteName("order.Users"));
         // Non-letter first character forces quoting.
         assertEquals("\"1abc\"", postgres.quoteName("1abc"));
         assertFalse(postgres.needsQuoting(null));

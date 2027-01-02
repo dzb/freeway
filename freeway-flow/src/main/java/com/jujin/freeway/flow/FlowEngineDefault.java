@@ -17,7 +17,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import org.slf4j.Logger;
@@ -185,51 +184,55 @@ public final class FlowEngineDefault implements FlowEngine {
 
     @Override
     public void run(Graph graph, FlowExecution execution) throws FlowException {
-        if (!execution.isSubgraphExecution()) {
+        boolean topLevel = !execution.isSubgraphExecution();
+        if (topLevel) {
             execution.context().eventBus().clear();
             // The sink is the engine's, the bus is the context's: a reused
             // context takes the sink of the engine running it now.
             execution.context().eventBus().forwardTo(eventSink);
         }
-        // Whether the chain ever proceeded past the interceptors: a veto that
-        // never proceeds leaves the graph un-run, which is legal (see below).
-        var started = new boolean[1];
-        FlowInterceptor.FlowChain walk = () -> {
-            started[0] = true;
-            this.walk(execution, graph.start(), null);
-        };
-        runChain(0, execution.context(), graph, walk);
+        try {
+            // Whether the chain ever proceeded past the interceptors: a veto that
+            // never proceeds leaves the graph un-run, which is legal (see below).
+            var started = new boolean[1];
+            FlowInterceptor.FlowChain walk = () -> {
+                started[0] = true;
+                this.walk(execution, graph.start(), null);
+            };
+            runChain(0, execution.context(), graph, walk);
 
-        // A gateway dead end (EXCLUSIVE with no match/default, or a join that
-        // never received all its branches) must not report success: the graph
-        // never reached its END node. Stopped runs are exempt — stopping is
-        // intentional. The check also covers a no-op chain: an interceptor
-        // that never proceeds leaves the graph un-run, which is indistinguish-
-        // able from a veto and therefore legal.
-        if (!execution.isStopped()) {
-            ExecState.DeadEnd deadEnd = execution.execState().deadEnd(graph.id());
-            if (deadEnd != null) {
-                throw new FlowException(
-                    "Graph '" + graph.id() + "' did not complete: dead end at node '"
-                        + deadEnd.nodeId() + "' in graph '" + deadEnd.graphId()
-                        + "' (an EXCLUSIVE node matched no condition/default link, "
-                        + "or a join gateway never received all its incoming branches)"
-                );
+            // A gateway dead end (EXCLUSIVE with no match/default, or a join that
+            // never received all its branches) must not report success: the graph
+            // never reached its END node. Stopped runs are exempt — stopping is
+            // intentional. The check also covers a no-op chain: an interceptor
+            // that never proceeds leaves the graph un-run, which is indistinguish-
+            // able from a veto and therefore legal.
+            if (!execution.isStopped()) {
+                ExecState.DeadEnd deadEnd = execution.execState()
+                    .deadEnd(execution.scope(), graph.id());
+                if (deadEnd != null) {
+                    throw new FlowException(
+                        "Graph '" + graph.id() + "' did not complete: dead end at node '"
+                            + deadEnd.nodeId() + "' in graph '" + deadEnd.graphId()
+                            + "' (an EXCLUSIVE node matched no condition/default link, "
+                            + "or a join gateway never received all its incoming branches)"
+                    );
+                }
+                if (started[0] && !execution.isGraphEnded(graph.id())) {
+                    // A graph with no END, or an END nothing reaches, otherwise
+                    // reports success: the same silent fake-success this method
+                    // already refuses for a dead end.
+                    throw new FlowException(
+                        "Graph '" + graph.id() + "' did not complete: no END node was reached"
+                            + " — every run must end at the graph's END"
+                    );
+                }
             }
-            if (started[0] && !execution.isGraphEnded(graph.id())) {
-                // A graph with no END, or an END nothing reaches, otherwise
-                // reports success: the same silent fake-success this method
-                // already refuses for a dead end.
-                throw new FlowException(
-                    "Graph '" + graph.id() + "' did not complete: no END node was reached"
-                        + " — every run must end at the graph's END"
-                );
-            }
-            // Completed run: drop flow-scoped subscriptions so a reused
-            // context cannot carry this run's subscribers into the next. A
-            // sub-graph shares its caller's context and bus; clearing here
-            // would wipe the parent's live subscriptions mid-run.
-            if (!execution.isSubgraphExecution()) {
+        } finally {
+            // Every top-level termination path drops flow-scoped subscriptions,
+            // including stopped/failed runs. A sub-graph shares its caller's
+            // bus; clearing here would wipe the parent's live subscriptions.
+            if (topLevel) {
                 execution.context().eventBus().clear();
             }
         }
@@ -369,7 +372,7 @@ public final class FlowEngineDefault implements FlowEngine {
             if (!ended) {
                 try {
                     onNodeEnd(execution, node);
-                } catch (Exception ex) {
+                } catch (Throwable ex) {
                     LOG.warn("onNodeEnd failed after node failure at {}/{}",
                         node.graph().id(), node.id(), ex);
                 }
@@ -468,7 +471,7 @@ public final class FlowEngineDefault implements FlowEngine {
         for (SkipDest dest : skipDestinations(skipped.nextNode())) {
             Link incoming = dest.incoming() == null ? skipped : dest.incoming();
             Node node = dest.node();
-            if (execution.execState().joinSkipped(
+            if (execution.execState().joinSkipped(execution.scope(),
                     node.graph(), node.id(), node.prevLinks().size(), incoming)) {
                 // The skip completed a join whose real token had already
                 // arrived: run the gateway now, on this frontier.
@@ -535,12 +538,12 @@ public final class FlowEngineDefault implements FlowEngine {
      * completes without full arrival fails loudly instead of silently.
      */
     private boolean joinArrived(FlowExecution execution, Node node) {
-        return execution.execState().join(
+        return execution.execState().join(execution.scope(),
             node.graph(), node.id(), node.prevLinks().size());
     }
 
     private void markDeadEnd(FlowExecution execution, Node node) {
-        execution.execState().deadEnd(node.graph(), node.id());
+        execution.execState().deadEnd(execution.scope(), node.graph(), node.id());
     }
 
     /** Task lifecycle: hooks around the node's condition-gated data + task. */
@@ -680,20 +683,38 @@ public final class FlowEngineDefault implements FlowEngine {
                 // frame executor above restores the branch scope. Both capture
                 // on this submitting thread, so nesting composes.
                 ctxExecutor.execute(contextCarrier == null ? task : contextCarrier.capture(task));
-            } catch (RejectedExecutionException rejected) {
-                // Executor no longer accepting work (shutting down): record
-                // and release this branch's latch slot so await() cannot hang
-                // on work that will never be scheduled.
+            } catch (RuntimeException | Error submissionFailure) {
+                // Submission can fail for more than RejectedExecutionException
+                // (custom executors, carrier capture failures, shutdown races):
+                // close every unscheduled branch scope and release its latch slot
+                // before draining the branches that did start.
                 closeBranch(scope);
-                errorRef.compareAndSet(null, rejected);
+                errorRef.compareAndSet(null, submissionFailure);
                 latch.countDown();
+                for (int j = i + 1; j < branches.size(); j++) {
+                    if (!shared) {
+                        closeBranch(scopes.get(j));
+                    }
+                    latch.countDown();
+                }
+                break;
             }
         }
-        try {
-            latch.await();
-        } catch (InterruptedException e) {
+        InterruptedException interrupt = null;
+        for (;;) {
+            try {
+                latch.await();
+                break;
+            } catch (InterruptedException e) {
+                // Keep draining started branches before returning: closing their
+                // scopes out from under running workers corrupts the context.
+                interrupt = e;
+            }
+        }
+        if (interrupt != null) {
             Thread.currentThread().interrupt();
-            throw new FlowException("Parallel execution interrupted", e);
+            errorRef.compareAndSet(null,
+                new FlowException("Parallel execution interrupted", interrupt));
         }
         Throwable ex = errorRef.get();
         if (ex != null) {
@@ -826,7 +847,7 @@ public final class FlowEngineDefault implements FlowEngine {
         }
         String forKey = node.metadataAsString("$for");
 
-        if (!execution.execState().claimLoop(node.graph(), node.id())) {
+        if (!execution.execState().claimLoop(execution.scope(), node.graph(), node.id())) {
             // Claim atomically: a sibling branch converging on this loop — even
             // if it arrives after the first branch finished, or when $in is an
             // empty iterator — skips the whole node.
@@ -923,13 +944,13 @@ public final class FlowEngineDefault implements FlowEngine {
      */
     private void resetLoopBody(FlowExecution execution, Node loopNode) {
         ExecState.LoopBody body = execution.execState().loopBody(
-            loopNode.graph(), loopNode.id(), () -> loopBody(loopNode));
+            execution.scope(), loopNode.graph(), loopNode.id(), () -> loopBody(loopNode));
         Graph graph = loopNode.graph();
         for (String joinId : body.joins()) {
-            execution.execState().joinReset(graph, joinId);
+            execution.execState().joinReset(execution.scope(), graph, joinId);
         }
         for (String loopId : body.loops()) {
-            execution.execState().resetLoop(graph, loopId);
+            execution.execState().resetLoop(execution.scope(), graph, loopId);
         }
     }
 

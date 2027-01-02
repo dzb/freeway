@@ -47,6 +47,21 @@ class ContainerCloseTest {
     }
 
     @Test
+    void closeFromProviderDoesNotPublishOrOrphanTheFreshInstance() {
+        ReentrantCloseService.closed = false;
+        Container container = Freeway.create(binder ->
+            binder.bind(ReentrantCloseService.class).to(c -> {
+                c.close();
+                return new ReentrantCloseService();
+            }));
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+            () -> container.get(ReentrantCloseService.class));
+        assertTrue(ex.getMessage().contains("Container is closed"), ex.getMessage());
+        assertTrue(ReentrantCloseService.closed,
+            "a target constructed during a re-entrant close must still be torn down");
+    }
+
+    @Test
     void closedContainerRejectsAllLookups() {
         Container container = Freeway.create(
             binder -> binder.bind(Greeter.class).to(GreeterImpl.class));
@@ -465,4 +480,14 @@ class ContainerCloseTest {
             return "hi";
         }
     }
+
+    static final class ReentrantCloseService implements AutoCloseable {
+        static volatile boolean closed;
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+    }
+
 }

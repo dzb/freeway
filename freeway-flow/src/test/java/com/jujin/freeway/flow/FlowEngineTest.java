@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.time.Duration;
@@ -673,9 +674,10 @@ class FlowEngineTest {
         Graph child = GraphSpec.create("child-de", spec -> {
             spec.entry("s"); spec.addStart("s").linkTo("e"); spec.addEnd("e");
         }).create();
-        state.deadEnd(parent, "join");
-        assertNull(state.deadEnd("child-de"));
-        assertNotNull(state.deadEnd("parent-de"));
+        Object scope = new Object();
+        state.deadEnd(scope, parent, "join");
+        assertNull(state.deadEnd(scope, "child-de"));
+        assertNotNull(state.deadEnd(scope, "parent-de"));
     }
 
     @Test
@@ -875,7 +877,7 @@ class FlowEngineTest {
         // Touch the join state through its own entry point: the count is not
         // settable from outside any more, precisely because a lone write is the
         // operation the join transition must own.
-        evaluation.execState().joinReset(graph, "loop");
+        evaluation.execState().joinReset(evaluation.scope(), graph, "loop");
 
         FlowExecution copy = evaluation.copy(graph);
         assertSame(evaluation.execState(), copy.execState(),
@@ -3030,6 +3032,208 @@ class FlowEngineTest {
         // top-level write is the normal root write again.
         ctx.put("top", "level");
         assertEquals("level", ctx.get("top"));
+    }
+
+    @Test
+    void selfRecursiveSubgraphIsRejectedBeforeReenteringTheGraph() {
+        AtomicInteger work = new AtomicInteger();
+        FlowEngine engine = newEngine(tasksRun(node -> {
+            if ("work".equals(node.id())) work.incrementAndGet();
+        }));
+        Graph self = GraphSpec.create("selfRec", spec -> {
+            spec.entry("s");
+            spec.addStart("s").linkTo("work");
+            spec.addActivity("work").task("@tick").linkTo("call");
+            spec.addActivity("call").task("#selfRec").linkTo("e");
+            spec.addEnd("e");
+        }).create();
+        engine.load(self);
+        FlowException ex = assertThrows(FlowException.class,
+            () -> engine.run("selfRec", FlowContext.of()));
+        assertTrue(ex.getMessage().contains("Recursive #graph call"), ex.getMessage());
+        assertEquals(1, work.get(),
+            "the recursive edge must be rejected before the root graph runs a second time");
+    }
+
+    @Test
+    void invocationScopedStateIsolatesConcurrentSubgraphJoinLoopAndDeadEnd() {
+        ExecState state = new ExecState();
+        Graph graph = graphWithDriver("default");
+        Object first = new Object();
+        Object second = new Object();
+        assertFalse(state.join(first, graph, "j", 2));
+        assertTrue(state.join(first, graph, "j", 2));
+        assertFalse(state.join(second, graph, "j", 2),
+            "a second subgraph invocation must not inherit the first invocation's join count");
+        assertTrue(state.join(second, graph, "j", 2));
+
+        assertTrue(state.claimLoop(first, graph, "l"));
+        assertTrue(state.claimLoop(second, graph, "l"));
+        state.resetLoop(first, graph, "l");
+        assertTrue(state.claimLoop(first, graph, "l"));
+        assertFalse(state.claimLoop(second, graph, "l"),
+            "resetting one invocation's loop claim must not release the other invocation's claim");
+
+        state.deadEnd(first, graph, "x");
+        assertNull(state.deadEnd(second, "g"),
+            "one invocation's dead-end marker must not leak into another invocation");
+        assertNotNull(state.deadEnd(first, "g"));
+    }
+
+    @Test
+    void failedAndStoppedTopLevelRunsClearTheirEventBusSubscriptions() {
+        for (String mode : List.of("fail", "stop")) {
+            FlowContext ctx = FlowContext.of();
+            List<String> received = new ArrayList<>();
+            FlowEngine engine = newEngine(new FlowDriver() {
+                @Override
+                public boolean handleCondition(FlowExecution evaluation, ConditionDesc condition) {
+                    return true;
+                }
+
+                @Override
+                public void handleTask(FlowExecution evaluation, TaskDesc task) {
+                    if (task.isEmpty()) return;
+                    evaluation.context().eventBus().subscribe("stale", event -> received.add(mode));
+                    if ("stop".equals(mode)) {
+                        evaluation.context().stop();
+                    } else {
+                        throw new FlowException("boom");
+                    }
+                }
+            });
+            Graph g = GraphSpec.create("bus-" + mode, spec -> {
+                spec.entry("s");
+                spec.addStart("s").linkTo("a");
+                spec.addActivity("a").task("@task").linkTo("e");
+                spec.addEnd("e");
+            }).create();
+            if ("fail".equals(mode)) {
+                assertThrows(FlowException.class, () -> engine.run(g, ctx));
+            } else {
+                engine.run(g, ctx);
+            }
+            ctx.eventBus().publish("stale", "after");
+            assertTrue(received.isEmpty(),
+                "a " + mode + " run must not leave subscriptions alive on the context");
+        }
+    }
+
+    @Test
+    void cleanupErrorDoesNotMaskTheNodeFailure() {
+        FlowEngine engine = FlowEngine.create(
+            Map.of("default", new FlowDriver() {
+                @Override
+                public boolean handleCondition(FlowExecution evaluation, ConditionDesc condition) {
+                    return true;
+                }
+
+                @Override
+                public void handleTask(FlowExecution evaluation, TaskDesc task) {
+                    if (!task.isEmpty()) {
+                        throw new FlowException("original failure");
+                    }
+                }
+            }),
+            List.of(new FlowInterceptor() {
+                @Override
+                public void onNodeEnd(FlowContext ctx, Node node) {
+                    if ("a".equals(node.id())) {
+                        throw new AssertionError("cleanup error");
+                    }
+                }
+            })
+        );
+        Graph g = GraphSpec.create("cleanup-mask", spec -> {
+            spec.entry("s");
+            spec.addStart("s").linkTo("a");
+            spec.addActivity("a").task("@task").linkTo("e");
+            spec.addEnd("e");
+        }).create();
+        FlowException ex = assertThrows(FlowException.class,
+            () -> engine.run(g, FlowContext.of()));
+        assertTrue(ex.getMessage().contains("original failure"), ex.getMessage());
+    }
+
+    @Test
+    void failedAsyncSubmissionClosesEveryBranchScopeAndDrainsWorkers() {
+        var executor = new java.util.concurrent.ThreadPoolExecutor(
+            2, 2, 0, TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>()) {
+            private final AtomicInteger submissions = new AtomicInteger();
+
+            @Override
+            public void execute(Runnable command) {
+                if (submissions.incrementAndGet() == 2) {
+                    throw new IllegalStateException("submit failure");
+                }
+                super.execute(command);
+            }
+        };
+        try {
+            FlowContext ctx = FlowContext.of();
+            FlowEngine engine = FlowEngine.create(Map.of("default", new FlowDriver() {
+                @Override
+                public ExecutorService executor() {
+                    return executor;
+                }
+
+                @Override
+                public boolean handleCondition(FlowExecution evaluation, ConditionDesc condition) {
+                    return true;
+                }
+
+                @Override
+                public void handleTask(FlowExecution evaluation, TaskDesc task) {
+                    if (!task.isEmpty()) {
+                        evaluation.context().put("branch_" + task.node().id(), true);
+                    }
+                }
+            }));
+            Graph g = GraphSpec.create("submit-failure", spec -> {
+                spec.entry("s");
+                spec.addStart("s").linkTo("p");
+                spec.addParallel("p").task("@noop")
+                    .linkTo("a").linkTo("b").linkTo("c");
+                spec.addActivity("a").task("@t").linkTo("e");
+                spec.addActivity("b").task("@t").linkTo("e");
+                spec.addActivity("c").task("@t").linkTo("e");
+                spec.addEnd("e");
+            }).create();
+            IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> engine.run(g, ctx));
+            assertTrue(ex.getMessage().contains("submit failure"), ex.getMessage());
+            assertDoesNotThrow(() -> ctx.put("after", "root-write"),
+                "closed branch scopes must not leave the context refusing root writes");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void incomingLinksKeepDeclarationOrder() {
+        Graph graph = Graph.fromText("""
+            {
+              "version": 3,
+              "id": "incoming-order",
+              "entry": "s",
+              "nodes": [
+                {"id": "s", "type": "start"},
+                {"id": "a", "type": "activity", "task": "@noop"},
+                {"id": "b", "type": "activity", "task": "@noop"},
+                {"id": "j", "type": "inclusive"},
+                {"id": "e", "type": "end"}
+              ],
+              "links": [
+                {"from": "s", "to": "a"},
+                {"from": "s", "to": "b"},
+                {"from": "a", "to": "j"},
+                {"from": "b", "to": "j"},
+                {"from": "j", "to": "e"}
+              ]
+            }
+            """);
+        assertEquals(List.of("a", "b"),
+            graph.node("j").prevLinks().stream().map(Link::prevId).toList());
     }
 
     /** The public FlowContext contract must be enough to run a graph. */

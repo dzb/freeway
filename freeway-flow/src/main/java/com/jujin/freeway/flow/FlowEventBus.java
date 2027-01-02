@@ -34,7 +34,7 @@ public final class FlowEventBus {
 
     private static final Logger LOG = LoggerFactory.getLogger(FlowEventBus.class);
 
-    private final Map<String, List<Subscription>> topicSubs = new ConcurrentHashMap<>();
+    private final Map<String, CopyOnWriteArrayList<Subscription>> topicSubs = new ConcurrentHashMap<>();
 
     /**
      * The module-level exit, or {@code null} when the engine has none (the
@@ -86,7 +86,15 @@ public final class FlowEventBus {
      */
     public Subscription subscribe(String topic, Consumer<Object> handler) {
         Subscription sub = new Subscription(topic, handler);
-        topicSubs.computeIfAbsent(topic, k -> new CopyOnWriteArrayList<>()).add(sub);
+        // Mutate the list inside the map's atomic compute: a plain get/add
+        // could race unsubscribe's empty-list removal and add to an orphaned
+        // list whose subscription would never be published.
+        topicSubs.compute(topic, (key, current) -> {
+            CopyOnWriteArrayList<Subscription> list =
+                current != null ? current : new CopyOnWriteArrayList<>();
+            list.add(sub);
+            return list;
+        });
         return sub;
     }
 
@@ -94,13 +102,10 @@ public final class FlowEventBus {
      * Unsubscribes
      */
     public void unsubscribe(Subscription sub) {
-        List<Subscription> subs = topicSubs.get(sub.topic);
-        if (subs != null) {
+        topicSubs.computeIfPresent(sub.topic, (key, subs) -> {
             subs.remove(sub);
-            if (subs.isEmpty()) {
-                topicSubs.remove(sub.topic, subs);
-            }
-        }
+            return subs.isEmpty() ? null : subs;
+        });
     }
 
     /**

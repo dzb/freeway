@@ -36,6 +36,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **IoC nested realization**: nested realize frames share the one-shot
   `@PostConstruct` claim so a provider returning a nested prototype does not
   run its callback twice.
+- **Flow subgraph recursion and concurrent invocations**: a subgraph call back
+  into the root graph is rejected before re-entering it; each subgraph
+  invocation now has its own join/loop/dead-end scope inside the shared
+  execution state, so concurrent `#child` calls cannot share counters, reset
+  each other's loop claims or leak dead-end markers. `prevLinks()` is kept in
+  declaration order.
+- **Flow lifecycle and submission cleanup**: top-level event-bus subscriptions
+  are cleared on every termination path (stopped/failed included); event-bus
+  subscribe/unsubscribe is atomic against list creation/removal; executor
+  submission failures close unsubmitted branch scopes and drain started
+  workers; `onNodeEnd` cleanup `Throwable`s no longer mask the primary node
+  failure.
+- **Flow authoring validation and cleanup**: programmatic `addNode`/`link`
+  reject blank ids/endpoints and null node types consistently with JSON;
+  `GraphSpec.toMap()` validates once; dead expression sign-literal parsing and
+  an orphaned `FlowExecution` javadoc block are removed.
+- **IoC lifecycle, markers and substitution**: a re-entrant `close()` from a
+  provider no longer publishes or orphans the fresh singleton; built-in
+  `SymbolSource` resolves specs through the effective primary `Coercer`;
+  concrete provider bindings retain class-declared `@Primary`/`@NotThreadSafe`
+  markers; configured `@Symbol` values coerced to null no longer fall through
+  to service lookup; shared failed contributions are evicted from every
+  extension point; async EventBus submission racing close is a silent no-op.
+- **Boot profile/override and launcher validation**: `freeway.config.file`
+  extras set `freeway.profile` as an ordinary hot-reloadable value without
+  activating profile variants; documented base format/profile precedence no
+  longer warns as opaque duplicate keys; `args()` copies the caller array and
+  `name()` rejects blank names immediately.
+- **Commons JSON string getter**: `getString` rejects object/array values with
+  the same shape-mismatch error as `getObject`/`getArray` instead of
+  serializing the container to text.
+- **DB qualified identifiers**: `Dialect.quoteName` quotes each dot-separated
+  schema/table part independently, so `public.Users` renders as
+  `public."Users"` instead of one invalid quoted identifier.
+- **Cloud discovery cold-start throttling**: `CachingDiscovery` records backend
+  failures even when no stale answer exists, so repeated callers during an
+  outage share one retry window instead of each performing a synchronous
+  backend timeout.
 
 ## [2.0.8] - 2027-01-01
 

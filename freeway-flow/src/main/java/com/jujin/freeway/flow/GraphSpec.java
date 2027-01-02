@@ -119,6 +119,13 @@ public final class GraphSpec {
     }
 
     public NodeSpec addNode(String id, NodeType type) {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("Node id must not be blank in graph: " + this.id);
+        }
+        if (type == null) {
+            throw new IllegalArgumentException(
+                "Node type must not be null for node '" + id + "' in graph: " + this.id);
+        }
         if (nodes.containsKey(id)) {
             throw new IllegalArgumentException(
                 "Duplicate node id '" + id + "' in graph: " + this.id);
@@ -166,6 +173,10 @@ public final class GraphSpec {
     public LinkSpec link(String from, String to) {
         Objects.requireNonNull(from, "from must not be null");
         Objects.requireNonNull(to, "to must not be null");
+        if (from.isBlank() || to.isBlank()) {
+            throw new IllegalArgumentException(
+                "Link endpoints must not be blank in graph: " + this.id);
+        }
         LinkSpec link = new LinkSpec(this, from, to);
         links.add(link);
         invalidate();
@@ -193,8 +204,7 @@ public final class GraphSpec {
 
     public Map<String, Object> toMap() {
         drainNodeLinks();
-        validateEntry();
-        GraphSpec normalized = normalize();
+        normalize();
         Map<String, Object> domRoot = new LinkedHashMap<>();
         domRoot.put("id", id);
         if (title != null && !title.isEmpty()) {
@@ -205,7 +215,7 @@ public final class GraphSpec {
         }
         domRoot.put("version", VERSION);
 
-        String resolvedEntry = normalized.resolveEntry();
+        String resolvedEntry = resolveEntry();
         if (resolvedEntry != null && !resolvedEntry.isEmpty()) {
             domRoot.put("entry", resolvedEntry);
         }
@@ -216,7 +226,7 @@ public final class GraphSpec {
 
         List<Map<String, Object>> domNodes = new ArrayList<>();
         domRoot.put("nodes", domNodes);
-        for (NodeSpec node : normalized.nodesInCompileOrder()) {
+        for (NodeSpec node : nodesInCompileOrder()) {
             Map<String, Object> domNode = new LinkedHashMap<>();
             domNode.put("id", node.id);
             domNode.put("type", node.type.toString());
@@ -252,7 +262,7 @@ public final class GraphSpec {
 
         List<Map<String, Object>> domLinks = new ArrayList<>();
         domRoot.put("links", domLinks);
-        for (LinkSpec link : normalized.links) {
+        for (LinkSpec link : links) {
             Map<String, Object> domLink = new LinkedHashMap<>();
             domLink.put("from", link.from);
             domLink.put("to", link.to);
